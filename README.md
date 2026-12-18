@@ -7,7 +7,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-extras/godexer.svg)](https://pkg.go.dev/github.com/go-extras/godexer)
 [![Go Report Card](https://goreportcard.com/badge/github.com/go-extras/godexer)](https://goreportcard.com/report/github.com/go-extras/godexer)
 [![codecov](https://codecov.io/gh/go-extras/godexer/branch/master/graph/badge.svg)](https://codecov.io/gh/go-extras/godexer)
-[![Go Version](https://img.shields.io/badge/go-%3E%3D1.25-00ADD8?logo=go)](https://go.dev/dl/)
+[![Go Version](https://img.shields.io/badge/go-%3E%3D1.26-00ADD8?logo=go)](https://go.dev/dl/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
 [![Status: Alpha](https://img.shields.io/badge/status-alpha-orange.svg)](#project-status)
 
@@ -35,7 +35,7 @@ Target audience: developers, SRE/DevOps engineers, and tool authors who prefer d
 - Optional SSH commands (exec, scp writefile) via `github.com/go-extras/godexer/ssh`
 
 ## Requirements
-- Go 1.25+ (CI runs on 1.25.x)
+- Go 1.26+ (CI runs on 1.27.x)
 
 ## Installation
 Add the library to your module:
