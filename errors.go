@@ -29,7 +29,7 @@ func NewCommandAwareError(err error, cmd Command, variables map[string]any) *Com
 
 func (*CommandAwareError) getType(myvar any) string {
 	t := reflect.TypeOf(myvar)
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		return t.Elem().Name()
 	}
 	return t.Name()
