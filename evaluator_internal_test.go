@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-	"gopkg.in/Knetic/govaluate.v2"
+	"gopkg.in/Knetic/govaluate.v3"
 )
 
 func TestExecutorGovaluateEvaluatorFunctionCacheUpdatesOnRegister(t *testing.T) {

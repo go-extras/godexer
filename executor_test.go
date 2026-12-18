@@ -14,7 +14,7 @@ import (
 	"github.com/go-extras/errors"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/afero"
-	"gopkg.in/Knetic/govaluate.v2"
+	"gopkg.in/Knetic/govaluate.v3"
 
 	"github.com/go-extras/godexer"
 	"github.com/go-extras/godexer/internal/testutils"
@@ -408,7 +408,7 @@ commands:
 		c.Assert(exc, qt.IsNotNil)
 
 		err = exc.Execute(vars)
-		c.Assert(errors.Cause(err), qt.ErrorMatches, "Cannot transition token types from VARIABLE \\[strlen\\] to CLAUSE \\[40\\]")
+		c.Assert(errors.Cause(err), qt.ErrorMatches, "Undefined function strlen")
 	})
 
 	t.Run("Execute_DefaultRequiresUsesGovaluate", func(t *testing.T) {

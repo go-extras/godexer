@@ -2,7 +2,7 @@ package godexer
 
 import (
 	"github.com/expr-lang/expr"
-	"gopkg.in/Knetic/govaluate.v2"
+	"gopkg.in/Knetic/govaluate.v3"
 )
 
 // EvaluatorFunction is the signature for functions available inside `requires:` expressions.
