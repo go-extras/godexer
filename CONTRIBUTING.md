@@ -26,7 +26,7 @@ Link: https://github.com/go-extras/godexer/issues
 ## Development setup
 
 Requirements:
-- Go 1.25+ (CI runs on 1.25.x)
+- Go 1.26+ (CI runs on 1.27.x)
 - golangci-lint (optional, recommended)
 
 Common tasks:
