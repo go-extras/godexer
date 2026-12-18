@@ -3,6 +3,7 @@ package ssh
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"strings"
@@ -120,6 +121,14 @@ func (r *ExecCommand) executeOnce(variables map[string]any) (started bool, err e
 	}
 
 	return true, r.runCommand(session, cmd, &buf, variables)
+}
+
+// Validate checks the failure handler commands.
+func (r *ExecCommand) Validate() error {
+	return stderrors.Join(
+		r.Ectx.Executor.ValidateCommands(r.OnEachFailure),
+		r.Ectx.Executor.ValidateCommands(r.OnFinalFailure),
+	)
 }
 
 func (r *ExecCommand) prepareCommand(variables map[string]any) (string, error) {

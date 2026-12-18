@@ -82,6 +82,91 @@ func TestValidateCmd_ValidJSON(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 }
 
+func TestValidateCmd_NestedProblems(t *testing.T) {
+	tests := []struct {
+		name     string
+		scenario string
+		want     string
+	}{
+		{
+			name:     "unknown type in foreach",
+			scenario: `commands: [{type: foreach, iterable: [1], commands: [{type: nope}]}]`,
+			want:     `(?s).*invalid command type: "nope"`,
+		},
+		{
+			name:     "unknown type in nested commands",
+			scenario: `commands: [{type: commands, commands: [{type: foreach, variable: v, commands: [{type: nope}]}]}]`,
+			want:     `(?s).*invalid command type: "nope"`,
+		},
+		{
+			name:     "broken requires",
+			scenario: `commands: [{type: message, requires: "a =="}]`,
+			want:     `(?s).*commandId=1.*invalid requires expression.*`,
+		},
+		{
+			name:     "broken requires with expr",
+			scenario: "meta: {experiments: [expr]}\ncommands: [{type: commands, commands: [{type: message, requires: 'a =='}]}]",
+			want:     `(?s).*invalid requires expression.*`,
+		},
+		{
+			name:     "missing include",
+			scenario: `commands: [{type: include, file: missing.yaml}]`,
+			want:     `(?s).*unable to load included script.*missing.yaml.*`,
+		},
+		{
+			name:     "all problems are reported",
+			scenario: `commands: [{type: message, requires: "a =="}, {type: foreach, iterable: [1], commands: [{type: nope}]}]`,
+			want:     `(?s).*commandId=1.*commandId=2.*`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			cmd := validatecmd.New(&shared.Context{})
+			cmd.Cmd().SetArgs([]string{writeTempFile(t, tt.scenario)})
+
+			err := cmd.Cmd().Execute()
+			c.Assert(err, qt.ErrorMatches, tt.want)
+
+			var exitErr *shared.ExitError
+			c.Assert(errors.As(err, &exitErr), qt.IsTrue)
+			c.Assert(exitErr.Code, qt.Equals, 2)
+		})
+	}
+}
+
+func TestValidateCmd_Include(t *testing.T) {
+	tests := []struct {
+		name     string
+		included string
+		wantErr  string
+	}{
+		{name: "valid", included: `commands: [{type: message}]`},
+		{name: "recursive", included: `commands: [{type: include, file: child.yaml, requires: "n > 0"}]`},
+		{name: "broken", included: `commands: [{type: nope}]`, wantErr: `(?s).*child.yaml.*invalid command type: "nope"`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := writeTempFile(t, `commands: [{type: include, file: child.yaml}, {type: include, file: "{{ .name }}.yaml"}]`)
+			c.Assert(os.WriteFile(filepath.Join(filepath.Dir(f), "child.yaml"), []byte(tt.included), 0o600), qt.IsNil)
+
+			cmd := validatecmd.New(&shared.Context{})
+			cmd.Cmd().SetOut(&bytes.Buffer{})
+			cmd.Cmd().SetArgs([]string{f})
+
+			err := cmd.Cmd().Execute()
+			if tt.wantErr == "" {
+				c.Assert(err, qt.IsNil)
+				return
+			}
+			c.Assert(err, qt.ErrorMatches, tt.wantErr)
+		})
+	}
+}
+
 // writeTempFile creates a temporary file with the given content and returns its path.
 func writeTempFile(t *testing.T, content string) string {
 	t.Helper()

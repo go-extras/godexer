@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -83,18 +81,14 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	scenarioPath := args[0]
 
 	// Read scenario content and determine base directory for includes.
-	content, baseDir, err := readScenario(scenarioPath)
+	content, baseDir, err := shared.ReadScenario(scenarioPath)
 	if err != nil {
 		return shared.NewExitError(3, fmt.Errorf("failed to read scenario: %w", err))
 	}
 
-	// Override include base path if flag is set.
-	if c.includeBasePath != "" {
-		absPath, absErr := filepath.Abs(c.includeBasePath)
-		if absErr != nil {
-			return shared.NewExitError(3, fmt.Errorf("invalid --include-base-path: %w", absErr))
-		}
-		baseDir = absPath
+	cmds, err := shared.CommandTypes(baseDir, c.includeBasePath)
+	if err != nil {
+		return shared.NewExitError(3, err)
 	}
 
 	// Load variables in merge order: var-file → env → var-json → --var.
@@ -102,10 +96,6 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return shared.NewExitError(3, err)
 	}
-
-	// Register all built-in commands plus include (rooted at baseDir).
-	cmds := godexer.GetRegisteredCommands()
-	cmds["include"] = godexer.NewIncludeCommandWithBasePath(newRootFS(), baseDir)
 
 	logger := newCLILogger(level, cmd.ErrOrStderr())
 
@@ -158,26 +148,6 @@ func (c *Command) execute(ctx context.Context, ex *godexer.Executor, variables m
 	case <-time.After(stopGracePeriod):
 		return context.Cause(ctx)
 	}
-}
-
-// readScenario reads a scenario from a file path or stdin ("-").
-// It returns the file contents and the absolute base directory for includes.
-func readScenario(path string) (content []byte, baseDir string, err error) {
-	if path == "-" {
-		content, err = io.ReadAll(os.Stdin)
-		if err != nil {
-			return nil, "", err
-		}
-		baseDir, err = filepath.Abs(".")
-		return content, baseDir, err
-	}
-
-	content, err = os.ReadFile(path)
-	if err != nil {
-		return nil, "", err
-	}
-	baseDir, err = filepath.Abs(filepath.Dir(path))
-	return content, baseDir, err
 }
 
 // loadVariables builds the variable map from all --var* flags in merge order.
@@ -236,21 +206,6 @@ func mergeVarFile(path string, vars map[string]any) error {
 		vars[k] = v
 	}
 	return nil
-}
-
-// rootFS is a minimal fs.ReadFileFS rooted at the filesystem root ("/").
-// It is used to satisfy godexer.NewIncludeCommandWithBasePath, which receives
-// absolute paths via the basepath argument.
-type rootFS struct{}
-
-func newRootFS() fs.ReadFileFS { return &rootFS{} }
-
-func (*rootFS) Open(name string) (fs.File, error) {
-	return os.Open(string(os.PathSeparator) + name)
-}
-
-func (*rootFS) ReadFile(name string) ([]byte, error) {
-	return os.ReadFile(string(os.PathSeparator) + name)
 }
 
 // ---------------------------------------------------------------------------
