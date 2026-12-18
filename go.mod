@@ -10,7 +10,7 @@ require (
 	github.com/go-extras/errors v0.11.0
 	github.com/hashicorp/go-version v1.9.0
 	github.com/sirupsen/logrus v1.9.4
-	github.com/spf13/afero v1.15.0
+	github.com/spf13/afero v1.16.1
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.62.0
 	gopkg.in/Knetic/govaluate.v2 v2.3.0
