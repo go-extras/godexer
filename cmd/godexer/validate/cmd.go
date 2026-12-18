@@ -3,13 +3,12 @@ package validatecmd
 
 import (
 	"fmt"
-	"io"
-	"os"
 
 	"github.com/spf13/cobra"
 
 	"github.com/go-extras/godexer"
 	"github.com/go-extras/godexer/cmd/godexer/shared"
+	godexerversion "github.com/go-extras/godexer/version"
 )
 
 // Command implements `godexer validate`.
@@ -18,7 +17,8 @@ type Command struct {
 	cmd *cobra.Command
 
 	// varFiles is accepted for future template-level validation but currently unused.
-	varFiles []string
+	varFiles        []string
+	includeBasePath string
 }
 
 // New creates the validate command.
@@ -27,8 +27,9 @@ func New(ctx *shared.Context) *Command {
 	c.cmd = &cobra.Command{
 		Use:   "validate <scenario>",
 		Short: "Validate a godexer scenario without executing it",
-		Long: `Parse and validate a scenario file, checking for syntax errors and
-unknown command types. Use '-' as the scenario argument to read from stdin.`,
+		Long: `Parse and validate a scenario file. The check covers syntax errors, unknown
+command types, requires expressions, nested commands, and included files.
+Included files with a templated name are not checked. Use '-' as the scenario argument to read from stdin.`,
 		Args: cobra.ExactArgs(1),
 		RunE: c.run,
 	}
@@ -36,34 +37,35 @@ unknown command types. Use '-' as the scenario argument to read from stdin.`,
 	f := c.cmd.Flags()
 	f.StringArrayVar(&c.varFiles, "var-file", nil, "Load variables from a YAML/JSON file (reserved for future use, repeatable)")
 
+	f.StringVar(&c.includeBasePath, "include-base-path", "",
+		"Base path for include commands (default: directory of the scenario file)")
+
 	return c
 }
 
 // Cmd returns the cobra command.
 func (c *Command) Cmd() *cobra.Command { return c.cmd }
 
-func (*Command) run(cmd *cobra.Command, args []string) error {
-	scenarioPath := args[0]
-
-	var (
-		content []byte
-		err     error
-	)
-
-	if scenarioPath == "-" {
-		content, err = io.ReadAll(os.Stdin)
-	} else {
-		content, err = os.ReadFile(scenarioPath)
-	}
+func (c *Command) run(cmd *cobra.Command, args []string) error {
+	content, baseDir, err := shared.ReadScenario(args[0])
 	if err != nil {
 		return shared.NewExitError(3, fmt.Errorf("failed to read scenario: %w", err))
 	}
 
-	_, err = godexer.NewWithScenario(
+	cmds, err := shared.CommandTypes(baseDir, c.includeBasePath)
+	if err != nil {
+		return shared.NewExitError(3, err)
+	}
+
+	ex, err := godexer.NewWithScenario(
 		string(content),
-		godexer.WithRegisteredCommandTypes(),
+		godexer.WithCommandTypes(cmds),
 		godexer.WithDefaultEvaluatorFunctions(),
+		godexerversion.WithVersionFuncs(),
 	)
+	if err == nil {
+		err = ex.Validate()
+	}
 	if err != nil {
 		return shared.NewExitError(2, fmt.Errorf("validation failed: %w", err))
 	}

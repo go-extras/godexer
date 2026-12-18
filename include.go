@@ -51,35 +51,45 @@ type IncludeCommand struct {
 	basepath string
 }
 
-func (r *IncludeCommand) Execute(variables map[string]any) error {
+// load reads and parses the script. It returns the resolved file name as well.
+func (r *IncludeCommand) load(variables map[string]any) (*RawScenario, string, error) {
 	if len(r.File) == 0 {
-		return errors.Errorf("filename in %q is empty", r.StepName)
+		return nil, "", errors.Errorf("filename in %q is empty", r.StepName)
 	}
 
 	if r.storage == nil {
-		return errors.New("storage is nil")
+		return nil, "", errors.New("storage is nil")
 	}
 
 	filename, ok := MaybeEvalValue(r.File, variables).(string)
 	if !ok {
-		return errors.Errorf("filename in %q must be a string", r.StepName)
+		return nil, "", errors.Errorf("filename in %q must be a string", r.StepName)
 	}
-	if r.basepath != "" && filename[0] != '/' {
+	if r.basepath != "" && !strings.HasPrefix(filename, "/") {
 		filename = strings.TrimRight(r.basepath, "/") + "/" + filename
 	}
 
 	script, err := r.storage.ReadFile(strings.TrimPrefix(filename, "/"))
 	if err != nil {
-		return errors.Wrapf(err, "unable to load included script %q in %q", filename, r.StepName)
+		return nil, "", errors.Wrapf(err, "unable to load included script %q in %q", filename, r.StepName)
 	}
 
 	cmds := &RawScenario{}
 	script, err = toJSON(script)
 	if err != nil {
-		return errors.Wrapf(err, "failed to parse input %q in %q", filename, r.StepName)
+		return nil, "", errors.Wrapf(err, "failed to parse input %q in %q", filename, r.StepName)
 	}
 	if err = json.Unmarshal(script, cmds); err != nil {
-		return errors.Wrapf(err, "failed to unmarshal script %q in %q", filename, r.StepName)
+		return nil, "", errors.Wrapf(err, "failed to unmarshal script %q in %q", filename, r.StepName)
+	}
+
+	return cmds, filename, nil
+}
+
+func (r *IncludeCommand) Execute(variables map[string]any) error {
+	cmds, _, err := r.load(variables)
+	if err != nil {
+		return err
 	}
 
 	r.RawMeta = cmds.Meta

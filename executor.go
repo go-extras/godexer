@@ -182,6 +182,7 @@ type Executor struct {
 	commandTypes                 map[string]func(ectx *ExecutorContext) Command
 	beforeCommandExecuteCallback BeforeCommandExecuteCallback
 	stepNameSuffix               string
+	validatedIncludes            map[string]bool // include files being validated, see IncludeCommand.Validate
 }
 
 type Option func(*Executor)
@@ -439,6 +440,7 @@ func (ex *Executor) WithScenario(scenario string, opts ...Option) (*Executor, er
 		WithLogger(ex.ectx.Logger),
 		withExperiments(ex.experiments),
 		withContext(ex.ectx.ctx),
+		withValidatedIncludes(ex.validatedIncludes),
 		WithRegisteredEvaluatorFunctions(ex.evaluatorFunctions.clone()),
 	}
 	newOpts = append(newOpts, opts...)
@@ -460,6 +462,7 @@ func (ex *Executor) WithCommands(cmds []Command, opts ...Option) *Executor {
 		WithLogger(ex.ectx.Logger),
 		withExperiments(ex.experiments),
 		withContext(ex.ectx.ctx),
+		withValidatedIncludes(ex.validatedIncludes),
 		WithRegisteredEvaluatorFunctions(ex.evaluatorFunctions.clone()),
 	}
 	newOpts = append(newOpts, opts...)
@@ -598,17 +601,18 @@ func (ex *Executor) evaluateRequiresGovaluate(reqs string, variables map[string]
 }
 
 func (ex *Executor) evaluateRequiresExpr(reqs string, variables map[string]any) (any, error) {
-	options := []expr.Option{
-		expr.Env(make(map[string]any)),
-		expr.AllowUndefinedVariables(),
-		expr.DisableAllBuiltins(),
-	}
-	options = append(options, ex.evaluatorFunctions.exprOptions()...)
-
-	program, err := expr.Compile(reqs, options...)
+	program, err := expr.Compile(reqs, ex.exprCompileOptions()...)
 	if err != nil {
 		return nil, err
 	}
 
 	return expr.Run(program, variables)
+}
+
+func (ex *Executor) exprCompileOptions() []expr.Option {
+	return append([]expr.Option{
+		expr.Env(make(map[string]any)),
+		expr.AllowUndefinedVariables(),
+		expr.DisableAllBuiltins(),
+	}, ex.evaluatorFunctions.exprOptions()...)
 }

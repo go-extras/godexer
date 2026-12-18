@@ -92,6 +92,9 @@ See also the SSH example at `example/ssh` (requires an SSH server and key; see t
 - If `--log-level` is set, it overrides the legacy `-q` / `--quiet` and `-v` / `--verbose` flags.
 - `warning` is accepted as an alias for `warn`.
 
+## Validating scenarios
+`godexer validate scenario.yaml` checks a scenario without running it: syntax, command types, `requires` expressions, nested commands, and included files. Files included by a templated name are skipped. In Go, use `Executor.Validate()`. Custom commands can implement `Validator` to add their own checks.
+
 ## API documentation
 - Package reference: https://pkg.go.dev/github.com/go-extras/godexer
 - Subpackages:
