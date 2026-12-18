@@ -408,7 +408,7 @@ commands:
 		c.Assert(exc, qt.IsNotNil)
 
 		err = exc.Execute(vars)
-		c.Assert(errors.Cause(err), qt.ErrorMatches, "Cannot transition token types from VARIABLE \\[strlen\\] to CLAUSE \\[40\\]")
+		c.Assert(errors.Cause(err), qt.ErrorMatches, "Undefined function strlen")
 	})
 
 	t.Run("Execute_DefaultRequiresUsesGovaluate", func(t *testing.T) {
