@@ -128,23 +128,35 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// execute runs the executor, optionally under a timeout.
+// stopGracePeriod limits how long the CLI waits for a command to stop
+// after a timeout or an interrupt. Custom commands may ignore the context.
+const stopGracePeriod = 5 * time.Second
+
+// execute runs the executor until it finishes, the timeout expires, or ctx is done.
 func (c *Command) execute(ctx context.Context, ex *godexer.Executor, variables map[string]any) error {
-	if c.timeout <= 0 {
-		return ex.Execute(variables)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, c.timeout, fmt.Errorf("timed out after %s", c.timeout))
+		defer cancel()
 	}
 
-	execCtx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-
 	done := make(chan error, 1)
-	go func() { done <- ex.Execute(variables) }()
+	go func() { done <- ex.ExecuteContext(ctx, variables) }()
 
 	select {
 	case err := <-done:
 		return err
-	case <-execCtx.Done():
-		return fmt.Errorf("timed out after %s", c.timeout)
+	case <-ctx.Done():
+	}
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(stopGracePeriod):
+		return context.Cause(ctx)
 	}
 }
 
