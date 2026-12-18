@@ -2,6 +2,7 @@ package godexer
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -150,6 +151,10 @@ type ExecutorContext struct {
 	Stderr   io.Writer
 	Executor *Executor
 	Logger   Logger
+
+	// ctx is set for the duration of an execution, see Executor.ExecuteContext.
+	// Command.Execute has no context argument, so it has to travel with the executor context.
+	ctx context.Context //nolint:containedctx // see above
 }
 
 // RawScenario describes a top-level YAML/JSON scenario document.
@@ -300,16 +305,22 @@ func WithDefaultEvaluatorFunctions() func(ex *Executor) {
 			if len(args) != 1 {
 				return false, errors.New("invalid number of arguments")
 			}
-			length := len(args[0].(string))
-			return (float64)(length), nil
+			str, ok := args[0].(string)
+			if !ok {
+				return false, errors.Errorf("strlen: argument must be a string, got %T", args[0])
+			}
+			return float64(len(str)), nil
 		})
 
 		ex.RegisterEvaluatorFunction("shell_escape", func(args ...any) (any, error) {
 			if len(args) != 1 {
 				return false, errors.New("invalid number of arguments")
 			}
-			result := escapeArgs([]string{args[0].(string)})
-			return result, nil
+			str, ok := args[0].(string)
+			if !ok {
+				return false, errors.Errorf("shell_escape: argument must be a string, got %T", args[0])
+			}
+			return ShellEscape(str), nil
 		})
 	}
 }
@@ -359,7 +370,23 @@ func (ex *Executor) AppendScenario(scenario string) error {
 // Execute runs installation script commands/actions according to the
 // provided params map.
 func (ex *Executor) Execute(variables map[string]any) (err error) {
+	return ex.ExecuteContext(ex.ectx.Context(), variables)
+}
+
+// ExecuteContext is like Execute, but stops when ctx is done: the running
+// command is interrupted if it supports that, and no further commands are started.
+//
+// An executor must not be used by several executions at the same time.
+func (ex *Executor) ExecuteContext(ctx context.Context, variables map[string]any) error {
+	previous := ex.ectx.ctx
+	ex.ectx.ctx = ctx
+	defer func() { ex.ectx.ctx = previous }()
+
 	for _, cmd := range ex.commands {
+		if ctx.Err() != nil {
+			return NewCommandAwareError(context.Cause(ctx), cmd, variables)
+		}
+
 		ex.beforeCommandExecuteCallback(cmd, variables)
 
 		skip, err := ex.checkRequires(cmd, variables)
@@ -411,6 +438,7 @@ func (ex *Executor) WithScenario(scenario string, opts ...Option) (*Executor, er
 		WithCommandTypes(ex.commandTypes),
 		WithLogger(ex.ectx.Logger),
 		withExperiments(ex.experiments),
+		withContext(ex.ectx.ctx),
 		WithRegisteredEvaluatorFunctions(ex.evaluatorFunctions.clone()),
 	}
 	newOpts = append(newOpts, opts...)
@@ -431,6 +459,7 @@ func (ex *Executor) WithCommands(cmds []Command, opts ...Option) *Executor {
 		WithCommandTypes(ex.commandTypes),
 		WithLogger(ex.ectx.Logger),
 		withExperiments(ex.experiments),
+		withContext(ex.ectx.ctx),
 		WithRegisteredEvaluatorFunctions(ex.evaluatorFunctions.clone()),
 	}
 	newOpts = append(newOpts, opts...)

@@ -3,6 +3,7 @@ package godexer
 import (
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"strings"
 
 	"github.com/go-extras/errors"
@@ -98,7 +99,8 @@ func (r *IncludeCommand) Execute(variables map[string]any) error {
 		return r.SubExecuteCommand.Execute(vars)
 	}
 
-	vars = r.Variables
+	// The command can be executed several times, so its own variables must stay untouched.
+	vars = maps.Clone(r.Variables)
 	vars["_parent"] = variables
 	err = r.SubExecuteCommand.Execute(vars)
 	delete(vars, "_parent")
