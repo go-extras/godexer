@@ -14,7 +14,7 @@ import (
 	"github.com/go-extras/errors"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/afero"
-	"gopkg.in/Knetic/govaluate.v2"
+	"gopkg.in/Knetic/govaluate.v3"
 
 	"github.com/go-extras/godexer"
 	"github.com/go-extras/godexer/internal/testutils"
