@@ -1,6 +1,7 @@
 package ssh
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -64,16 +65,50 @@ func (r *ExecCommand) Execute(variables map[string]any) error {
 		return errors.Errorf("this command must be run from the executor")
 	}
 
+	for attempts := r.Attempts; ; attempts-- {
+		started, err := r.executeOnce(variables)
+		if err == nil || !started {
+			return err
+		}
+
+		r.Ectx.Logger.Infof("Got an error and attempts = %d", attempts)
+
+		// The connection or the process is gone on purpose, failure handlers must not run.
+		if ctxErr := context.Cause(r.Ectx.Context()); ctxErr != nil {
+			return ctxErr
+		}
+
+		r.onFailure("OnEachFailure", r.OnEachFailure, variables)
+
+		if attempts <= 1 {
+			r.onFailure("OnFinalFailure", r.OnFinalFailure, variables)
+			return err
+		}
+
+		if _, ok := err.(*ssh.ExitError); !ok {
+			return err
+		}
+
+		r.Ectx.Logger.Infof("Got execution failure, will retry (attempts left %d)", attempts-1)
+		if err := godexer.SleepContext(r.Ectx.Context(), time.Duration(r.Delay)*time.Second, TimeSleep); err != nil {
+			return err
+		}
+	}
+}
+
+// executeOnce runs the command once. The started result tells whether
+// the remote side was asked to run it, that is, whether err comes from the command.
+func (r *ExecCommand) executeOnce(variables map[string]any) (started bool, err error) {
 	cmd, err := r.prepareCommand(variables)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	r.printCommand(cmd, variables)
 
 	session, err := r.createSession()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer session.Close()
 
@@ -81,15 +116,10 @@ func (r *ExecCommand) Execute(variables map[string]any) error {
 	r.setupSessionIO(session, &buf)
 
 	if err := r.setEnvironment(session, variables); err != nil {
-		return err
+		return false, err
 	}
 
-	err = r.runCommand(session, cmd, &buf, variables)
-	if err == nil {
-		return nil
-	}
-
-	return r.handleError(err, variables)
+	return true, r.runCommand(session, cmd, &buf, variables)
 }
 
 func (r *ExecCommand) prepareCommand(variables map[string]any) (string, error) {
@@ -169,55 +199,47 @@ func (r *ExecCommand) runCommand(session *ssh.Session, cmd string, buf *godexer.
 		return err
 	}
 
+	// Closing the session unblocks Wait. Not every server supports signals.
+	stop := context.AfterFunc(r.Ectx.Context(), func() {
+		_ = session.Signal(ssh.SIGKILL)
+		_ = session.Close()
+	})
 	err := session.Wait()
+	stop()
 
 	if r.Variable != "" {
 		variables[r.Variable] = buf.String()
 	}
 
-	if r.AllowFail {
-		r.handleAllowFail(err, variables)
-		return nil
-	}
-
-	return err
-}
-
-func (r *ExecCommand) handleAllowFail(err error, variables map[string]any) {
-	if exitError, ok := err.(*ssh.ExitError); ok {
-		variables[r.StepName+"_exit_status"] = exitError.ExitStatus()
-	} else {
-		variables[r.StepName+"_exit_status"] = 0
-	}
-}
-
-func (r *ExecCommand) handleError(err error, variables map[string]any) error {
-	r.Ectx.Logger.Infof("Got an error and attempts = %d", r.Attempts)
-
-	if r.OnEachFailure != nil {
-		innerErr := r.onFailure(r.OnEachFailure, variables)
-		r.Ectx.Logger.Errorf("Got an error when running OnEachFailure: %+v", innerErr)
-	}
-
-	if r.Attempts <= 1 {
-		if r.OnFinalFailure != nil {
-			innerErr := r.onFailure(r.OnFinalFailure, variables)
-			r.Ectx.Logger.Errorf("Got an error when running OnFinalFailure: %+v", innerErr)
-		}
+	if !r.AllowFail {
 		return err
 	}
 
-	if _, ok := err.(*ssh.ExitError); ok {
-		r.Attempts--
-		r.Ectx.Logger.Infof("Got execution failure, will retry (attempts left %d)", r.Attempts)
-		TimeSleep(time.Duration(r.Delay) * time.Second)
-		return r.Execute(variables)
+	if err == nil {
+		variables[r.StepName+"_exit_status"] = 0
+		return nil
 	}
 
-	return err
+	// AllowFail covers the exit status of the command, not a lost connection.
+	exitError, ok := err.(*ssh.ExitError)
+	if !ok {
+		return err
+	}
+	variables[r.StepName+"_exit_status"] = exitError.ExitStatus()
+	return nil
 }
 
-func (r *ExecCommand) onFailure(commands []json.RawMessage, variables map[string]any) error {
+// onFailure runs failure handler commands. Their own errors are only logged.
+func (r *ExecCommand) onFailure(name string, commands []json.RawMessage, variables map[string]any) {
+	if commands == nil {
+		return
+	}
+	if err := r.runCommands(commands, variables); err != nil {
+		r.Ectx.Logger.Errorf("Got an error when running %s: %+v", name, err)
+	}
+}
+
+func (r *ExecCommand) runCommands(commands []json.RawMessage, variables map[string]any) error {
 	cmdScriptObj := struct {
 		Commands any `json:"commands"`
 	}{}

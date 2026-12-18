@@ -1,6 +1,7 @@
 package godexer
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
@@ -56,14 +57,30 @@ func (r *ExecCommand) Execute(variables map[string]any) error {
 		return errors.Errorf("command %q is empty", r.StepName)
 	}
 
-	var cmds []string
+	for attempts := r.Attempts; ; attempts-- {
+		err := r.executeOnce(variables)
+		if err == nil {
+			return nil
+		}
+
+		r.Ectx.Logger.Infof("Got an error and attempts = %d", attempts)
+
+		var exitErr *exec.ExitError
+		if attempts <= 1 || !errors.As(err, &exitErr) {
+			return err
+		}
+
+		r.Ectx.Logger.Infof("Got execution failure, will retry (attempts left %d)", attempts-1)
+		if err := SleepContext(r.Ectx.Context(), time.Duration(r.Delay)*time.Second, TimeSleep); err != nil {
+			return err
+		}
+	}
+}
+
+func (r *ExecCommand) executeOnce(variables map[string]any) error {
+	cmds := make([]string, 0, len(r.Cmd))
 	for _, v := range r.Cmd {
 		cmds = append(cmds, MaybeEvalValue(v, variables).(string))
-	}
-
-	if len(cmds) == 0 {
-		// should never actually happen
-		return errors.Errorf("command %q is empty", r.StepName)
 	}
 
 	r.Ectx.Logger.Info(strings.TrimSpace(fmt.Sprintf("Executing: %s %s", cmds[0], escapeArgs(cmds[1:]))))
@@ -87,37 +104,50 @@ func (r *ExecCommand) Execute(variables map[string]any) error {
 
 	cmd.Env = append(cmd.Env, r.Env...)
 
-	err := cmd.Start()
-	if err != nil {
-		return err
-	}
-	err = cmd.Wait()
+	err := runCmd(r.Ectx.Context(), cmd)
 
 	if r.Variable != "" {
 		variables[r.Variable] = buf.String()
 	}
 
 	if r.AllowFail {
-		if exitError, ok := err.(*exec.ExitError); ok {
-			err = nil
-			variables[r.StepName+"_exit_status"] = exitError.ExitCode()
-		} else {
+		var exitError *exec.ExitError
+		switch {
+		case err == nil:
 			variables[r.StepName+"_exit_status"] = 0
-		}
-	}
-
-	if err != nil {
-		r.Ectx.Logger.Infof("Got an error and attempts = %d", r.Attempts)
-	}
-
-	if r.Attempts > 1 {
-		if _, ok := err.(*exec.ExitError); ok {
-			r.Attempts--
-			r.Ectx.Logger.Infof("Got execution failure, will retry (attempts left %d)", r.Attempts)
-			TimeSleep(time.Duration(r.Delay) * time.Second)
-			err = r.Execute(variables)
+		case errors.As(err, &exitError):
+			variables[r.StepName+"_exit_status"] = exitError.ExitCode()
+			err = nil
 		}
 	}
 
 	return err
+}
+
+// killGracePeriod limits how long runCmd waits for the output of a killed process.
+// Its children may survive and keep the output open.
+const killGracePeriod = 2 * time.Second
+
+// runCmd runs cmd and kills it when ctx is done.
+func runCmd(ctx context.Context, cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+
+	_ = cmd.Process.Kill()
+	select {
+	case <-done:
+	case <-time.After(killGracePeriod):
+	}
+
+	return context.Cause(ctx)
 }

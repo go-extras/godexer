@@ -104,6 +104,8 @@ func (*ForeachCommand) convertIterable(iterable any) (map[string]any, []any, err
 }
 
 func (r *ForeachCommand) prepareCommands() error {
+	// The command can be executed several times, for example inside another foreach.
+	r.commands = make([]Command, 0, len(r.RawCommands))
 	for _, q := range r.RawCommands {
 		var tq struct{ Type string }
 		if err := json.Unmarshal(q, &tq); err != nil {

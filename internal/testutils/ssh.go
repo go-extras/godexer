@@ -207,6 +207,8 @@ func (s *Server) handleChannel(newChannel ssh.NewChannel) {
 				}
 			case "pty-req":
 				req.Reply(true, nil)
+			case "signal":
+				// the test commands do not react to signals
 			default:
 				panic(req.Type)
 			}

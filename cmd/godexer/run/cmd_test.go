@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -367,4 +368,17 @@ func TestRunCmd_MultipleVars(t *testing.T) {
 
 	err := cmd.Cmd().Execute()
 	c.Assert(err, qt.IsNil)
+}
+
+func TestRunCmd_TimeoutStopsProcess(t *testing.T) {
+	c := qt.New(t)
+
+	f := writeTempFile(t, `commands: [{type: exec, cmd: [sleep, "30"]}]`)
+	cmd := newRunCmd()
+	cmd.Cmd().SetArgs([]string{"--quiet", "--timeout", "200ms", f})
+
+	start := time.Now()
+	err := cmd.Cmd().Execute()
+	c.Assert(err, qt.ErrorMatches, "execution failed: .*timed out after 200ms")
+	c.Assert(time.Since(start) < 4*time.Second, qt.IsTrue)
 }
