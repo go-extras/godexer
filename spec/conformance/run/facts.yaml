@@ -1,0 +1,114 @@
+# The operation facts (contracts/core.yaml)
+cases:
+  - name: facts of a Linux machine
+    source: |
+      facts as machine
+
+      output: machine.output
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["uname", "-s", "-n", "-r", "-m"]}
+        result: {exitCode: 0, stdout: "Linux web1 6.8.0-45-generic x86_64\n", stderr: ""}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "PRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nVERSION_CODENAME=noble\nID=ubuntu\nID_LIKE=debian\n"}
+    status: success
+    output: {os: {id: "ubuntu", like: ["debian"], version: "24.04", codename: "noble"}, kernel: "Linux", machine: "x86_64", hostname: "web1"}
+    calls:
+      - machine: local
+        operation: facts
+        args: {}
+  - name: facts of a machine without os-release
+    source: |
+      facts as machine
+
+      output: machine.output.os
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["uname", "-s", "-n", "-r", "-m"]}
+        result: {exitCode: 0, stdout: "Darwin mac.local 25.0.0 arm64\n", stderr: ""}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        failure: {code: "GDX5201"}
+    status: success
+    output: {id: "darwin", like: [], version: "25.0.0"}
+    calls:
+      - machine: local
+        operation: facts
+        args: {}
+  - name: quotes and escapes in os-release
+    source: |
+      facts as machine
+
+      output: machine.output.os
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["uname", "-s", "-n", "-r", "-m"]}
+        result: {exitCode: 0, stdout: "Linux h 6.1 aarch64\n", stderr: ""}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "# comment\nID='rocky'\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"9.\\\"4\\\"\"\n"}
+    status: success
+    output: {id: "rocky", like: ["rhel", "centos", "fedora"], version: "9.\"4\""}
+    calls:
+      - machine: local
+        operation: facts
+        args: {}
+  - name: facts through a session choose the steps
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.facts as machine
+
+      match machine.output.os.id as manager:
+          "debian", "ubuntu":
+              output: "apt"
+          "rhel", "rocky":
+              output: "dnf"
+
+      output: manager.output
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world:
+      - machine: web01
+        operation: exec
+        args: {cmd: ["uname", "-s", "-n", "-r", "-m"]}
+        result: {exitCode: 0, stdout: "Linux web01 6.1.0 x86_64\n", stderr: ""}
+      - machine: web01
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "ID=debian\nVERSION_ID=\"12\"\n"}
+    status: success
+    output: "apt"
+    calls:
+      - open: web01
+      - machine: web01
+        operation: facts
+        args: {}
+      - close: web01
+  - name: uname that fails
+    source: |
+      facts
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["uname", "-s", "-n", "-r", "-m"]}
+        result: {exitCode: 1, stdout: "", stderr: "no uname"}
+    status: failed
+    error: {code: GDX5101, at: "1:1"}
+    calls:
+      - machine: local
+        operation: facts
+        args: {}
