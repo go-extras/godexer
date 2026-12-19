@@ -483,7 +483,7 @@ func (c *checker) is(x *syntax.Is) ir.Expr {
 func (c *checker) selection(x *syntax.Select) ir.Expr {
 	name := x.Name.Name
 	// params.name is the parameter itself. A template has no "params".
-	if all := c.scope.find("params"); all != nil && isName(x.X, "params") && !c.constant {
+	if all := c.scope.find("params"); all != nil && !all.record && isName(x.X, "params") && !c.constant {
 		i := slices.IndexFunc(all.all, func(b *binding) bool { return b.v.Name == name })
 		if i < 0 {
 			c.reportf(diag.UnknownField, x.Name.Range, "there is no parameter %q%s", name, suggest(name, all.v.Type.FieldNames()))

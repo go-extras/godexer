@@ -132,6 +132,7 @@ func TestDebug(t *testing.T) {
 					eval: map[string]string{
 						`name + "!"`: `"Ann!"`, "token": "[redacted]", "len(name)": "3",
 						"nope": `error: (?s).*unknown name "nope".*`, "1 +": "error: .+",
+						"params.name": `"Ann"`, `params.name + "?"`: `"Ann?"`, "params.nope": "error: .+",
 					},
 				},
 				{resume: "next", reason: "step", stack: []string{"scenario main.gdx main.gdx:11"}, vars: map[string]string{"hello": "{.*"}},
@@ -140,7 +141,7 @@ func TestDebug(t *testing.T) {
 				{resume: "stepOut", reason: "step", stack: []string{"scenario main.gdx main.gdx:16"}},
 				{
 					resume: "stepIn", reason: "step", stack: []string{"lib lib.gdx:3", "scenario main.gdx main.gdx:16"},
-					vars: map[string]string{"who": `"Ann"`}, eval: map[string]string{"name": `error: (?s).*unknown name "name".*`},
+					vars: map[string]string{"who": `"Ann"`}, eval: map[string]string{"name": `error: (?s).*unknown name "name".*`, "params.who": `"Ann"`},
 				},
 				{resume: "stepOut", reason: "step", stack: []string{"scenario main.gdx main.gdx:18"}},
 				{resume: "continue"},

@@ -20,7 +20,7 @@ func Expr(name, src string, vars []*ir.Var, want *types.Type) (ir.Expr, diag.Lis
 	c := newChecker(&project{files: map[string]*file{name: f}}, f)
 	for _, v := range vars {
 		if _, ok := c.scope.names[v.Name]; !ok {
-			c.scope.names[v.Name] = &binding{name: &syntax.Ident{Name: v.Name}, v: v}
+			c.scope.names[v.Name] = &binding{name: &syntax.Ident{Name: v.Name}, v: v, record: v.Name == "params"}
 		}
 	}
 	x := c.expr(tree)
