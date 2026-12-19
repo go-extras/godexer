@@ -180,18 +180,23 @@ func writeTempFile(t *testing.T, content string) string {
 func TestValidateCmd_GDX(t *testing.T) {
 	tests := []struct {
 		name   string
+		file   string
 		source string
 		code   int
 		err    string
 	}{
-		{"valid", "param a: int\n\nmessage \"$a\"\n", 0, ""},
-		{"syntax error", "param\n", 3, `(?s).*main.gdx:1:6: error\[GDX1101\].*`},
-		{"type error", "message 1\n", 3, `(?s).*main.gdx:1:9: error\[GDX2301\].*\n    message 1\n            \^`},
+		{"valid", "main.gdx", "param a: int\n\nmessage \"$a\"\n", 0, ""},
+		{"syntax error", "main.gdx", "param\n", 3, `(?s).*main.gdx:1:6: error\[GDX1101\].*`},
+		{"type error", "main.gdx", "message 1\n", 3, `(?s).*main.gdx:1:9: error\[GDX2301\].*\n    message 1\n            \^`},
+		{"YAML form", "main.yaml", "version: 2\nparams:\n  a: {type: int}\nsteps:\n  - message: Value ${{ a }}\n", 0, ""},
+		{"JSON", "main.json", `{"version": 2, "steps": [{"message": "hi"}]}`, 0, ""},
+		{"error in the YAML form", "main.yaml", "version: 2\nsteps:\n  - message: ${{ 1 }}\n", 3, `(?s).*main.yaml:3:18: error\[GDX2301\].*\n      - message: \$\{\{ 1 \}\}\n                     \^`},
+		{"strict YAML", "main.yaml", "version: 2\nsteps:\n  - message: hi\n  - message: hi\n    message: ho\n", 3, `(?s).*main.yaml:5:5: error\[GDX1303\].*`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			path := filepath.Join(t.TempDir(), "main.gdx")
+			path := filepath.Join(t.TempDir(), tt.file)
 			c.Assert(os.WriteFile(path, []byte(tt.source), 0o600), qt.IsNil)
 			cmd := validatecmd.New(&shared.Context{}).Cmd()
 			cmd.SilenceErrors, cmd.SilenceUsage = true, true

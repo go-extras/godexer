@@ -78,7 +78,7 @@ func Check(entry string, read Sources) (*ir.Program, diag.List) {
 
 // add parses a file and loads the files that it names.
 func (p *project) add(name, text string) *file {
-	tree, diags := syntax.Parse(name, text)
+	tree, diags := syntax.ParseFile(name, text)
 	p.syntax = append(p.syntax, diags...)
 	f := &file{name: name, tree: tree}
 	p.files[name] = f

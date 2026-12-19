@@ -8,7 +8,7 @@
 | Language | Godexer Scenario Language |
 | Native source extension | `.gdx` |
 | External template extension | `.gdxt` |
-| Alternative representation | Strict YAML 2 |
+| Alternative representation | Strict YAML ([yaml.md](yaml.md)) |
 | Execution models | Interpreted and compiled |
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
@@ -41,6 +41,7 @@
 | Sessions | `sessions.md` defines the lifetime of a session, the session types `local`, `ssh` and `sudo`, the operations of `host` on another machine, and lost connections |
 | Dry run | `dry-run.md` defines which steps a dry run performs, unknown values, the prediction of handlers and the report |
 | Standard library | Added the state operations `directory`, `package` and `service`, with the calls of `host` that they make |
+| YAML form | `yaml.md` defines the strict YAML form: which files are YAML scenarios, the GDX text that a YAML file denotes, positions, and the codes `GDX1301` to `GDX1307`; section 32 is a summary |
 
 ## Changes in Draft 2
 
@@ -2342,6 +2343,7 @@ More rules for paths:
 - A file is found by its name alone. Two names that reach one file through a symbolic link are two modules.
 - A file that cannot be found or read is the error `GDX2101`, at the path.
 - A module can be imported under several aliases and by several files. It is loaded once.
+- The name of a file decides its form. A file whose name ends in `.yaml`, `.yml` or `.json` is read in the YAML form ([yaml.md](yaml.md)), every other file as GDX. A project can hold files of both forms.
 
 The files of a project are the entry file and every file that it reaches through `import`, and through `include`, `embed` and `fill ... with` when they name a path. A file that nothing reaches is not checked.
 
@@ -5881,47 +5883,46 @@ Each of them looks at the machine first and changes only what differs, so a scen
 
 # 32. YAML representation
 
-GDX and strict YAML are alternative source representations of the same semantic language.
+A scenario can be written as a `.gdx` file or as a YAML file. Both are forms of one language. [yaml.md](yaml.md) defines the YAML form; this section is a summary of it.
+
+A YAML scenario denotes a GDX text. Everything after the parse stage is defined once: names, types, values, the plan, the run and the diagnostics of the check have the same meaning in both forms. Diagnostics point into the file that was written.
 
 ## 32.1. Retention scenario
+
+The module of appendix A in the YAML form:
 
 ```yaml
 version: 2
 
+description: Removes old releases from a directory.
+
 params:
   dir:
+    description: The directory that holds the releases.
     type: string
     primary: true
-
   keep:
+    description: Number of releases to preserve.
     type: int
     default: 5
 
 requiredSessions:
   h:
-    type: ssh
+    type: host
 
-commands:
-  - type: h.list
-    id: files
-    args:
-      path: ${{ dir }}
-      kind: file
+steps:
+  - h.fs.list: ${{ dir }}
+    as: files
 
   - values:
-      old: >-
-        ${{ files.output
-            |> sortBy("name")
-            |> reverse
-            |> drop(keep) }}
+      old: ${{ files.output |> sortBy("name") |> reverse |> drop(keep) }}
 
-  - type: h.file
-    each:
-      as: entry
-      in: ${{ old }}
-    args:
-      path: ${{ entry.path }}
-      state: absent
+  - h.exec: [rm, -rf, --, "${{ entry.path }}"]
+    each: entry in old
+    description: Removing ${{ entry.name }}
+
+outputs:
+  removed: ${{ len(old) }}
 ```
 
 ## 32.2. Module invocation
@@ -5934,49 +5935,42 @@ imports:
 
 requiredSessions:
   remote:
-    type: ssh
+    type: host
 
-commands:
-  - type: retention
+steps:
+  - retention: /opt/application/releases
     args:
-      dir: /opt/application/releases
       keep: 5
-
     using:
-      h: remote
+      h: ${{ remote }}
 ```
 
-The canonical YAML representation expands positional arguments to named arguments.
-
-Both command-style module invocation and explicit inclusion are resolved through the same invocation contract.
+The first key of a step says what the step does: an operation, a module, `values`, `group`, `include`, `embed`, `match` or `slot`. Its value is the primary argument. The named arguments stand in `args`, never next to the properties of the step.
 
 ## 32.3. YAML expression rules
 
-A complete expression preserves its type.
+A scalar of data is a literal, an expression in `${{ ... }}`, or a string with expressions in it.
 
 ```yaml
 servers: ${{ hosts }}
 port: ${{ port }}
-enabled: ${{ enabled }}
-```
-
-An interpolated string produces a string.
-
-```yaml
 url: "https://${{ host }}:${{ port }}"
 ```
 
-Condition fields accept expression source directly.
+A scalar that is one expression keeps its type. Every other scalar is a string.
+
+`when`, `each` and the subject of `match` hold GDX source without `${{`.
 
 ```yaml
 when: enabled and not maintenance
+each: server in servers
 ```
 
-Literal content is available through `!literal`.
+The tag `!literal` keeps a text as it is.
 
 ```yaml
 content: !literal |
-  message "${{ preserved }}"
+  TOKEN: ${{ secrets.TOKEN }}
 ```
 
 ## 32.4. Representation rules
@@ -5984,47 +5978,32 @@ content: !literal |
 | GDX | YAML |
 |---|---|
 | `primary param name: T` | `params.name.primary: true` |
-| `param name: T` | `params.name.type` |
-| Parameter default | `params.name.default` |
+| `param name: T = value` | `params.name.type`, `params.name.default` |
 | `secret name: T` | `secrets.name.type` |
 | `session name: T` | `requiredSessions.name.type` |
-| Initial `values` | `values` or first sequence entry |
-| Sequential `values` | `values` entry in `commands` |
-| Managed `sessions` | `sessions` |
-| Command | `type`, `id`, `args` |
-| `when` | `when` |
-| `description` | `description` |
-| `sensitive` | `sensitive` |
-| `match` step | `match`, `id`, `cases` with `values`, `steps` and `output`, and `else` |
-| `match` value | A mapping tagged `!match` with `on`, `cases` with `values` and `value`, and `else` |
-| `each` | `each.as`, `each.in`, optional `each.key` |
-| `group` | `group`, `steps` |
-| `include` | `include`, `args`, `forward`, `using` |
-| `embed` | `embed`, `args`, `fills` |
-| `slot` | `slot`, `args`, `returns`, `default` |
-| `trait` | Entry in `traits` |
-| `use` | Entry in the ordered `use` list |
-| `template` | Entry in `templates` |
-| `handler` | Entry in `handlers` |
-| `on failure` | `onFailure` |
-| `always` | `always` |
-| `output` | `output` |
-| `outputs` | `outputs` |
-| `extension` | Entry in `extensions` |
+| `values:` | A step with the first key `values` |
+| `head argument as name:` | A step: the head is its first key, the argument its value, and `as` |
+| Named arguments | `args` |
+| `each: name in x` | `each: name in x` |
+| `on failure:` | `onFailure` |
+| `output: T = value` | `outputType` and `output` |
+| `match` as a step | A step with the first key `match`, `cases` and `else` |
+| `match` as a value | A mapping with the tag `!match`, with `match`, `cases` and `else` |
+| `collect` | A mapping with the tag `!collect` |
+| A typed construction | A mapping with the tag `!construct` |
+| `trait`, `template`, `handler`, `test` | Entries of `traits`, `templates`, `handlers`, `tests` |
+
+Appendix A of yaml.md has the complete table.
 
 ## 32.5. YAML validation
 
-The YAML frontend requires:
+The YAML form is strict:
 
-- Explicit `version: 2`.
-- YAML 1.2 scalar interpretation.
-- Duplicate-key rejection.
-- Unknown-field rejection.
-- Explicit nulls.
-- Ordered sequences for executable steps.
-- The same presence, binding and type semantics as GDX.
-
-YAML-native merge keys are excluded.
+- A YAML file is a scenario of Version 2 if its document has the key `version`. Its value is `2`.
+- Values are read by the rules of GDX literals, not by a YAML schema. `yes`, `no`, `on`, `off`, `y`, `n` and `~` are errors, and so is a plain scalar that looks like a number and is not one.
+- A key that its mapping does not know, a duplicate key and an empty value are errors.
+- Anchors, aliases, merge keys, other tags and several documents are errors.
+- Every error has a code and a position in the YAML file.
 
 ---
 
@@ -7165,7 +7144,7 @@ Existing unversioned YAML scenarios continue to use version 1 behavior.
 Version 2 is selected by:
 
 - The `.gdx` source format.
-- An explicit `version: 2` YAML declaration.
+- The key `version` in the document of a YAML or JSON file. Its value must be `2` (yaml.md, section 2.2). A YAML or JSON file without the key is a scenario of version 1.
 
 Version 1 expressions must never be silently reinterpreted as version 2 expressions.
 
@@ -7273,9 +7252,8 @@ The remaining specification work includes:
 
 - The format of the checked plan, the event stream and the protocol for extensions in a separate process ([README.md](README.md)).
 - The GDX modules of the composed standard operations.
-- A YAML form for `collect` and for typed construction.
 - A reference lexer covering all Unicode and interpolation edge cases.
-- Complete machine-readable extension and YAML schemas.
+- Complete machine-readable extension schemas.
 - Exhaustive type-checking tests.
 - Cross-backend execution equivalence.
 - Resource recovery and cancellation tests.

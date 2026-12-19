@@ -1,0 +1,87 @@
+# Projects with files of both forms (yaml.md, section 11).
+cases:
+  - name: a GDX scenario imports a YAML module
+    files:
+      main.gdx: |
+        import "./lib/retention.yaml" as retention
+
+        retention "/opt/releases":
+            keep: 3
+      lib/retention.yaml: |
+        version: 2
+        params:
+          dir: {type: string, primary: true}
+          keep: {type: int, default: 5}
+        steps:
+          - exec: [ls, "${{ dir }}"]
+    ok: true
+  - name: a YAML scenario imports a GDX module
+    files:
+      main.yaml: |
+        version: 2
+        imports:
+          deploy: ./lib/deploy.gdx
+        params:
+          release: {type: string}
+        steps:
+          - deploy: ${{ release }}
+      lib/deploy.gdx: |
+        primary param release: string
+
+        exec ["deploy", release]
+    ok: true
+  - name: a YAML scenario includes a YAML scenario
+    files:
+      main.yaml: |
+        version: 2
+        steps:
+          - include: ./other.yml
+            args:
+              name: web01
+      other.yml: |
+        version: 2
+        params:
+          name: {type: string}
+        steps:
+          - message: Hello, ${{ name }}
+    ok: true
+  - name: a module of version 1
+    files:
+      main.gdx: |
+        import "./old.yaml" as old
+
+        old
+      old.yaml: |
+        commands:
+          - type: message
+            message: hi
+    error: {code: GDX1307, at: "1:1", file: old.yaml}
+  - name: an error of the check in a YAML file
+    files:
+      main.yaml: |
+        version: 2
+        steps:
+          - values:
+              a: x + ${{ 1 + nope }}
+    error: {code: GDX2001, at: "4:22"}
+  - name: an unknown argument in a YAML file
+    files:
+      main.yaml: |
+        version: 2
+        steps:
+          - exec: [ls]
+            args:
+              workdri: /tmp
+    error: {code: GDX2202, at: "5:7"}
+  - name: a syntax error in an imported YAML file
+    files:
+      main.gdx: |
+        import "./lib.yaml" as lib
+
+        lib
+      lib.yaml: |
+        version: 2
+        steps:
+          - message: hi
+            when: a +
+    error: {code: GDX1101, at: "4:14", file: lib.yaml}

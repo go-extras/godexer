@@ -68,7 +68,7 @@ func (c *Command) Cmd() *cobra.Command { return c.cmd }
 func (c *Command) run(cmd *cobra.Command, args []string) error {
 	path := args[0]
 	if !shared.IsGDX(path) {
-		return shared.NewExitErrorf(shared.ExitArguments, "%s is not a .gdx file", path)
+		return shared.NewExitErrorf(shared.ExitArguments, "%s is not a GDX scenario: a .gdx file, or a YAML or JSON file with the key \"version\"", path)
 	}
 	if c.check && c.output == "-" {
 		return shared.NewExitErrorf(shared.ExitArguments, "--check needs --output")

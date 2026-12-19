@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-extras/godexer/internal/cmdline"
 	"github.com/go-extras/godexer/internal/project"
+	"github.com/go-extras/godexer/syntax"
 )
 
 // The exit status of commands for .gdx scenarios (spec/command-line.md).
@@ -21,8 +22,20 @@ const (
 	ExitWorkLeft  = 4 // a dry run with --exit-code found work for a run
 )
 
-// IsGDX reports whether a path names a scenario in the GDX language.
-func IsGDX(path string) bool { return filepath.Ext(path) == ".gdx" }
+// IsGDX reports whether a path names a scenario in the GDX language: a .gdx
+// file, or a YAML or JSON file whose document has the key "version"
+// (spec/yaml.md, section 2.2). Other YAML and JSON files are scenarios of
+// version 1.
+func IsGDX(path string) bool {
+	if filepath.Ext(path) == ".gdx" {
+		return true
+	}
+	if path == "-" || !syntax.IsYAMLName(filepath.ToSlash(path)) {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && syntax.IsVersion2(data)
+}
 
 // projectFile marks the root of a project (spec/command-line.md).
 const projectFile = "godexer.yaml"

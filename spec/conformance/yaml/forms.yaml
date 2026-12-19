@@ -1,0 +1,869 @@
+# YAML sources and the GDX texts that they denote (yaml.md, sections 4 to 8).
+cases:
+  - name: the version alone
+    source: |
+      version: 2
+    gdx: ""
+  - name: a step without a primary argument
+    source: |
+      version: 2
+      steps:
+        - message:
+    gdx: |
+      message
+  - name: plain scalars of data
+    source: |
+      version: 2
+      steps:
+        - values:
+            port: 8080
+            negative: -1
+            mode: 0o644
+            ratio: 1.20
+            wait: 1h30m
+            off: null
+            yes: true
+            name: web01
+            path: /opt/app
+            flag: -v
+            version: v1.2
+            text: "8080"
+            dotted: "10.0.0.11"
+    gdx: |
+      values:
+          port: 8080
+          negative: -1
+          mode: 0o644
+          ratio: 1.20
+          wait: 1h30m
+          off: null
+          yes: true
+          name: "web01"
+          path: "/opt/app"
+          flag: "-v"
+          version: "v1.2"
+          text: "8080"
+          dotted: "10.0.0.11"
+  - name: expressions and strings with expressions
+    source: |
+      version: 2
+      params:
+        basePort: {type: int}
+        host: {type: string}
+      steps:
+        - values:
+            port: ${{ basePort + 1 }}
+            quoted: "${{ basePort + 1 }}"
+            url: https://${{ host }}:${{ basePort + 1 }}/health
+            price: $5 and $HOME stay as they are
+            spaced: " ${{ host }}"
+            inner: '${{ "Hello, $host" }}'
+    gdx: |
+      params:
+          basePort: int
+          host: string
+      values:
+          port: basePort + 1
+          quoted: basePort + 1
+          url: "https://$(host):$(basePort + 1)/health"
+          price: "$$5 and $$HOME stay as they are"
+          spaced: " $(host)"
+          inner: "Hello, $host"
+  - name: escapes in a string
+    source: |
+      version: 2
+      steps:
+        - values:
+            text: "a \"b\" \\ c\td\u0001"
+            lines: |
+              one
+              two
+    gdx: |
+      values:
+          text: "a \"b\" \\ c\td\u0001"
+          lines: "one\ntwo\n"
+  - name: an expression in a literal block
+    source: |
+      version: 2
+      params:
+        files: {type: "list[string]"}
+        keep: {type: int}
+      steps:
+        - values:
+            old: |-
+              ${{ files
+                  |> drop(keep) }}
+    gdx: |
+      params:
+          files: list[string]
+          keep: int
+      values:
+          old: files |> drop(keep)
+  - name: literal text
+    source: |
+      version: 2
+      steps:
+        - values:
+            content: !literal |
+              TOKEN: ${{ secrets.TOKEN }}
+            plain: !literal ${{ x }}
+    gdx: |
+      values:
+          content: "TOKEN: $${{ secrets.TOKEN }}\n"
+          plain: "$${{ x }}"
+  - name: sequences
+    source: |
+      version: 2
+      steps:
+        - values:
+            ports: [80, 443]
+            empty: []
+            nested: [[1, 2], [3]]
+            servers:
+              - name: web01
+                address: "10.0.0.11"
+              - name: web02
+                address: "10.0.0.12"
+    gdx: |
+      values:
+          ports: [80, 443]
+          empty: []
+          nested: [[1, 2], [3]]
+          servers:
+              - name: "web01"
+                address: "10.0.0.11"
+              - name: "web02"
+                address: "10.0.0.12"
+  - name: mappings and keys of data
+    source: |
+      version: 2
+      params:
+        environment: {type: string}
+      steps:
+        - exec: [deploy]
+          args:
+            env:
+              APP_ENV: ${{ environment }}
+              LOG_LEVEL: info
+              custom-key: "1"
+              80: http
+              true: "yes"
+    gdx: |
+      params:
+          environment: string
+      exec ["deploy"]:
+          args:
+              env:
+                  APP_ENV: environment
+                  LOG_LEVEL: "info"
+                  "custom-key": "1"
+                  "80": "http"
+                  true: "yes"
+  - name: collect
+    source: |
+      version: 2
+      params:
+        servers: {type: "list[Server]"}
+      types:
+        Server:
+          fields:
+            name: {type: string}
+            host: {type: string}
+            port: {type: int}
+            enabled: {type: bool}
+      steps:
+        - values:
+            addresses: !collect
+              each: server in servers
+              when: server.enabled
+              key: ${{ server.name }}
+              item: ${{ server.host }}:${{ server.port }}
+    gdx: |
+      params:
+          servers: list[Server]
+      type Server:
+          name: string
+          host: string
+          port: int
+          enabled: bool
+      values:
+          addresses: collect
+              each: server in servers
+              when: server.enabled
+              key: server.name
+              item: "$(server.host):$(server.port)"
+  - name: match as a value
+    source: |
+      version: 2
+      params:
+        system: {type: string}
+        code: {type: "int?", default: null}
+      steps:
+        - values:
+            family: !match
+              match: system
+              cases:
+                - case: [debian, ubuntu]
+                  value: debian
+                - case: [rhel, rocky, almalinux]
+                  value: redhat
+              else: other
+            state: !match
+              match: code ?? -1
+              cases:
+                - case: [0]
+                  value: running
+                - case: [3, -4]
+                  value: stopped
+                - case: ["0"]
+                  value: never
+              else: unknown
+    gdx: |
+      params:
+          system: string
+          code: int? = null
+      values:
+          family: match system
+              "debian", "ubuntu": "debian"
+              "rhel", "rocky", "almalinux": "redhat"
+              else: "other"
+          state: match code ?? -1
+              0: "running"
+              3, -4: "stopped"
+              "0": "never"
+              else: "unknown"
+  - name: construct
+    source: |
+      version: 2
+      types:
+        Server:
+          fields:
+            name: {type: string}
+            host: {type: string}
+      params:
+        name: {type: string}
+      steps:
+        - values:
+            primary: !construct
+              type: Server
+              forward: params only [name]
+              fields:
+                host: "10.0.0.11"
+            other: !construct
+              type: Server
+              fields:
+                name: b
+                host: c
+    gdx: |
+      type Server:
+          name: string
+          host: string
+      params:
+          name: string
+      values:
+          primary: Server
+              forward params only [name]
+              host: "10.0.0.11"
+          other: Server
+              name: "b"
+              host: "c"
+  - name: documentation
+    source: |
+      version: 2
+      description: |
+        Removes old releases.
+
+        Keeps the newest.
+      params:
+        dir:
+          description: The directory.
+          type: string
+          primary: true
+        keep:
+          type: int
+          default: 5
+    gdx: |
+      ## Removes old releases.
+      ##
+      ## Keeps the newest.
+
+      params:
+          ## The directory.
+          primary dir: string
+          keep: int = 5
+  - name: imports and extensions
+    source: |
+      version: 2
+      imports:
+        retention: ./lib/retention.yaml
+        deploy: ./lib/deploy.gdx
+      extensions:
+        http: godexer/http
+    gdx: |
+      import "./lib/retention.yaml" as retention
+      import "./lib/deploy.gdx" as deploy
+      extension "godexer/http" as http
+  - name: embedded parameters and fields
+    source: |
+      version: 2
+      imports:
+        database: ./database.gdx
+      params:
+        embed database.Params:
+        keep: {type: int}
+      types:
+        Server:
+          description: A machine.
+          fields:
+            embed database.Target:
+            name: {type: string}
+            enabled: {type: bool, default: true}
+            region: {type: string, optional: true}
+        Page[T]:
+          fields:
+            items: {type: "list[T]"}
+            next: {type: "string?", optional: true}
+    gdx: |
+      import "./database.gdx" as database
+      params:
+          embed database.Params
+          keep: int
+      ## A machine.
+      type Server:
+          embed database.Target
+          name: string
+          enabled: bool = true
+          region?: string
+      type Page[T]:
+          items: list[T]
+          next?: string?
+  - name: secrets, sessions, resources and defaults
+    source: |
+      version: 2
+      secrets:
+        deployKey:
+          type: ssh.identity
+      requiredSessions:
+        target:
+          description: The machine to deploy to.
+          type: host
+      resources:
+        startupScript: {text: ./scripts/start.sh}
+        application: {bytes: ./dist/application}
+      sessions:
+        here:
+          type: local
+        remote:
+          type: ssh
+          settings:
+            host: web01
+            user: deploy
+            identity: ${{ deployKey }}
+      defaults:
+        - set:
+            timeout: 30s
+        - for: remote.exec
+          set:
+            user: deploy
+    gdx: |
+      secret deployKey: ssh.identity
+      ## The machine to deploy to.
+      session target: host
+      resources:
+          startupScript: text "./scripts/start.sh"
+          application: bytes "./dist/application"
+      sessions:
+          here: local
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: deployKey
+      defaults:
+          timeout: 30s
+      defaults for remote.exec:
+          user: "deploy"
+  - name: handlers and notify
+    source: |
+      version: 2
+      handlers:
+        reload:
+          description: Reloads the server.
+          steps:
+            - exec: [nginx, -s, reload]
+      steps:
+        - writefile: /etc/nginx/nginx.conf
+          args:
+            content: "events {}\n"
+          notify: reload
+        - writefile: /etc/motd
+          args:
+            content: hi
+          notify: [reload]
+    gdx: |
+      ## Reloads the server.
+      handler reload:
+          exec ["nginx", "-s", "reload"]
+      writefile "/etc/nginx/nginx.conf":
+          args:
+              content: "events {}\n"
+          notify: reload
+      writefile "/etc/motd":
+          args:
+              content: "hi"
+          notify: [reload]
+  - name: traits
+    source: |
+      version: 2
+      traits:
+        longRunning:
+          set:
+            policy:
+              timeout: 1h
+        retry:
+          for: [exec, writefile]
+          params:
+            count: {type: int, default: 3}
+          use:
+            - longRunning
+          set:
+            policy:
+              attempts: ${{ count }}
+      steps:
+        - exec: [make]
+          use:
+            - retry:
+                count: 5
+            - longRunning
+    gdx: |
+      trait longRunning:
+          policy:
+              timeout: 1h
+      trait retry for exec, writefile:
+          param count: int = 3
+          use longRunning
+          policy:
+              attempts: count
+      exec ["make"]:
+          use retry:
+              count: 5
+          use longRunning
+  - name: a template with sections and a test
+    source: |
+      version: 2
+      templates:
+        upstream:
+          returns: string
+          params:
+            name: {type: string}
+            servers: {type: "list[string]"}
+          values:
+            count: ${{ len(servers) }}
+          sections:
+            members:
+              each: server in servers
+              separator: "\n"
+              text: server ${{ server }};
+          text: |
+            # ${{ count }} servers
+            upstream ${{ name }} {
+                $[[ members ]]
+            }
+      tests:
+        Empty upstream:
+          template: upstream
+          input:
+            name: app
+            servers: []
+          expect: "# 0 servers\nupstream app {\n}\n"
+    gdx: |
+      template upstream returns string:
+          param name: string
+          param servers: list[string]
+          values:
+              count: len(servers)
+          section members:
+              each: server in servers
+              separator: "\n"
+              text: "server $(server);"
+          text: f|
+              # $(count) servers
+              upstream $(name) {
+                  $[members]
+              }
+      test "Empty upstream":
+          template: upstream
+          input:
+              name: "app"
+              servers: []
+          expect: "# 0 servers\nupstream app {\n}\n"
+  - name: a test without input
+    source: |
+      version: 2
+      templates:
+        hello:
+          text: Hello
+      tests:
+        Hello:
+          template: hello
+          expect: Hello
+    gdx: |
+      template hello:
+          text: "Hello"
+      test "Hello":
+          template: hello
+          expect: "Hello"
+  - name: a template with an external source
+    source: |
+      version: 2
+      templates:
+        motd:
+          params:
+            name: {type: string}
+          source: ./motd.tmpl
+    gdx: |
+      template motd:
+          param name: string
+          source: "./motd.tmpl"
+  - name: properties of an operation
+    source: |
+      version: 2
+      params:
+        packages: {type: "list[string]"}
+        family: {type: string}
+      steps:
+        - exec: [apt-get, install, --yes, "${{ name }}"]
+          as: installed
+          each: name in packages
+          concurrency: 2
+          maxFailures: 1
+          when: family == "debian"
+          description: Installing ${{ name }}
+          sensitive: false
+          policy:
+            timeout: 2m
+          onFailure:
+            - message: Could not install ${{ name }}
+          always:
+            - message: Done
+          output: ${{ result.stdout }}
+    gdx: |
+      params:
+          packages: list[string]
+          family: string
+      exec ["apt-get", "install", "--yes", name] as installed:
+          each: name in packages
+          concurrency: 2
+          maxFailures: 1
+          when: family == "debian"
+          description: "Installing $(name)"
+          sensitive: false
+          policy:
+              timeout: 2m
+          on failure:
+              message "Could not install $(name)"
+          always:
+              message "Done"
+          output: result.stdout
+  - name: a typed output and named outputs
+    source: |
+      version: 2
+      steps:
+        - exec: [nproc]
+          as: cpu
+          outputType: int
+          output: ${{ parse[int](trim(result.stdout)) }}
+      outputs:
+        cores: ${{ cpu.output }}
+    gdx: |
+      exec ["nproc"] as cpu:
+          output: int = parse[int](trim(result.stdout))
+      outputs:
+          cores: cpu.output
+  - name: the output of a scenario
+    source: |
+      version: 2
+      outputType: string
+      output: done
+    gdx: |
+      output: string = "done"
+  - name: module invocations, include and embed
+    source: |
+      version: 2
+      imports:
+        retention: ./retention.yaml
+        rolling: ./rolling.gdx
+      params:
+        root: {type: string}
+        release: {type: string}
+        servers: {type: "list[string]"}
+      requiredSessions:
+        remote: {type: host}
+      steps:
+        - retention: ${{ root + "/releases" }}
+          args:
+            keep: 10
+          using:
+            h: ${{ remote }}
+        - include: ./deploy.yaml
+          as: deployment
+          forward: params only [release]
+          args:
+            host: web01
+        - embed: rolling
+          args:
+            hosts: ${{ servers }}
+          fills:
+            install:
+              as: target
+              steps:
+                - exec: [deploy-web, "${{ target }}", "${{ release }}"]
+              outputs:
+                healthUrl: https://${{ target }}/health
+            verify:
+              with: ./verify.gdx
+              args:
+                strict: true
+    gdx: |
+      import "./retention.yaml" as retention
+      import "./rolling.gdx" as rolling
+      params:
+          root: string
+          release: string
+          servers: list[string]
+      session remote: host
+      retention root + "/releases":
+          args:
+              keep: 10
+          using:
+              h: remote
+      include "./deploy.yaml" as deployment:
+          forward params only [release]
+          args:
+              host: "web01"
+      embed rolling:
+          args:
+              hosts: servers
+          fill install as target:
+              exec ["deploy-web", target, release]
+              outputs:
+                  healthUrl: "https://$(target)/health"
+          fill verify with "./verify.gdx":
+              args:
+                  strict: true
+  - name: a group
+    source: |
+      version: 2
+      params:
+        region: {type: string}
+        servers: {type: "list[string]"}
+      steps:
+        - group: Check ${{ region }}
+          as: checks
+          each: server in servers
+          concurrency: 10
+          values:
+            url: https://${{ server }}/health
+          steps:
+            - exec: [curl, "${{ url }}"]
+              as: health
+              policy:
+                allowFail: true
+          outputs:
+            host: ${{ server }}
+            healthy: ${{ health.succeeded }}
+        - group: 2026
+          steps:
+            - message: hi
+    gdx: |
+      params:
+          region: string
+          servers: list[string]
+      group "Check $(region)" as checks:
+          each: server in servers
+          concurrency: 10
+          values:
+              url: "https://$(server)/health"
+          steps:
+              exec ["curl", url] as health:
+                  policy:
+                      allowFail: true
+          outputs:
+              host: server
+              healthy: health.succeeded
+      group "2026":
+          steps:
+              message "hi"
+  - name: a group with sessions, defaults and handlers
+    source: |
+      version: 2
+      params:
+        server: {type: string}
+      steps:
+        - group: remote work
+          sessions:
+            remote:
+              type: ssh
+              settings:
+                host: ${{ server }}
+          defaults:
+            - set:
+                timeout: 1m
+          handlers:
+            done:
+              steps:
+                - message: done
+          steps:
+            - remote.exec: [uname]
+              notify: done
+    gdx: |
+      params:
+          server: string
+      group "remote work":
+          sessions:
+              remote: ssh
+                  host: server
+          defaults:
+              timeout: 1m
+          handler done:
+              message "done"
+          steps:
+              remote.exec ["uname"]:
+                  notify: done
+  - name: a match step
+    source: |
+      version: 2
+      params:
+        os: {type: string}
+        release: {type: string}
+      steps:
+        - match: os
+          as: install
+          cases:
+            - case: [debian, ubuntu]
+              steps:
+                - exec: [apt-get, install, "${{ release }}"]
+                  as: done
+              output: ${{ done.stdout }}
+            - case: [rhel]
+              output: none
+          else:
+            steps:
+              - fail: Unknown system
+    gdx: |
+      params:
+          os: string
+          release: string
+      match os as install:
+          "debian", "ubuntu":
+              exec ["apt-get", "install", release] as done
+              output: done.stdout
+          "rhel":
+              output: "none"
+          else:
+              fail "Unknown system"
+  - name: slots
+    source: |
+      version: 2
+      params:
+        host: {type: string}
+      steps:
+        - slot: install
+          as: app
+          args:
+            host: ${{ host }}
+          returns:
+            healthUrl: {type: string}
+          default:
+            steps:
+              - message: Nothing to install
+            outputs:
+              healthUrl: http://localhost/health
+        - slot: verify
+          optional: true
+        - slot: notify
+    gdx: |
+      params:
+          host: string
+      slot install as app:
+          args:
+              host: host
+          returns:
+              healthUrl: string
+          default:
+              message "Nothing to install"
+              outputs:
+                  healthUrl: "http://localhost/health"
+      slot verify:
+          optional: true
+      slot notify
+  - name: JSON
+    source: |
+      {"version": 2,
+       "params": {"names": {"type": "list[string]"}},
+       "steps": [
+         {"exec": ["echo", "${{ len(names) }}"], "as": "said",
+          "description": "Counting ${{ len(names) }} names"},
+         {"values": {"wait": "${{ 30s }}", "n": 3, "on": "on"}}
+       ],
+       "outputs": {"out": "${{ said.stdout }}"}}
+    gdx: |
+      params:
+          names: list[string]
+      exec ["echo", len(names)] as said:
+          description: "Counting $(len(names)) names"
+      values:
+          wait: 30s
+          n: 3
+          on: "on"
+      outputs:
+          out: said.stdout
+  - name: file retention
+    source: |
+      version: 2
+
+      description: Removes old releases from a directory.
+
+      params:
+        dir:
+          description: The directory that holds the releases.
+          type: string
+          primary: true
+        keep:
+          description: Number of releases to preserve.
+          type: int
+          default: 5
+
+      requiredSessions:
+        h:
+          type: host
+
+      steps:
+        - h.exec: [ls, "${{ dir }}"]
+          as: files
+
+        - values:
+            old: ${{ split(trim(files.stdout), "\n") |> sortBy("name") |> reverse |> drop(keep) }}
+
+        - h.exec: [rm, -rf, --, "${{ dir }}/${{ entry }}"]
+          each: entry in old
+          description: Removing ${{ entry }}
+
+      outputs:
+        removed: ${{ len(old) }}
+    gdx: |
+      ## Removes old releases from a directory.
+
+      params:
+          ## The directory that holds the releases.
+          primary dir: string
+          ## Number of releases to preserve.
+          keep: int = 5
+      session h: host
+      h.exec ["ls", dir] as files
+      values:
+          old: split(trim(files.stdout), "\n") |> sortBy("name") |> reverse |> drop(keep)
+      h.exec ["rm", "-rf", "--", "$(dir)/$(entry)"]:
+          each: entry in old
+          description: "Removing $(entry)"
+      outputs:
+          removed: len(old)

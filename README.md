@@ -133,6 +133,38 @@ Prepare the server
 
 `done` is a step that ran and cannot say whether it changed something, such as `exec` without `readOnly`. `-v` adds the steps without a description and the output of every process; `-q` shows only what failed. `--events json` writes the events as JSON lines instead, for another program ([spec/events.md](spec/events.md)).
 
+The same scenario can be written in YAML or JSON. A file whose document starts with `version: 2` is read in the strict YAML form of the language ([spec/yaml.md](spec/yaml.md)); a YAML or JSON file without the key `version` is a scenario of version 1 and works as before.
+
+```yaml
+version: 2
+
+params:
+  dir:
+    description: The directory to write to.
+    type: string
+    primary: true
+  name:
+    type: string
+    default: world
+
+steps:
+  - exec: [uname, -s]
+    as: system
+    description: Looking at the system
+    output: ${{ trim(result.stdout) }}
+
+  - writefile: ${{ dir }}/hello.txt
+    as: file
+    args:
+      content: "Hello, ${{ name }}, from ${{ system.output }}\n"
+
+outputs:
+  path: ${{ dir }}/hello.txt
+  changed: ${{ file.changed }}
+```
+
+An expression stands in `${{ ... }}`; `when`, `each` and the subject of `match` hold an expression without it. Values are read by the rules of the language, not by a YAML schema: `yes`, `on` and `n` are errors, and so are unknown and duplicate keys. Diagnostics point into the YAML file. `godexer validate`, `run`, `test` and `compile` take both forms; `godexer fmt` formats `.gdx` files only.
+
 A scenario can run another scenario like an operation:
 
 ```gdx

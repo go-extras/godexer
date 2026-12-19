@@ -11,6 +11,7 @@ stages runs only their directories.
 | Directory | Stage | Result |
 |---|---|---|
 | `syntax` | Parsing and formatting | Accepted or rejected, canonical text |
+| `yaml` | Reading the YAML form | Rejected, or the GDX text that a YAML file denotes |
 | `check` | Names, types and constants | Accepted or rejected |
 | `evaluate` | Parameters, values and expressions, without operations | The output, or an error |
 | `run` | Operations, against scripted machines | The operations that ran, the status, and the output or an error |
@@ -36,6 +37,12 @@ accepted.
 `error` is the first error in the order of positions. An implementation can
 report more errors after it. Their number, and the text of all messages, are
 its own choice.
+
+## Cases of the `yaml` stage
+
+[yaml.md](../yaml.md), section 12, defines the keys of a case: `source` with
+`gdx` or `error`, or `files` with `ok` or `error`. The entry of a case with
+`files` is `main.yaml`, or `main.gdx` if there is no such file.
 
 ## Cases of the `check` stage
 

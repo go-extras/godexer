@@ -2,6 +2,7 @@ package compilecmd_test
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -37,6 +38,7 @@ func workDir(t *testing.T) {
 func TestCompileCmd(t *testing.T) {
 	tests := []struct {
 		name   string
+		input  string // the name of the source; main.gdx if empty
 		source string
 		args   []string
 		stdout string // a pattern
@@ -48,7 +50,12 @@ func TestCompileCmd(t *testing.T) {
 		{name: "file", source: "message \"hi\"\n", args: []string{"main.gdx", "-o", "out/x_gen.go"}, file: `(?s).*\npackage out\n.*func Main\(.*`},
 		{name: "package", source: "message \"hi\"\n", args: []string{"main.gdx", "-o", "out/x_gen.go", "--package", "steps"}, file: `(?s).*\npackage steps\n.*`},
 		{name: "program", source: "message \"hi\"\n", args: []string{"main.gdx", "--main"}, stdout: `(?s).*\npackage main\n.*func main\(\) \{.*`},
-		{name: "not a .gdx file", source: "", args: []string{"main.yaml"}, code: shared.ExitArguments, err: "main.yaml is not a .gdx file"},
+		{name: "not a GDX scenario", source: "", args: []string{"other.yaml"}, code: shared.ExitArguments, err: "other.yaml is not a GDX scenario: .*"},
+		{name: "YAML form", input: "main.yaml", source: "version: 2\nsteps:\n  - message: hi\n", args: []string{"main.yaml"}, stdout: `(?s).*"main.yaml": ` + "`version: 2\n.*"},
+		{
+			name: "errors in the YAML form", input: "main.yaml", source: "version: 2\nsteps:\n  - mesage: a\n", args: []string{"main.yaml"},
+			code: shared.ExitScenario, err: `(?s)main.yaml:3:5: error\[GDX2004\].*`,
+		},
 		{name: "no file", args: make([]string, 0), code: shared.ExitArguments, err: ".*"},
 		{name: "invalid package", source: "message \"hi\"\n", args: []string{"main.gdx", "--package", "a-b"}, code: shared.ExitArguments, err: `"a-b" is not a Go package name`},
 		{
@@ -66,7 +73,7 @@ func TestCompileCmd(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			workDir(t)
-			c.Assert(os.WriteFile("main.gdx", []byte(tt.source), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(cmp.Or(tt.input, "main.gdx"), []byte(tt.source), 0o600), qt.IsNil)
 			c.Assert(os.Mkdir("out", 0o700), qt.IsNil)
 			out, err := execute(tt.args...)
 			if tt.code != 0 {

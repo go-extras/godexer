@@ -109,6 +109,57 @@ GDX1205:
   at: the word
 
 # ---------------------------------------------------------------------------
+# The YAML form (yaml.md, section 10)
+
+GDX1301:
+  name: MalformedYAML
+  title: A file of the YAML form is not well-formed YAML 1.2
+  at: not normative
+
+GDX1302:
+  name: UnsupportedYAML
+  title: >-
+    A YAML feature that the YAML form does not accept: a second document, a
+    directive, an anchor, an alias, a merge key, another tag, a key that is
+    not a scalar
+  at: >-
+    the start of the second document, the "%" of the directive, the node with
+    the anchor, the alias, the key, or the tag
+
+GDX1303:
+  name: DuplicateYAMLKey
+  title: A mapping has the same key twice
+  at: the second key
+
+GDX1304:
+  name: UnexpectedKey
+  title: >-
+    A key that its mapping does not accept, or a key of the document after a
+    key that must follow it
+  at: the key
+
+GDX1305:
+  name: UnexpectedNode
+  title: >-
+    A node of the wrong kind for its place, a tag of the YAML form where it is
+    not accepted, or a mapping or a sequence without entries
+  at: the node, or its tag
+
+GDX1306:
+  name: AmbiguousScalar
+  title: >-
+    An empty value, or a plain scalar that some YAML schema reads as a truth
+    value, null or a special number
+  at: the scalar
+
+GDX1307:
+  name: UnsupportedVersion
+  title: >-
+    A version that is not 2, or a file of a project of Version 2 that is not
+    a mapping with the key "version"
+  at: the value of "version", or line 1, column 1
+
+# ---------------------------------------------------------------------------
 # Checking: names
 
 GDX2001:

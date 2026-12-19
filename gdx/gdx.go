@@ -34,8 +34,10 @@ type Scenario struct {
 }
 
 // Load reads the entry file of a scenario and the files that it uses from
-// files, and checks them. Paths are slash-separated names in files. The
-// error lists every problem of the scenario with its position.
+// files, and checks them. Paths are slash-separated names in files. A file
+// whose name ends in .yaml, .yml or .json is read in the YAML form
+// (spec/yaml.md). The error lists every problem of the scenario with its
+// position.
 func Load(files fs.FS, entry string) (*Scenario, error) {
 	s, err := project.Load(files, entry, nil)
 	if err != nil {

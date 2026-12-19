@@ -30,10 +30,11 @@ func New(ctx *shared.Context) *Command {
 		Short: "Validate a godexer scenario without executing it",
 		Long: `Parse and validate a scenario file.
 
-A .gdx scenario is checked completely: names, types, and the arguments of
-operations. The exit code is 3 if it has errors.
+A .gdx scenario, and a YAML or JSON scenario that starts with "version: 2",
+is checked completely: names, types, and the arguments of operations. The
+exit code is 3 if it has errors.
 
-For a YAML or JSON scenario the check covers syntax errors, unknown
+For a YAML or JSON scenario of version 1 the check covers syntax errors, unknown
 command types, requires expressions, nested commands, and included files.
 Included files with a templated name are not checked. Use '-' as the scenario argument to read from stdin.`,
 		Args: cobra.ExactArgs(1),

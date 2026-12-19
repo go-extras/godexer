@@ -7,7 +7,7 @@ help:
 	@echo "  build      Build the godexer command"
 	@echo "  test       Run the tests with the race detector"
 	@echo "  coverage   Run the tests and check the coverage threshold"
-	@echo "  fuzz       Fuzz the parser, the formatter and the checker, each for FUZZTIME (30s)"
+	@echo "  fuzz       Fuzz the parsers, the formatter and the checker, each for FUZZTIME (30s)"
 	@echo "  fmt        Format the Go code"
 	@echo "  lint       Run golangci-lint and the repository checks"
 	@echo "  clean      Remove build artifacts"
@@ -23,6 +23,7 @@ coverage:
 
 fuzz:
 	scripts/run-fuzz.sh FuzzFormat $(FUZZTIME) ./syntax
+	scripts/run-fuzz.sh FuzzParseYAML $(FUZZTIME) ./syntax
 	scripts/run-fuzz.sh FuzzSoundness $(FUZZTIME) ./internal/engine
 
 fmt:
