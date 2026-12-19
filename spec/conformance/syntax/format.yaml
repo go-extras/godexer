@@ -1,0 +1,150 @@
+# Sources and their canonical text.
+cases:
+  - name: spaces
+    source: |
+      exec   [ "a" , "b" ]   as x :
+        when :  not  ( a  ==  - 1 )
+    formatted: |
+      exec ["a", "b"] as x:
+          when: not (a == -1)
+  - name: types
+    source: |
+      param a : map [ list[ string ] ? ] = emptyMap ( )
+    formatted: |
+      param a: map[list[string]?] = emptyMap()
+  - name: optional field
+    source: |
+      type T [ A ] :
+       a ? : A ?
+    formatted: |
+      type T[A]:
+          a?: A?
+  - name: empty lines
+    source: "\n\nsleep 1s\n\n\n\nsleep 2s\n\n\n"
+    formatted: |
+      sleep 1s
+
+      sleep 2s
+  - name: comments
+    source: |
+      a:  # one
+        # two
+        b: 1
+        # three
+      # four
+      c
+    formatted: |
+      a:    # one
+          # two
+          b: 1
+          # three
+      # four
+      c
+  - name: comments in brackets
+    source: |
+      exec [
+        # first
+       "a", # why
+        "b", "c",
+        ]
+    formatted: |
+      exec [
+          # first
+          "a",    # why
+          "b", "c",
+      ]
+  - name: compact mapping in a list
+    source: |
+      values:
+       a:
+        -   x: 1
+            y: |
+                text
+        - 2
+    formatted: |
+      values:
+          a:
+              - x: 1
+                y: |
+                    text
+              - 2
+  - name: block literal in a list
+    source: |
+      values:
+       a:
+        - |
+            text
+    formatted: |
+      values:
+          a:
+              - |
+                  text
+  - name: text of a block literal
+    source: "a:\n  b: |\n          x   \n\n      # y\n\n\nc\n"
+    formatted: "a:\n    b: |\n            x   \n\n        # y\n\nc\n"
+  - name: kept line breaks
+    source: "a:\n  b: |+\n      x\n\n\nc\n"
+    formatted: "a:\n    b: |+\n        x\n\n\nc\n"
+  - name: windows line endings
+    source: "a\r\nb:\r\n  c: |\r\n      x\r\n"
+    formatted: |
+      a
+      b:
+          c: |
+              x
+  - name: no final line break
+    source: "a:\n  b: |\n      x"
+    formatted: |
+      a:
+          b: |
+              x
+  - name: pipeline on one line
+    source: |
+      a b|>trim|>split( "," )
+    formatted: |
+      a b |> trim |> split(",")
+  - name: pipeline on several lines
+    source: |
+      values:
+        a: b
+          |> trim
+            |> f (
+           1,
+         )
+
+          # why
+          |> lines   # end
+        c: 1
+    formatted: |
+      values:
+          a: b
+              |> trim
+              |> f(
+                  1,
+              )
+
+              # why
+              |> lines    # end
+          c: 1
+  - name: pipeline in a compact mapping
+    source: |
+      values:
+        a:
+          - b: c
+             |> trim
+          - d
+            |> trim
+    formatted: |
+      values:
+          a:
+              - b: c
+                    |> trim
+              - d
+                  |> trim
+  - name: pipeline in a command
+    source: |
+      exec args
+        |> reverse
+    formatted: |
+      exec args
+          |> reverse

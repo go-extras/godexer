@@ -1,0 +1,67 @@
+# Sources that an implementation must accept.
+cases:
+  - name: reserved words as field names
+    source: |
+      values:
+          a:
+              is: 1
+              null: 2
+          b: a.is
+  - name: structural words as arguments
+    source: |
+      custom.operation:
+          use: "a"
+          on: "b"
+          forward: "c"
+
+          args:
+              when: "d"
+              policy: "e"
+  - name: fields named like declarations
+    source: |
+      params:
+          primary: string
+          embed: string
+
+      type T:
+          embed: string
+          values?: int
+  - name: word before a parenthesized argument
+    source: |
+      retention (dir)
+  - name: membership inside repetition
+    source: |
+      a:
+          each: x in y
+          when: x not in z and not x in w
+  - name: generic call and index
+    source: |
+      values:
+          a: json.decode[list[User]](body)
+          b: data[index]
+          c: (body |> json.decode[list[User]])[0]
+  - name: presence tests and type tests
+    source: |
+      values:
+          a: x is missing
+          b: x is null
+          c: x has value
+          d: x is list[string]?
+  - name: handler and hooks hold values
+    source: |
+      handler h:
+          values:
+              a: 1
+
+          b a
+
+      c:
+          on failure:
+              values:
+                  d: 2
+              e d
+  - name: scenario that only publishes a value
+    source: |
+      output: 1
+  - name: empty file
+    source: ""

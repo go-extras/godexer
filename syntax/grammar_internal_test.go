@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/go-extras/godexer/diag"
+	"github.com/go-extras/godexer/internal/conformance"
 )
 
 // The grammar of the specification is written in EBNF. The tests in this file
@@ -385,4 +386,29 @@ func compareWithGrammar(t *testing.T, rules map[string]*rule, toks []*token) {
 	if accepted && n != 1 || !accepted && n != 0 {
 		t.Errorf("%d derivations (%s), but the parser says %v:\n%s", n, at, p.diags, text())
 	}
+}
+
+// TestGrammarMatchesConformance checks the conformance suite itself: the
+// grammar must derive what the suite accepts, and must stop where the suite
+// says that a source does not match the grammar.
+func TestGrammarMatchesConformance(t *testing.T) {
+	rules := grammar(t)
+	name := func(c conformance.SyntaxCase) string { return c.Name }
+	conformance.Run(t, "../spec", "syntax", name, func(t *testing.T, c conformance.SyntaxCase) {
+		_, toks, _ := parse("", c.Source)
+		switch {
+		case c.Error == nil:
+			if n, at := derive(rules, "File", toks); n != 1 {
+				t.Errorf("%d derivations (%s)", n, at)
+			}
+		case c.Error.Code == diag.UnexpectedToken:
+			n, at := derive(rules, "File", toks)
+			if strings.Contains(c.Name, "without a space") {
+				return // the grammar says it in prose
+			}
+			if n != 0 || at != c.Error.At {
+				t.Errorf("%d derivations, stopped at %s, want %s", n, at, c.Error.At)
+			}
+		}
+	})
 }
