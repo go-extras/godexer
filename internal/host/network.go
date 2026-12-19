@@ -100,27 +100,37 @@ func HTTP(u string) bool {
 
 // curl is the network of a Host that has the program curl (curl 7.76.0 or
 // later; spec/network.md, section 3). Every value reaches curl in a
-// configuration that it reads from a file in a private directory, never on
-// a command line.
+// configuration that it reads from a named pipe in a private directory,
+// never on a command line and never from a file: a script that is killed
+// leaves no secret on the disk of the machine.
 type curl struct{ h Host }
 
 // prepare is the part that both scripts share. It defines gdx_fail, makes a
-// private directory gdx_t that the script removes at its end, and writes
-// the configuration from the standard input to gdx_t/c. The configuration
-// ends at an empty line; the rest of the input stays for curl. The first
-// argument is the directory in which gdx_t is made, or "" for the one of
-// temporary files; the second one is the certificates of "ca".
+// private directory gdx_t that the script removes at its end, and reads
+// the configuration from the standard input into the variable gdx_cfg. The
+// configuration ends at an empty line; the rest of the input stays for
+// curl. gdx_conf makes the named pipe gdx_t/c and writes gdx_cfg into it in
+// the background, for curl --config; the builtin printf puts no value on a
+// command line. The first argument is the directory in which gdx_t is
+// made, or "" for the one of temporary files; the second one is the
+// certificates of "ca".
 const prepare = `gdx_fail() { printf 'F %s %s\n' "$1" "$2"; exit 0; }
 command -v curl >/dev/null 2>&1 || gdx_fail ` + diag.StartFailed + ` 'the machine has no program curl'
 umask 077
 if [ -n "$1" ]; then gdx_t=$(mktemp -d "$1.godexer-XXXXXXXX" 2>/dev/null)
 else gdx_t=$(mktemp -d 2>/dev/null); fi
 [ -n "$gdx_t" ] || gdx_fail ` + diag.PermissionDenied + ` 'no private directory can be made for the transfer'
-trap 'rm -rf "$gdx_t"' EXIT
-gdx_p=
+gdx_p= gdx_w=
+trap '[ -z "$gdx_w" ] || kill "$gdx_w" 2>/dev/null; rm -rf "$gdx_t"' EXIT
 trap '[ -z "$gdx_p" ] || kill "$gdx_p" 2>/dev/null; exit 143' HUP INT TERM
-while IFS= read -r gdx_l && [ -n "$gdx_l" ]; do printf '%s\n' "$gdx_l"; done > "$gdx_t/c"
-if [ -n "$2" ]; then printf '%s' "$2" > "$gdx_t/ca"; printf 'cacert = "%s"\n' "$gdx_t/ca" >> "$gdx_t/c"; fi
+gdx_cfg=$(while IFS= read -r gdx_l && [ -n "$gdx_l" ]; do printf '%s\n' "$gdx_l"; done)
+if [ -n "$2" ]; then printf '%s' "$2" > "$gdx_t/ca"; gdx_cfg="$gdx_cfg
+cacert = \"$gdx_t/ca\""; fi
+gdx_conf() {
+mkfifo "$gdx_t/c" || gdx_fail ` + diag.PermissionDenied + ` 'no private pipe can be made for the transfer'
+{ printf '%s\n' "$gdx_cfg" > "$gdx_t/c"; } &
+gdx_w=$!
+}
 : > "$gdx_t/h"; : > "$gdx_t/w"; : > "$gdx_t/e"
 exec 3<&0
 gdx_size() { wc -c < "$1" | tr -d ' '; }
@@ -144,10 +154,13 @@ for gdx_f in "$gdx_up" "$gdx_in"; do
 done
 if [ -n "$gdx_in" ]; then
 exec 3< "$gdx_in" || gdx_fail ` + diag.PermissionDenied + ` "$gdx_in cannot be read"
-[ "$gdx_len" != 1 ] || printf 'header = "Content-Length: %s"\nheader = "Transfer-Encoding:"\n' "$(gdx_size "$gdx_in")" >> "$gdx_t/c"
+[ "$gdx_len" != 1 ] || gdx_cfg="$gdx_cfg
+header = \"Content-Length: $(gdx_size "$gdx_in")\"
+header = \"Transfer-Encoding:\""
 fi
 : > "$gdx_t/b"
 gdx_o=$gdx_t/b; [ "$gdx_max" -ge 0 ] || gdx_o=/dev/null
+gdx_conf
 if [ "$gdx_data" = 1 ]; then
 curl -q --config "$gdx_t/c" -D "$gdx_t/h" -o "$gdx_o" -w '%{response_code}' -T - <&3 > "$gdx_t/w" 2> "$gdx_t/e" &
 else
@@ -195,6 +208,7 @@ chmod "$(printf %o "$gdx_want")" "$gdx_f" || gdx_fail ` + diag.PermissionDenied 
 echo 'D 1'; exit 0
 }
 if [ -n "$gdx_sum" ] && [ -n "$gdx_old" ] && [ "$(gdx_digest "$gdx_f")" = "$gdx_sum" ]; then gdx_keep; fi
+gdx_conf
 curl -q --config "$gdx_t/c" -o "$gdx_t/f" -w '%{response_code}' < /dev/null > "$gdx_t/w" 2> "$gdx_t/e" &
 gdx_p=$!
 wait "$gdx_p"; gdx_r=$?; gdx_p=

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -636,4 +638,51 @@ func testPlan(t *testing.T, m host.Machine) {
 	info, err := os.Stat(dir + "/app")
 	c.Assert(err, qt.IsNil)
 	c.Assert(info.Mode().Perm(), qt.Equals, os.FileMode(0o644))
+}
+
+// The configuration of curl, with the secrets, is never a file that a
+// killed script could leave behind (spec/network.md, section 3).
+func TestNetwork_ConfigurationNotOnDisk(t *testing.T) {
+	needCurl(t)
+	c := qt.New(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	password := "pa55word"
+	secrets := []string{"s3cret", "t0k3n", password}
+	var mu sync.Mutex
+	var files, found []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The transfer is under way: read every file that the script made.
+		root, err := os.OpenRoot(tmp)
+		if err != nil {
+			return
+		}
+		defer root.Close()
+		_ = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return nil
+			}
+			data, _ := root.ReadFile(path)
+			mu.Lock()
+			defer mu.Unlock()
+			files = append(files, path)
+			for _, secret := range secrets {
+				if strings.Contains(string(data), secret) {
+					found = append(found, path+" holds "+secret)
+				}
+			}
+			return nil
+		})
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(s.Close)
+	transfer := host.Transfer{URL: s.URL + "/?token=s3cret", Headers: map[string]string{"X-Token": "t0k3n"}, User: "me", Password: &password}
+	_, err := host.NetworkOf(host.Local{}).Request(t.Context(), host.Request{Transfer: transfer, Method: "GET", MaxBody: 100})
+	c.Assert(err, qt.IsNil)
+	_, err = host.NetworkOf(host.Local{}).Download(t.Context(), host.Download{Transfer: transfer, To: tmp + "/app"})
+	c.Assert(err, qt.IsNil)
+	mu.Lock()
+	defer mu.Unlock()
+	c.Assert(files, qt.Not(qt.HasLen), 0) // the walk saw the private directories
+	c.Assert(found, qt.HasLen, 0)
 }
