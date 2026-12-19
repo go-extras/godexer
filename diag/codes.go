@@ -107,6 +107,7 @@ const (
 	NoPrivateDelivery = "GDX5002"
 	Timeout           = "GDX5003"
 	Canceled          = "GDX5004"
+	ConditionFailed   = "GDX5005"
 )
 
 // Codes for processes.

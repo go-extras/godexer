@@ -132,10 +132,12 @@ type RunCase struct {
 	Program `yaml:",inline"`
 	Args    map[string]any `yaml:"args"`
 	World   []*Answer      `yaml:"world"`
-	Status  string         `yaml:"status"`
-	Output  any            `yaml:"output"`
-	Error   *Error         `yaml:"error"`
-	Calls   []*Call        `yaml:"calls"`
+	// CancelAt is the time at which the run is canceled, or nil.
+	CancelAt any     `yaml:"cancelAt"`
+	Status   string  `yaml:"status"`
+	Output   any     `yaml:"output"`
+	Error    *Error  `yaml:"error"`
+	Calls    []*Call `yaml:"calls"`
 }
 
 // Call is an operation that a run performs.
@@ -146,6 +148,10 @@ type Call struct {
 	File        string         `yaml:"file"`   // of the step, if it is not the entry file
 	Args        map[string]any `yaml:"args"`
 	Description *string        `yaml:"description"`
+	// Wait is a wait between two tries. Interleaved has sequences that run
+	// at the same time. Each is the only key of its entry.
+	Wait        any       `yaml:"wait"`
+	Interleaved [][]*Call `yaml:"interleaved"`
 }
 
 // Answer is what a scripted machine returns for an operation.
@@ -153,6 +159,8 @@ type Answer struct {
 	Call    `yaml:",inline"`
 	Result  map[string]any `yaml:"result"`
 	Failure *Error         `yaml:"failure"`
+	// Duration is the time that the operation takes.
+	Duration any `yaml:"duration"`
 }
 
 // Expect compares the first diagnostic with the one that a case requires.

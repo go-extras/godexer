@@ -195,7 +195,9 @@ GDX2104:
 
 GDX2105:
   name: CapabilityNotSupported
-  title: An operation does not have the capability that a policy needs
+  title: >-
+    An operation does not have the capability that a policy needs, or a
+    module invocation has a policy that only an operation can have
   at: the name of the policy
 
 GDX2106:
@@ -443,6 +445,11 @@ GDX5003:
 GDX5004:
   name: Canceled
   title: The run was canceled while the operation ran
+  at: the operation
+
+GDX5005:
+  name: ConditionFailed
+  title: The condition "failedWhen" of an operation was true
   at: the operation
 
 GDX5101:

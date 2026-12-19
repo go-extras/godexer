@@ -71,7 +71,7 @@ func TestRunCmd_GDX(t *testing.T) {
 		},
 		{
 			name: "timeout", scenario: "exec [\"sleep\", \"30\"]\n", flags: []string{"--timeout", "100ms"}, code: 1,
-			err: `(?s)main.gdx:1:1: error\[GDX5003\]: timed out after 100ms.*`,
+			err: `(?s)main.gdx:1:1: error\[GDX5004\]: timed out after 100ms.*`,
 		},
 		{
 			name: "no output", scenario: "sleep 0s\n",

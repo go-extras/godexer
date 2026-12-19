@@ -1,0 +1,499 @@
+# Repetition, groups, selection, policies and hooks (execution.md)
+cases:
+  - name: each over a value that is no collection
+    source: |
+      param n: int
+
+      message "x":
+          each: i in n
+    error: {code: GDX2301, at: "4:16"}
+  - name: process fields on the result of a repeated step
+    source: |
+      param servers: list[string]
+
+      exec ["ping", s] as probes:
+          each: s in servers
+
+      values:
+          out: probes.stdout
+    error: {code: GDX2002, at: "7:17"}
+  - name: items of a repeated step without an output
+    source: |
+      param servers: list[string]
+
+      exec ["ping", s] as probes:
+          each: s in servers
+
+      values:
+          out: probes.items
+    error: {code: GDX2002, at: "7:17"}
+  - name: items and iterations of a repeated step
+    source: |
+      param servers: list[string]
+
+      exec ["ping", s] as probes:
+          each: s in servers
+          output: trim(result.stdout)
+
+      message join(probes.items, ",")
+
+      message probes.iterations[0].stdout ?? ""
+    ok: true
+  - name: concurrency below one
+    source: |
+      message "x":
+          each: s in ["a"]
+          concurrency: 0
+    error: {code: GDX4005, at: "3:18"}
+  - name: result in a policy that is evaluated before the operation
+    source: |
+      exec ["a"]:
+          policy:
+              allowFail: result.exitCode == 1
+    error: {code: GDX2009, at: "3:20"}
+  - name: policy that a module invocation cannot have
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            policy:
+                attempts: 3
+      lib.gdx: |
+        message "x"
+    error: {code: GDX2105, at: "5:9"}
+  - name: reconcile without the capability
+    source: |
+      exec ["a"]:
+          policy:
+              recovery: "reconcile"
+    error: {code: GDX2105, at: "3:9"}
+  - name: result fields after a tolerated failure
+    source: |
+      exec ["a"] as x:
+          policy:
+              allowFail: true
+
+      message x.stdout
+    error: {code: GDX2303, at: "5:9"}
+  - name: name of a group used outside
+    source: |
+      group "g":
+          steps:
+              exec ["a"] as x
+
+      message x.stdout
+    error: {code: GDX2009, at: "5:9"}
+  - name: result of a step of the same batch
+    source: |
+      group "g":
+          concurrency: 2
+
+          steps:
+              exec ["a"] as x
+              message x.stdout
+    error: {code: GDX2009, at: "6:17"}
+  - name: result fields in a hook
+    source: |
+      exec ["a"]:
+          always:
+              message result.stdout
+    error: {code: GDX2303, at: "3:17"}
+  - name: result fields in a hook after a test
+    source: |
+      exec ["a"]:
+          always:
+              message result.stdout:
+                  when: result.succeeded
+    ok: true
+  - name: names of each over a map
+    source: |
+      param ports: map[int]
+
+      message "$name: $(port + 1)":
+          each: name, port in ports
+    ok: true
+  - name: two equal names of each
+    source: |
+      message "x":
+          each: a, a in ["b"]
+    error: {code: GDX2006, at: "2:14"}
+  - name: name of each that hides a parameter
+    source: |
+      param server: string
+
+      message "x":
+          each: server in ["b"]
+    error: {code: GDX2007, at: "4:11"}
+  - name: name of each used outside
+    source: |
+      message "x":
+          each: s in ["b"]
+
+      message s
+    error: {code: GDX2009, at: "4:9"}
+  - name: concurrency of the wrong type
+    source: |
+      message "x":
+          each: s in ["b"]
+          concurrency: "2"
+    error: {code: GDX2301, at: "3:18"}
+  - name: name of each in the collection of the same step
+    source: |
+      message "x":
+          each: s in [s]
+    error: {code: GDX2009, at: "2:17"}
+  - name: unknown policy
+    source: |
+      exec ["a"]:
+          policy:
+              retries: 3
+    error: {code: GDX2202, at: "3:9"}
+  - name: policy of the wrong type
+    source: |
+      exec ["a"]:
+          policy:
+              timeout: 30
+    error: {code: GDX2301, at: "3:18"}
+  - name: timeout of zero
+    source: |
+      exec ["a"]:
+          policy:
+              timeout: 0s
+    error: {code: GDX4005, at: "3:18"}
+  - name: unknown backoff
+    source: |
+      exec ["a"]:
+          policy:
+              backoff: "linear"
+    error: {code: GDX4005, at: "3:18"}
+  - name: unknown category
+    source: |
+      exec ["a"]:
+          policy:
+              retryOn: ["execution", "network"]
+    error: {code: GDX4005, at: "3:18"}
+  - name: policies that are null
+    source: |
+      exec ["a"]:
+          policy:
+              timeout: null
+              maxDelay: null
+    ok: true
+  - name: policies from parameters
+    source: |
+      param limit: duration
+      param patient: bool
+
+      exec ["a"]:
+          policy:
+              timeout: limit if patient else 5s
+              attempts: 5 if patient else 1
+              allowFail: patient
+    ok: true
+  - name: conditions read the result of a try
+    source: |
+      exec ["a"]:
+          policy:
+              failedWhen: result.exitCode == 2 or contains(result.stderr, "fatal")
+              changedWhen: len(result.stdout) > 0
+    ok: true
+  - name: condition that is no bool
+    source: |
+      exec ["a"]:
+          policy:
+              failedWhen: result.stdout
+    error: {code: GDX2301, at: "3:21"}
+  - name: result fields if failure is perhaps allowed
+    source: |
+      param lenient: bool
+
+      exec ["a"] as x:
+          policy:
+              allowFail: lenient
+
+      message x.stdout
+    error: {code: GDX2303, at: "7:9"}
+  - name: result fields if failure is not allowed
+    source: |
+      exec ["a"] as x:
+          policy:
+              allowFail: false
+
+      message x.stdout
+    ok: true
+  - name: policies of a module invocation
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as made:
+            policy:
+                timeout: 5m
+                allowFail: true
+
+        message made.output if made.succeeded else "none"
+      lib.gdx: |
+        output: "x"
+    ok: true
+  - name: output of a module that can fail
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as made:
+            policy:
+                allowFail: true
+
+        message made.output
+      lib.gdx: |
+        output: "x"
+    error: {code: GDX2303, at: "7:9"}
+  - name: result of a repeated module invocation
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as made:
+            each: n in [1, 2]
+
+        message made.items[0] + join(made.items, ",")
+      lib.gdx: |
+        output: "x"
+    ok: true
+  - name: optional field of an iteration
+    source: |
+      exec ["a"] as x:
+          each: s in ["b"]
+
+      message x.iterations[0].stdout
+    error: {code: GDX2303, at: "4:9"}
+  - name: output of a group
+    source: |
+      group "g" as g:
+          steps:
+              exec ["a"] as x
+
+          output: x.stdout
+
+      message g.output
+    ok: true
+  - name: output of a group with a guard
+    source: |
+      param wanted: bool
+
+      group "g" as g:
+          when: wanted
+
+          steps:
+              exec ["a"] as x
+
+          output: x.stdout
+
+      message g.output
+    error: {code: GDX2303, at: "11:9"}
+  - name: output of a group that has none
+    source: |
+      group "g" as g:
+          steps:
+              exec ["a"]
+
+      message g.output
+    error: {code: GDX2002, at: "5:11"}
+  - name: value of a group used in its steps and its output
+    source: |
+      param servers: list[string]
+
+      group "g" as g:
+          each: s in servers
+
+          values:
+              url: "https://$s"
+
+          steps:
+              message url
+
+          output: url
+
+      message join(g.items, ",")
+    ok: true
+  - name: name of a group in its guard
+    source: |
+      group "g":
+          when: x == "a"
+
+          values:
+              x: "a"
+
+          steps:
+              message x
+    error: {code: GDX2009, at: "2:11"}
+  - name: name of a step in a nested group
+    source: |
+      exec ["a"] as x
+
+      group "outer":
+          steps:
+              group "inner":
+                  steps:
+                      message x.stdout
+    ok: true
+  - name: name of a group that hides another one
+    source: |
+      exec ["a"] as x
+
+      group "g":
+          steps:
+              exec ["b"] as x
+    error: {code: GDX2007, at: "5:23"}
+  - name: steps of different batches
+    source: |
+      group "g":
+          concurrency: 2
+
+          steps:
+              exec ["a"] as a
+
+              values:
+                  text: a.stdout
+
+              message text
+    ok: true
+  - name: concurrency that is the constant one
+    source: |
+      group "g":
+          concurrency: 1
+
+          steps:
+              exec ["a"] as a
+              message a.stdout
+    ok: true
+  - name: concurrency that is not known
+    source: |
+      param n: int
+
+      group "g":
+          concurrency: n
+
+          steps:
+              exec ["a"] as a
+              message a.stdout
+    error: {code: GDX2009, at: "8:17"}
+  - name: steps of a repeated group run one after the other
+    source: |
+      group "g":
+          each: s in ["b"]
+          concurrency: 2
+
+          steps:
+              exec ["a", s] as a
+              message a.stdout
+    ok: true
+  - name: name of a step in its own hook
+    source: |
+      exec ["a"] as x:
+          always:
+              message x.status
+    error: {code: GDX2009, at: "3:17"}
+  - name: name of a hook used outside
+    source: |
+      exec ["a"]:
+          always:
+              exec ["b"] as cleanup
+
+      message cleanup.status
+    error: {code: GDX2009, at: "5:9"}
+  - name: result in a hook of a group
+    source: |
+      group "g":
+          steps:
+              exec ["a"]
+
+          on failure:
+              message result.error.message:
+                  when: result.failed
+    ok: true
+  - name: output of a match step
+    source: |
+      param family: string
+
+      match family as installed:
+          "debian":
+              exec ["apt-get", "install"] as a
+              output: a.stdout
+
+          else:
+              exec ["dnf", "install"] as a
+              output: a.stdout
+
+      message installed.output
+    ok: true
+  - name: output that not every case has
+    source: |
+      param family: string
+
+      match family as installed:
+          "debian":
+              exec ["apt-get", "install"] as a
+              output: a.stdout
+
+          else:
+              message "x"
+
+      message installed.output:
+          when: installed.succeeded
+    error: {code: GDX2303, at: "11:9"}
+  - name: outputs of cases without a common type
+    source: |
+      param family: string
+
+      match family:
+          "debian":
+              message "a"
+              output: 1
+
+          else:
+              message "b"
+              output: "1"
+    error: {code: GDX2301, at: "10:17"}
+  - name: output of a match step without an output
+    source: |
+      match true as x:
+          true:
+              message "a"
+
+      message x.output
+    error: {code: GDX2002, at: "5:11"}
+  - name: subject of a match step
+    source: |
+      match 1.5:
+          1:
+              message "a"
+    error: {code: GDX2301, at: "1:7"}
+  - name: pattern of another type than the subject
+    source: |
+      param family: string
+
+      match family:
+          1:
+              message "a"
+    error: {code: GDX2301, at: "4:5"}
+  - name: pattern that occurs twice
+    source: |
+      param family: string
+
+      match family:
+          "a", "b":
+              message "a"
+
+          "b":
+              message "b"
+    error: {code: GDX2309, at: "7:5"}
+  - name: name of a case used outside
+    source: |
+      match true:
+          true:
+              exec ["a"] as x
+
+      message x.stdout
+    error: {code: GDX2009, at: "5:9"}

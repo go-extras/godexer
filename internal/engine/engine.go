@@ -1,14 +1,13 @@
-// Package engine runs checked scenarios (gdx.md, sections 12 to 16 and 27,
-// and operations.md).
+// Package engine runs checked scenarios (execution.md and operations.md).
 package engine
 
 import (
 	"context"
-	"errors"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/go-extras/godexer/diag"
-	"github.com/go-extras/godexer/internal/contract"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/host"
 	"github.com/go-extras/godexer/internal/ir"
@@ -18,10 +17,16 @@ import (
 // Engine runs scenarios.
 type Engine struct {
 	Host host.Host
-	// Report gets the events of a run in their order. It can be nil.
+	// Report gets the events of a run, one at a time. It can be nil.
 	Report func(Event)
 	// Sleep waits. If it is nil, the engine uses the clock of the system.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// Cleanup is the time that hooks have after the run was canceled, or
+	// after the deadline of an invocation around them. Zero means 30 seconds.
+	Cleanup time.Duration
+	// Abort ends the cleanup of a canceled run when it is closed. It can be
+	// nil.
+	Abort <-chan struct{}
 }
 
 // EventKind says what happened.
@@ -29,20 +34,30 @@ type EventKind uint8
 
 // The kinds of events.
 const (
-	Started  EventKind = iota // an operation starts
-	Finished                  // an operation ended or was skipped
+	Started  EventKind = iota // a try of an operation starts, or a group
+	Waiting                   // the engine waits before the next try
+	Finished                  // an operation or a group ended or was skipped
 )
 
 // Event is something that happened during a run.
 type Event struct {
 	Kind EventKind
-	// Operation is the name of the operation, or the head of a module
-	// invocation.
+	// Operation is the name of the operation, the head of a module
+	// invocation, or "group".
 	Operation string
 	// Module is the name of the file that a module invocation runs, or "".
-	Module      string
-	Span        diag.Span // the head of the operation
-	Description string    // "" if the operation has none
+	Module string
+	// Group marks the events of a group.
+	Group       bool
+	Span        diag.Span // the head of the step
+	Description string    // "" if the step has none
+	// Index is the place of the iteration in the collection, or -1 if the
+	// step is not repeated. Key is the key if the collection is a map.
+	Index int
+	Key   string
+	// Attempt is the number of the try, starting at 1, or 0 if there was none.
+	Attempt int
+	Wait    time.Duration // Waiting only
 	// Args has the arguments, or the parameters of a module.
 	Args   map[string]any
 	Result map[string]any // Finished only
@@ -52,238 +67,183 @@ type Event struct {
 // returns. The result is the output of the scenario, or rt.Missing if it
 // publishes nothing. An error is an *eval.Error.
 func (e *Engine) Run(ctx context.Context, p *ir.Program, env *eval.Env) (any, error) {
-	return (&run{Engine: e}).program(ctx, p, env)
+	ctx, stop := e.cleanable(ctx, nil)
+	defer stop()
+	_, out, err := (&run{Engine: e}).program(ctx, p, env)
+	return out, err
 }
 
-func (e *Engine) report(ev *Event) {
-	if e.Report != nil {
-		e.Report(*ev)
+// run is the execution of an entry file with the modules that it invokes.
+type run struct {
+	*Engine
+	reporting sync.Mutex
+}
+
+func (r *run) report(ev *Event) {
+	if r.Report != nil {
+		r.reporting.Lock()
+		defer r.reporting.Unlock()
+		r.Report(*ev)
 	}
 }
 
-// run is the execution of one scenario: of the entry file or of a module.
-type run struct {
-	*Engine
+func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (effects, any, error) {
+	sum, err := r.sequence(ctx, p.Steps, env)
+	if err != nil {
+		return sum, rt.Missing, err
+	}
+	out, err := output(p.Output, env)
+	return sum, out, err
+}
+
+func output(x ir.Expr, env *eval.Env) (any, error) {
+	if x == nil {
+		return rt.Missing, nil
+	}
+	return eval.Eval(x, env)
+}
+
+// effects sums up what the operations of a sequence did.
+type effects struct {
 	began   bool // an operation had an effect, or could have had one
 	changed bool // an operation changed something
 	unknown bool // it is not known whether an operation changed something
-	lost    bool // the outcome of the last operation is not known
-	ended   bool // every step ended, and the output is next
+	lost    bool // the outcome of the operation that failed is not known
 }
 
-func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (any, error) {
-	for _, s := range p.Steps {
-		var err error
-		switch s := s.(type) {
-		case *ir.Let:
-			err = eval.Let(s, env)
-		case *ir.Op:
-			err = r.operation(ctx, s, env)
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	r.ended = true
-	if p.Output == nil {
-		return rt.Missing, nil
-	}
-	return eval.Eval(p.Output, env)
+func (e *effects) add(more effects) {
+	e.began = e.began || more.began
+	e.changed = e.changed || more.changed
+	e.unknown = e.unknown || more.unknown
+	e.lost = more.lost
 }
 
-// operation performs an operation and publishes its result.
-func (r *run) operation(ctx context.Context, op *ir.Op, env *eval.Env) error {
-	s := &operation{run: r, Op: op, env: env, event: &Event{Operation: op.Name, Span: op.Span}}
-	if op.Module != nil {
-		s.event.Module = op.Module.Name
-	}
-	s.result = &result{status: skipped, outcome: notStarted, changed: new(false), output: rt.Missing}
-	applies, err := s.guard()
-	if applies {
-		if err = s.prepare(); err == nil {
-			err = s.perform(ctx)
-		}
-	}
-	if err != nil {
-		s.result.fail(err)
-	}
-	s.finish()
-	return err
-}
-
-// operation is a step that runs.
-type operation struct {
-	*run
-	*ir.Op
-	env    *eval.Env
-	event  *Event
-	result *result
-	// inner has the values of the parameters of a module.
-	inner *eval.Env
-}
-
-func (s *operation) guard() (bool, error) {
-	if s.When == nil {
-		return true, nil
-	}
-	v, err := eval.Eval(s.When, s.env)
-	applies, _ := v.(bool)
-	return applies, err
-}
-
-// prepare computes the description and the arguments.
-func (s *operation) prepare() error {
-	if s.Description != nil {
-		text, err := eval.Eval(s.Description, s.env)
-		if err != nil {
-			return err
-		}
-		s.event.Description, _ = text.(string)
-	}
-	v, err := eval.Eval(s.Op.Args, s.env)
-	if err != nil {
-		return err
-	}
-	args, _ := v.(map[string]any)
-	s.event.Args = args
-	if s.Module != nil {
-		if s.inner, err = eval.Params(s.Module, args); err != nil {
-			return s.within(err)
-		}
-		s.event.Args, _ = s.inner.Get(s.Module.Params).(map[string]any)
+// aggregate tells whether something changed, or nil if that is not known
+// (gdx.md, section 16.3).
+func (e *effects) aggregate() *bool {
+	if e.unknown && !e.changed {
 		return nil
 	}
-	cmd := contract.Commands()[s.Name]
-	for _, f := range s.Op.Args.Fields {
-		v, ok := args[f.Name]
-		if !ok {
+	return new(e.changed)
+}
+
+// done is a step that ended.
+type done struct {
+	result  *result // nil if the step did not start
+	effects effects // those of the step and of its hooks
+	err     error   // it ends the sequence; nil for a tolerated failure
+}
+
+// sequence runs steps one after the other (execution.md, section 1).
+func (r *run) sequence(ctx context.Context, steps []ir.Step, env *eval.Env) (effects, error) {
+	var sum effects
+	for i, s := range steps {
+		if ctx.Err() != nil {
+			if next := nextStep(steps[i:]); next != nil {
+				sum.lost = false
+				return sum, interrupted(ctx, spanOf(next))
+			}
+		}
+		if let, ok := s.(*ir.Let); ok {
+			if err := eval.Let(let, env); err != nil {
+				sum.lost = false
+				return sum, err
+			}
 			continue
 		}
-		if err := cmd.Check(cmd.Arg(f.Name), v); err != nil {
-			return &eval.Error{Diagnostic: diag.Diagnostic{
-				Span: f.Value.Base().Span, Code: diag.InvalidArgument, Message: f.Name + ": " + err.Error(),
-			}}
+		d := r.step(ctx, s, env, func() {})
+		sum.add(d.effects)
+		publish(s, d, env)
+		if d.err != nil {
+			return sum, d.err
+		}
+	}
+	sum.lost = false
+	return sum, nil
+}
+
+// nextStep returns the first step that is not a block of values.
+func nextStep(steps []ir.Step) ir.Step {
+	for _, s := range steps {
+		if _, ok := s.(*ir.Let); !ok {
+			return s
 		}
 	}
 	return nil
 }
 
-// within adds this invocation to an error of the module that it runs.
-func (s *operation) within(err error) error {
-	if e, ok := errors.AsType[*eval.Error](err); ok {
-		e.Frames = append(e.Frames, s.Span)
+func spanOf(s ir.Step) diag.Span {
+	switch s := s.(type) {
+	case *ir.Op:
+		return s.Span
+	case *ir.Group:
+		return s.Span
+	case *ir.Choice:
+		return s.Span
 	}
-	return err
+	return diag.Span{}
 }
 
-// perform runs the operation and computes its output.
-func (s *operation) perform(ctx context.Context) error {
-	if ctx.Err() != nil {
-		return canceled(ctx, s.Op)
+// publish gives the steps that follow the result of a step.
+func publish(s ir.Step, d done, env *eval.Env) {
+	var v *ir.Var
+	switch s := s.(type) {
+	case *ir.Op:
+		v = s.Var
+	case *ir.Group:
+		v = s.Var
+	case *ir.Choice:
+		v = s.Var
 	}
-	s.report(s.event)
-	start := time.Now()
-	s.result.status, s.result.outcome, s.result.changed, s.result.attempts = success, completed, nil, 1
-	var err error
-	if s.Module != nil {
-		err = s.module(ctx)
-	} else {
-		err = s.call(ctx)
+	if v != nil && d.result != nil {
+		env.Set(v, d.result.value())
 	}
-	if err == nil && s.Op.Output != nil {
-		err = s.publish()
+}
+
+// step runs a step. It calls began when the work has begun, so that steps
+// which run at the same time start in their order.
+func (r *run) step(ctx context.Context, s ir.Step, env *eval.Env, began func()) done {
+	switch s := s.(type) {
+	case *ir.Op:
+		return r.execute(ctx, &s.Execution, func() body { return &operation{run: r, op: s} }, env, began)
+	case *ir.Group:
+		return r.execute(ctx, &s.Execution, func() body { return &group{run: r, group: s} }, env, began)
+	case *ir.Choice:
+		return r.choice(ctx, s, env, began)
 	}
-	if err == nil && ctx.Err() != nil && (s.Op.Output != nil || s.Module != nil) { // the deadline covers the outputs
-		err = canceled(ctx, s.Op)
-	}
+	panic("unknown kind of step")
+}
+
+// choice runs the steps of a case (execution.md, section 7).
+func (r *run) choice(ctx context.Context, s *ir.Choice, env *eval.Env, began func()) done {
+	res := newResult()
+	sum, err := r.branch(ctx, s, env, res, began)
 	if err != nil {
-		s.result.output = rt.Missing
+		res.fail(err)
 	}
-	s.result.duration = time.Since(start)
-	return err
+	res.of(sum, err)
+	return done{result: res, effects: res.effects(), err: err}
 }
 
-// call runs the implementation of an operation.
-func (s *operation) call(ctx context.Context) error {
-	impl := operations[s.Name]
-	if impl == nil {
-		panic("the operation " + s.Name + " has no implementation") // a bug in the checker
+func (r *run) branch(ctx context.Context, s *ir.Choice, env *eval.Env, res *result, began func()) (effects, error) {
+	x, err := eval.Eval(s.X, env)
+	if err != nil {
+		return effects{}, err
 	}
-	err := impl(ctx, &call{Engine: s.Engine, args: s.event.Args, result: s.result})
-	if err == nil {
-		return nil
+	for _, b := range s.Cases {
+		if b.Patterns != nil && !slices.Contains(b.Patterns, x) {
+			continue
+		}
+		res.enter()
+		began()
+		start := time.Now()
+		inner := eval.NewEnv(env)
+		sum, err := r.sequence(ctx, b.Steps, inner)
+		if err == nil {
+			res.output, err = output(b.Output, inner)
+		}
+		res.duration = time.Since(start)
+		return sum, err
 	}
-	if known, ok := errors.AsType[*host.Error](err); ok {
-		return failure(s.Op, known.Code, known)
-	}
-	s.result.outcome = unknown
-	if ctx.Err() == nil { // the host broke its contract
-		return failure(s.Op, "", err)
-	}
-	return canceled(ctx, s.Op)
-}
-
-// module runs a module (gdx.md, section 13.14).
-func (s *operation) module(ctx context.Context) error {
-	inner := &run{Engine: s.Engine}
-	out, err := inner.program(ctx, s.Module, s.inner)
-	s.result.output = out
-	s.result.changed = inner.effect()
-	if err == nil {
-		return nil
-	}
-	switch {
-	case inner.lost:
-		s.result.outcome = unknown
-	case !inner.began && !inner.ended:
-		s.result.outcome = notStarted
-	}
-	return s.within(err)
-}
-
-// effect tells whether the operations of a run changed something, or nil if
-// that is not known.
-func (r *run) effect() *bool {
-	if r.unknown && !r.changed {
-		return nil
-	}
-	return new(r.changed)
-}
-
-// publish computes the output of an operation from its result.
-func (s *operation) publish() error {
-	inner := eval.NewEnv(s.env)
-	inner.Set(s.Result, s.result.value())
-	out, err := eval.Eval(s.Op.Output, inner)
-	s.result.output = out
-	return err
-}
-
-// finish publishes the result of the step, and adds it to that of the run.
-func (s *operation) finish() {
-	s.event.Kind, s.event.Result = Finished, s.result.value()
-	if s.Var != nil {
-		s.env.Set(s.Var, s.event.Result)
-	}
-	s.began = s.began || s.result.outcome != notStarted
-	s.lost = s.result.outcome == unknown
-	switch changed := s.result.changed; {
-	case changed == nil:
-		s.unknown = true
-	case *changed:
-		s.changed = true
-	}
-	s.report(s.event)
-}
-
-// failure is the error of an operation that failed itself.
-func failure(op *ir.Op, code string, err error) error {
-	return &eval.Error{Diagnostic: diag.Diagnostic{Span: op.Span, Code: code, Message: err.Error()}}
-}
-func canceled(ctx context.Context, op *ir.Op) error {
-	code := diag.Canceled
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		code = diag.Timeout
-	}
-	return failure(op, code, context.Cause(ctx))
+	return effects{}, failure(s.At, diag.NoMatchingCase, "no case for "+rt.Describe(x))
 }

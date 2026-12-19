@@ -1,0 +1,1839 @@
+# Repetition, groups, selection, policies, hooks and cancellation
+# (execution.md)
+cases:
+  - name: each with an index
+    source: |
+      param servers: list[string]
+
+      message "$(index + 1): $server":
+          each: index, server in servers
+    args: {servers: ["a", "b"]}
+    world: []
+    status: success
+    calls:
+      - operation: message
+        args: {text: "1: a"}
+      - operation: message
+        args: {text: "2: b"}
+  - name: guard for every element
+    source: |
+      param servers: list[string]
+
+      exec ["ping", s] as probes:
+          each: s in servers
+          when: s != "skip"
+          output: trim(result.stdout)
+
+      outputs:
+          items: probes.items
+          reached: len(probes.iterations)
+          status: probes.status
+    args: {servers: ["a", "skip", "b"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 0, stdout: "A\n", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 0, stdout: "B\n", stderr: ""}
+    status: success
+    output: {items: ["A", "B"], reached: 3, status: "success"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+  - name: failed iteration ends a repeated step
+    source: |
+      param servers: list[string]
+
+      exec ["ping", s]:
+          each: s in servers
+
+      message "after"
+    args: {servers: ["a", "b", "c"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "3:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+  - name: tolerated failures of iterations
+    source: |
+      param servers: list[string]
+
+      exec ["ping", s] as probes:
+          each: s in servers
+          output: s
+
+          policy:
+              allowFail: true
+
+      outputs:
+          ok: probes.items
+          status: probes.status
+          all: collect
+              each: r in probes.iterations
+              item: r.status
+    args: {servers: ["a", "b", "c"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: {ok: ["a", "c"], status: "success", all: ["success", "failed", "success"]}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "c"]}
+  - name: tolerated failure of one operation
+    source: |
+      exec ["optional-check"] as check:
+          policy:
+              allowFail: true
+
+      message "The check failed":
+          when: check.failed
+
+      outputs:
+          status: check.status
+          code: check.error.code if check.failed else ""
+          exit: check.exitCode ?? -1
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["optional-check"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: success
+    output: {status: "failed", code: "GDX5101", exit: 1}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["optional-check"]}
+      - operation: message
+        args: {text: "The check failed"}
+  - name: tries with growing waits
+    source: |
+      exec ["flaky"] as x:
+          policy:
+              attempts: 4
+              delay: 5s
+              backoff: "exponential"
+              maxDelay: 8s
+
+      output: x.succeeded
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+      - wait: {"$duration": "5s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+      - wait: {"$duration": "8s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+  - name: failedWhen fails an operation that ended with an accepted code
+    source: |
+      exec ["appctl", "update"]:
+          policy:
+              failedWhen: contains(result.stdout, "ERROR")
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["appctl", "update"]}
+        result: {exitCode: 0, stdout: "ERROR: disk\n", stderr: ""}
+    status: failed
+    error: {code: GDX5005, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["appctl", "update"]}
+  - name: failedWhen accepts another exit code
+    source: |
+      exec ["appctl", "status"] as status:
+          policy:
+              failedWhen: result.exitCode == 2
+
+      output: status.exitCode ?? -1
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["appctl", "status"]}
+        result: {exitCode: 3, stdout: "", stderr: ""}
+    status: success
+    output: 3
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["appctl", "status"]}
+  - name: argument error is not tolerated
+    source: |
+      param text: string
+
+      exec ["tool", "$(parse[int](text))"]:
+          policy:
+              allowFail: true
+
+      message "after"
+    args: {text: "x"}
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "3:18"}
+    calls: []
+  - name: hooks after a failure
+    source: |
+      exec ["deploy"]:
+          on failure:
+              message "Rolling back"
+
+          always:
+              message "Cleaning up"
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+      - operation: message
+        args: {text: "Rolling back"}
+      - operation: message
+        args: {text: "Cleaning up"}
+  - name: hook step that fails after a success
+    source: |
+      exec ["deploy"]:
+          always:
+              exec ["cleanup"]
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["cleanup"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "3:9"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["cleanup"]}
+  - name: group with values and outputs
+    source: |
+      param install: bool
+
+      group "Install" as installed:
+          when: install
+
+          steps:
+              exec ["install"] as run
+
+              values:
+                  version: trim(run.stdout)
+
+              message "Installed $version"
+
+          outputs:
+              version: version
+
+      output: installed.output.version if installed.succeeded else "none"
+    args: {install: true}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["install"]}
+        result: {exitCode: 0, stdout: "1.2\n", stderr: ""}
+    status: success
+    output: "1.2"
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["install"]}
+      - operation: message
+        args: {text: "Installed 1.2"}
+  - name: iterations of a group at the same time
+    source: |
+      param servers: list[string]
+
+      group "Check" as checks:
+          each: server in servers
+          concurrency: 2
+
+          steps:
+              exec ["ping", server]
+              message "$server answered"
+
+          outputs:
+              host: server
+
+      output: len(checks.items)
+    args: {servers: ["a", "b"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: 2
+    calls:
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "a"]}}
+            - {operation: "message", args: {text: "a answered"}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "b"]}}
+            - {operation: "message", args: {text: "b answered"}}
+  - name: match step without a fitting case
+    source: |
+      param family: string
+
+      match family:
+          "debian":
+              exec ["apt-get", "update"]
+
+          "redhat":
+              exec ["dnf", "makecache"]
+
+      message "after"
+    args: {family: "suse"}
+    world: []
+    status: failed
+    error: {code: GDX4010, at: "3:7"}
+    calls: []
+  - name: deadline of an operation
+    source: |
+      sleep 10s as nap:
+          policy:
+              timeout: 5s
+              allowFail: true
+
+      outputs:
+          status: nap.status
+          outcome: nap.outcome
+          code: nap.error.code if nap.failed else ""
+    world: []
+    status: success
+    output: {status: "failed", outcome: "unknown", code: "GDX5003"}
+    calls:
+      - operation: sleep
+        args: {duration: {"$duration": "10s"}}
+  - name: canceled run
+    source: |
+      sleep 10s:
+          always:
+              message "Cleaning up"
+
+      message "after"
+    world: []
+    cancelAt: {"$duration": "3s"}
+    status: failed
+    error: {code: GDX5004, at: "1:1"}
+    calls:
+      - operation: sleep
+        args: {duration: {"$duration": "10s"}}
+      - operation: message
+        args: {text: "Cleaning up"}
+  - name: module for every host, with tolerated failures
+    files:
+      main.gdx: |
+        import "./deploy.gdx" as deploy
+
+        param servers: list[string]
+
+        deploy server as rollout:
+            each: server in servers
+
+            policy:
+                allowFail: true
+
+        output: collect
+            each: r in rollout.iterations
+            item: r.status
+      deploy.gdx: |
+        primary param server: string
+
+        exec ["deploy", server]
+
+        message "$server done"
+    args: {servers: ["a", "b", "c"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "b"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: ["success", "failed", "success"]
+    calls:
+      - module: deploy.gdx
+        args: {server: "a"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "a"]}
+        file: deploy.gdx
+      - operation: message
+        args: {text: "a done"}
+        file: deploy.gdx
+      - module: deploy.gdx
+        args: {server: "b"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "b"]}
+        file: deploy.gdx
+      - module: deploy.gdx
+        args: {server: "c"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "c"]}
+        file: deploy.gdx
+      - operation: message
+        args: {text: "c done"}
+        file: deploy.gdx
+  - name: map in ascending order of its keys
+    source: |
+      param ports: map[int]
+
+      message "$name=$port" as m:
+          each: name, port in ports
+
+      output: m.status
+    args: {ports: {web: 80, api: 81}}
+    world: []
+    status: success
+    output: "success"
+    calls:
+      - operation: message
+        args: {text: "api=81"}
+      - operation: message
+        args: {text: "web=80"}
+  - name: empty collection
+    source: |
+      param servers: list[string]
+
+
+      exec ["ping", s] as x:
+          each: s in servers
+          output: s
+
+      outputs:
+          status: x.status
+          outcome: x.outcome
+          changed: x.changed
+          items: x.items
+          count: len(x.iterations)
+    args: {servers: []}
+    world: []
+    status: success
+    output: {status: "success", outcome: "completed", changed: false, items: [], count: 0}
+    calls: []
+  - name: every element skipped
+    source: |
+      param servers: list[string]
+
+
+      exec ["ping", s] as x:
+          each: s in servers
+          when: s == "z"
+
+      outputs:
+          status: x.status
+          outcome: x.outcome
+          count: len(x.iterations)
+          attempts: x.attempts
+    args: {servers: ["a", "b", "c"]}
+    world: []
+    status: success
+    output: {status: "skipped", outcome: "notStarted", count: 3, attempts: 0}
+    calls: []
+  - name: guard that cannot be evaluated for an element
+    source: |
+      param servers: list[string]
+
+
+      message s:
+          each: s in servers
+          when: parse[int](s) > 0
+
+          policy:
+              allowFail: true
+
+          always:
+              message "hook"
+    args: {servers: ["1", "x", "2"]}
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "6:11"}
+    calls:
+      - operation: message
+        args: {text: "1"}
+      - operation: message
+        args: {text: "hook"}
+  - name: two failures allowed before the end
+    source: |
+      param servers: list[string]
+
+
+      exec ["ping", s]:
+          each: s in servers
+          maxFailures: 2
+    args: {servers: ["a", "b", "c", "d"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "c"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "4:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "c"]}
+  - name: limit of a repetition outside its range
+    source: |
+      param n: int
+
+      message s:
+          each: s in ["a"]
+          concurrency: n
+    args: {"n": 0}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "5:18"}
+    calls: []
+  - name: running iterations go on after a failure
+    source: |
+      param servers: list[string]
+
+
+      group "Check":
+          each: s in servers
+          concurrency: 2
+
+          steps:
+              exec ["ping", s]
+              message s
+    args: {servers: ["a", "b", "c"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+        duration: {"$duration": "1s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "5s"}
+    status: failed
+    error: {code: GDX5101, at: "9:9"}
+    calls:
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "a"]}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "b"]}}
+            - {operation: "message", args: {text: "b"}}
+  - name: window of running iterations
+    source: |
+      param servers: list[string]
+
+
+      exec ["ping", s] as x:
+          each: s in servers
+          concurrency: 2
+          output: s
+
+      output: x.items
+    args: {servers: ["a", "b", "c"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "5s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "1s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "1s"}
+    status: success
+    output: ["a", "b", "c"]
+    calls:
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "a"]}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "b"]}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "c"]}}
+  - name: steps at the same time
+    source: |
+      group "Both" as both:
+          concurrency: 2
+
+          steps:
+              exec ["a"] as a
+              exec ["b"] as b
+
+              values:
+                  text: a.stdout + b.stdout
+
+              message text
+
+          output: text
+
+      output: both.output
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "A", stderr: ""}
+        duration: {"$duration": "2s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 0, stdout: "B", stderr: ""}
+        duration: {"$duration": "1s"}
+    status: success
+    output: "AB"
+    calls:
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["a"]}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["b"]}}
+      - operation: message
+        args: {text: "AB"}
+  - name: first failed step of a batch in the order of the source
+    source: |
+      group "Both":
+          concurrency: 2
+          maxFailures: 2
+
+          steps:
+              exec ["a"]
+              exec ["b"]
+              exec ["c"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+        duration: {"$duration": "2s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+        duration: {"$duration": "1s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "1s"}
+    status: failed
+    error: {code: GDX5101, at: "6:9"}
+    calls:
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["a"]}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["b"]}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["c"]}}
+  - name: steps of every kind at the same time
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            policy:
+                timeout: 5s
+      lib.gdx: |
+        group "All":
+            concurrency: 4
+
+            steps:
+                match true:
+                    true:
+                        exec ["a"]
+
+                group "Inner":
+                    steps:
+                        exec ["b"]
+
+                exec ["c", s]:
+                    each: s in ["1"]
+
+                exec ["d"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "3s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "3s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["c", "1"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "3s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["d"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "3s"}
+    status: success
+    calls:
+      - module: lib.gdx
+        args: {}
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["a"]}, file: "lib.gdx"}
+          - - {machine: "local", operation: "exec", args: {cmd: ["b"]}, file: "lib.gdx"}
+          - - {machine: "local", operation: "exec", args: {cmd: ["c", "1"]}, file: "lib.gdx"}
+          - - {machine: "local", operation: "exec", args: {cmd: ["d"]}, file: "lib.gdx"}
+  - name: no batch after a failed one
+    source: |
+      group "Both":
+          concurrency: 2
+
+          steps:
+              exec ["a"]
+              exec ["b"]
+
+              values:
+                  x: 1
+
+              message "$x"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "2s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+        duration: {"$duration": "1s"}
+    status: failed
+    error: {code: GDX5101, at: "6:9"}
+    calls:
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["a"]}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["b"]}}
+  - name: concurrency of one at run time
+    source: |
+      param n: int
+
+      group "One after the other":
+          concurrency: n
+
+          steps:
+              exec ["a"]
+              exec ["b"]
+              exec ["c"]
+    args: {"n": 1}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "8:9"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+  - name: constant wait
+    source: |
+      exec ["flaky"]:
+          policy:
+              attempts: 3
+              delay: 2s
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+      - wait: {"$duration": "2s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+      - wait: {"$duration": "2s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+  - name: tries without a wait
+    source: |
+      exec ["flaky"] as x:
+          policy:
+              attempts: 5
+
+      outputs:
+          attempts: x.attempts
+          out: x.stdout
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 1, stdout: "1", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 0, stdout: "2", stderr: ""}
+    status: success
+    output: {attempts: 2, out: "2"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+  - name: category that is not retried
+    source: |
+      exec ["flaky"]:
+          policy:
+              attempts: 3
+              retryOn: ["connection"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+  - name: fail is never tried again
+    source: |
+      fail "no":
+          policy:
+              attempts: 3
+    world: []
+    status: failed
+    error: {code: GDX5001, at: "1:1"}
+    calls:
+      - operation: fail
+        args: {text: "no"}
+  - name: output that cannot be evaluated is not tried again
+    source: |
+      exec ["count"]:
+          output: parse[int](result.stdout)
+
+          policy:
+              attempts: 3
+              retryOn: ["execution", "decode"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["count"]}
+        result: {exitCode: 0, stdout: "x", stderr: ""}
+    status: failed
+    error: {code: GDX4006, at: "2:13"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["count"]}
+  - name: output that cannot be evaluated with recovery
+    source: |
+      exec ["count"] as x:
+          output: parse[int](result.stdout)
+
+          policy:
+              attempts: 3
+              retryOn: ["decode"]
+              recovery: "retry"
+
+      output: x.output
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["count"]}
+        result: {exitCode: 0, stdout: "x", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["count"]}
+        result: {exitCode: 0, stdout: "7", stderr: ""}
+    status: success
+    output: 7
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["count"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["count"]}
+  - name: tries until a condition holds
+    source: |
+      exec ["status"] as x:
+          policy:
+              attempts: 10
+              delay: 1s
+              failedWhen: trim(result.stdout) != "ready"
+
+      output: x.attempts
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["status"]}
+        result: {exitCode: 3, stdout: "no\n", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["status"]}
+        result: {exitCode: 0, stdout: "no\n", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["status"]}
+        result: {exitCode: 3, stdout: "ready\n", stderr: ""}
+    status: success
+    output: 3
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["status"]}
+      - wait: {"$duration": "1s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["status"]}
+      - wait: {"$duration": "1s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["status"]}
+  - name: failedWhen does not cover a program that is missing
+    source: |
+      exec ["nothing"]:
+          policy:
+              failedWhen: false
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nothing"]}
+        failure: {code: "GDX5102"}
+    status: failed
+    error: {code: GDX5102, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nothing"]}
+  - name: changedWhen
+    source: |
+      exec ["a"] as a:
+          policy:
+              changedWhen: contains(result.stdout, "new")
+
+      exec ["b"] as b:
+          policy:
+              changedWhen: contains(result.stdout, "new")
+
+      exec ["c"] as c:
+          readOnly: true
+
+          policy:
+              changedWhen: true
+
+      output: [a.changed, b.changed, c.changed]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "new", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 0, stdout: "old", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: [true, false, false]
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["c"]}
+  - name: policy outside its range at run time
+    source: |
+      param n: int
+
+      exec ["a"]:
+          policy:
+              attempts: n
+              allowFail: true
+
+          always:
+              message "hook"
+    args: {"n": 0}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "5:19"}
+    calls:
+      - operation: message
+        args: {text: "hook"}
+  - name: deadline during a wait
+    source: |
+      exec ["flaky"] as x:
+          policy:
+              attempts: 10
+              delay: 3s
+              timeout: 5s
+              allowFail: true
+
+      outputs:
+          code: x.error.code if x.failed else ""
+          outcome: x.outcome
+          attempts: x.attempts
+          exit: x.exitCode ?? -1
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 4, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 5, stdout: "", stderr: ""}
+    status: success
+    output: {code: "GDX5003", outcome: "completed", attempts: 2, exit: 5}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+      - wait: {"$duration": "3s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+      - wait: {"$duration": "3s"}
+  - name: deadline of every iteration
+    source: |
+      param servers: list[string]
+
+
+      exec ["ping", s] as x:
+          each: s in servers
+
+          policy:
+              timeout: 3s
+              allowFail: true
+
+      output: collect
+          each: r in x.iterations
+          item: r.status
+    args: {servers: ["a", "b", "c"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "2s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "4s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "2s"}
+    status: success
+    output: ["success", "failed", "success"]
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "c"]}
+  - name: deadline of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            policy:
+                timeout: 5s
+      lib.gdx: |
+        exec ["slow"]:
+            policy:
+                attempts: 5
+                allowFail: true
+
+            on failure:
+                message "slow"
+
+        message "next"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["slow"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "9s"}
+    status: failed
+    error: {code: GDX5003, at: "1:1", file: "lib.gdx", frames: ["main.gdx:3:1"]}
+    calls:
+      - module: lib.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["slow"]}
+        file: lib.gdx
+      - operation: message
+        args: {text: "slow"}
+        file: lib.gdx
+  - name: tolerated deadline of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as x:
+            policy:
+                timeout: 5s
+                allowFail: true
+
+        output: x.outcome
+      lib.gdx: |
+        exec ["slow"]:
+            policy:
+                attempts: 5
+                allowFail: true
+
+            on failure:
+                message "slow"
+
+        message "next"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["slow"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "9s"}
+    status: success
+    output: "unknown"
+    calls:
+      - module: lib.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["slow"]}
+        file: lib.gdx
+      - operation: message
+        args: {text: "slow"}
+        file: lib.gdx
+  - name: time for the hooks after the deadline of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as x:
+            policy:
+                timeout: 5s
+                allowFail: true
+
+        message "after"
+      lib.gdx: |
+        sleep 10s:
+            always:
+                sleep 1m
+                message "never"
+    world: []
+    status: success
+    calls:
+      - module: lib.gdx
+        args: {}
+      - operation: sleep
+        args: {duration: {"$duration": "10s"}}
+        file: lib.gdx
+      - operation: sleep
+        args: {duration: {"$duration": "1m"}}
+        file: lib.gdx
+      - operation: message
+        args: {text: "after"}
+  - name: result in hooks
+    source: |
+      exec ["deploy"] as x:
+          policy:
+              allowFail: true
+
+          on failure:
+              message "$(result.error.code if result.failed else "") $(result.exitCode ?? -1)"
+
+          always:
+              message result.status
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+        result: {exitCode: 3, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+      - operation: message
+        args: {text: "GDX5101 3"}
+      - operation: message
+        args: {text: "failed"}
+      - operation: message
+        args: {text: "after"}
+  - name: no hooks for a skipped step
+    source: |
+      exec ["deploy"]:
+          when: false
+
+          always:
+              message "hook"
+
+      message "after"
+    world: []
+    status: success
+    calls:
+      - operation: message
+        args: {text: "after"}
+  - name: hooks after an argument that cannot be evaluated
+    source: |
+      param text: string
+
+      message "$(parse[int](text))":
+          on failure:
+              message "failure"
+
+          always:
+              message "always"
+    args: {text: "x"}
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "3:12"}
+    calls:
+      - operation: message
+        args: {text: "failure"}
+      - operation: message
+        args: {text: "always"}
+  - name: hook that fails after a failure
+    source: |
+      exec ["deploy"]:
+          on failure:
+              exec ["rollback"]
+              message "never"
+
+          always:
+              message "always"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rollback"]}
+        result: {exitCode: 2, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rollback"]}
+      - operation: message
+        args: {text: "always"}
+  - name: hook that fails after a tolerated failure
+    source: |
+      exec ["deploy"]:
+          policy:
+              allowFail: true
+
+          on failure:
+              exec ["rollback"]
+
+      message "never"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rollback"]}
+        result: {exitCode: 2, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "6:9"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rollback"]}
+  - name: hooks of iterations
+    source: |
+      param servers: list[string]
+
+
+      exec ["ping", s]:
+          each: s in servers
+
+          policy:
+              allowFail: true
+
+          on failure:
+              message "$s failed"
+    args: {servers: ["a", "b"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+      - operation: message
+        args: {text: "a failed"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+  - name: hooks of nested groups
+    source: |
+      group "outer":
+          steps:
+              group "inner":
+                  steps:
+                      exec ["a"]
+
+                  always:
+                      message "inner"
+
+              message "never"
+
+          on failure:
+              message "outer $(result.status) $(result.outcome)"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "5:17"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - operation: message
+        args: {text: "inner"}
+      - operation: message
+        args: {text: "outer failed completed"}
+  - name: hooks of a module invocation
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            on failure:
+                message result.error.name if result.failed else ""
+      lib.gdx: |
+        fail "no"
+    world: []
+    status: failed
+    error: {code: GDX5001, at: "1:1", file: "lib.gdx", frames: ["main.gdx:3:1"]}
+    calls:
+      - module: lib.gdx
+        args: {}
+      - operation: fail
+        args: {text: "no"}
+        file: lib.gdx
+      - operation: message
+        args: {text: "ExplicitFailure"}
+  - name: value of a group that cannot be evaluated
+    source: |
+      param text: string
+
+      group "g":
+          values:
+              n: parse[int](text)
+
+          steps:
+              message "$n"
+
+          on failure:
+              message result.outcome
+    args: {text: "x"}
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "5:12"}
+    calls:
+      - operation: message
+        args: {text: "notStarted"}
+  - name: result of a group
+    source: |
+      group "g" as g:
+          steps:
+              exec ["a"]:
+                  policy:
+                      changedWhen: true
+
+              exec ["b"]:
+                  policy:
+                      allowFail: true
+
+      outputs:
+          status: g.status
+          outcome: g.outcome
+          changed: g.changed
+          attempts: g.attempts
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: success
+    output: {status: "success", outcome: "completed", changed: true, attempts: 1}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+  - name: changes of a hook count for the module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as x
+
+        output: x.changed
+      lib.gdx: |
+        message "a":
+            always:
+                exec ["b"]:
+                    policy:
+                        changedWhen: true
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: true
+    calls:
+      - module: lib.gdx
+        args: {}
+      - operation: message
+        args: {text: "a"}
+        file: lib.gdx
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        file: lib.gdx
+  - name: groups in batches
+    source: |
+      param servers: list[string]
+
+
+      group "Rolling update":
+          each: batch in chunk(servers, 2)
+
+          steps:
+              group "Batch":
+                  each: s in batch
+                  concurrency: 2
+
+                  steps:
+                      exec ["update", s]
+
+              exec ["check", batch[0]]
+    args: {servers: ["a", "b", "c"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["update", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "2s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["update", "b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "1s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["check", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["update", "c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["check", "c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["update", "a"]}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["update", "b"]}}
+      - machine: local
+        operation: exec
+        args: {cmd: ["check", "a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["update", "c"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["check", "c"]}
+  - name: match step with a fitting case
+    source: |
+      param family: string
+
+      match family as done:
+          "debian", "ubuntu":
+              exec ["apt-get"] as a
+              output: a.stdout
+
+          "redhat":
+              exec ["dnf"] as a
+              output: a.stdout
+
+      message done.output
+
+      outputs:
+          status: done.status
+          attempts: done.attempts
+    args: {family: "ubuntu"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get"]}
+        result: {exitCode: 0, stdout: "ok", stderr: ""}
+    status: success
+    output: {status: "success", attempts: 1}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get"]}
+      - operation: message
+        args: {text: "ok"}
+  - name: match step with else
+    source: |
+      param n: int
+
+      match n:
+          1:
+              message "one"
+
+          else:
+              message "many"
+    args: {"n": 3}
+    world: []
+    status: success
+    calls:
+      - operation: message
+        args: {text: "many"}
+  - name: failure in a case
+    source: |
+      match true:
+          true:
+              exec ["a"]
+              message "never"
+
+      message "never"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "3:9"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+  - name: choice without a fitting case in a group with a hook
+    source: |
+      param n: int
+
+      group "g":
+          steps:
+              match n:
+                  1:
+                      message "one"
+
+          on failure:
+              message result.outcome
+    args: {"n": 3}
+    world: []
+    status: failed
+    error: {code: GDX4010, at: "5:15"}
+    calls:
+      - operation: message
+        args: {text: "notStarted"}
+  - name: cancel is not tolerated
+    source: |
+      exec ["slow"]:
+          policy:
+              attempts: 3
+              allowFail: true
+
+      message "never"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["slow"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "9s"}
+    cancelAt: {"$duration": "3s"}
+    status: failed
+    error: {code: GDX5004, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["slow"]}
+  - name: cancel during a wait
+    source: |
+      exec ["flaky"]:
+          policy:
+              attempts: 3
+              delay: 5s
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    cancelAt: {"$duration": "3s"}
+    status: failed
+    error: {code: GDX5004, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["flaky"]}
+      - wait: {"$duration": "5s"}
+  - name: cancel with nested hooks
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        group "outer":
+            steps:
+                lib:
+                    on failure:
+                        message "invocation"
+
+                message "never"
+
+            always:
+                exec ["unlock"]
+      lib.gdx: |
+        sleep 10s:
+            always:
+                message "module"
+
+        message "never"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["unlock"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "5s"}
+    cancelAt: {"$duration": "3s"}
+    status: failed
+    error: {code: GDX5004, at: "1:1", file: "lib.gdx", frames: ["main.gdx:5:9"]}
+    calls:
+      - module: lib.gdx
+        args: {}
+      - operation: sleep
+        args: {duration: {"$duration": "10s"}}
+        file: lib.gdx
+      - operation: message
+        args: {text: "module"}
+        file: lib.gdx
+      - operation: message
+        args: {text: "invocation"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["unlock"]}
+  - name: cancel of iterations at the same time
+    source: |
+      param servers: list[string]
+
+
+      exec ["ping", s]:
+          each: s in servers
+          concurrency: 2
+
+          always:
+              message s
+    args: {servers: ["a", "b", "c"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "9s"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["ping", "b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "9s"}
+    cancelAt: {"$duration": "3s"}
+    status: failed
+    error: {code: GDX5004, at: "4:1"}
+    calls:
+      - interleaved:
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "a"]}}
+            - {operation: "message", args: {text: "a"}}
+          - - {machine: "local", operation: "exec", args: {cmd: ["ping", "b"]}}
+            - {operation: "message", args: {text: "b"}}
+  - name: time for the cleanup of a canceled run
+    source: |
+      group "g":
+          steps:
+              sleep 10s:
+                  always:
+                      sleep 20s
+                      message "in time"
+                      sleep 20s
+                      message "never"
+
+          always:
+              message "never"
+    world: []
+    cancelAt: {"$duration": "3s"}
+    status: failed
+    error: {code: GDX5004, at: "3:9"}
+    calls:
+      - operation: sleep
+        args: {duration: {"$duration": "10s"}}
+      - operation: sleep
+        args: {duration: {"$duration": "20s"}}
+      - operation: message
+        args: {text: "in time"}
+      - operation: sleep
+        args: {duration: {"$duration": "20s"}}

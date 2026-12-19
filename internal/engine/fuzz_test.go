@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,11 +95,16 @@ func exercise(t *testing.T, p *ir.Program, r *rand.Rand) {
 	for _, in := range p.Inputs {
 		sound(t, in.Var.Name, env.Get(in.Var), in.Var.Type)
 	}
-	e := &engine.Engine{Host: random{r}, Sleep: func(context.Context, time.Duration) error { return nil }}
+	// A program can ask for any number of tries.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	e := &engine.Engine{Host: &random{r: r}, Sleep: func(context.Context, time.Duration) error { return nil }}
 	for _, s := range p.Steps {
-		if _, err := e.Run(t.Context(), &ir.Program{Steps: []ir.Step{s}}, env); !expected(t, err) {
-			if op, ok := s.(*ir.Op); ok && op.Var != nil {
-				sound(t, op.Var.Name, env.Get(op.Var), op.Var.Type)
+		if _, err := e.Run(ctx, &ir.Program{Steps: []ir.Step{s}}, env); !expected(t, err) {
+			if _, isLet := s.(*ir.Let); !isLet && context.Cause(ctx) == nil {
+				for _, v := range declared(s) {
+					sound(t, v.Name, env.Get(v), v.Type)
+				}
 			}
 			return
 		}
@@ -121,53 +127,81 @@ func declared(s ir.Step) []*ir.Var {
 	case *ir.Let:
 		return s.Vars
 	case *ir.Op:
-		if s.Var != nil {
-			return []*ir.Var{s.Var}
-		}
+		return present(s.Var)
+	case *ir.Group:
+		return present(s.Var)
+	case *ir.Choice:
+		return present(s.Var)
 	}
 	return nil
 }
 
-// random is a machine that answers by chance.
-type random struct{ r *rand.Rand }
+func present(v *ir.Var) []*ir.Var {
+	if v == nil {
+		return nil
+	}
+	return []*ir.Var{v}
+}
 
-// failure returns an error in some cases.
-func (m random) failure() error {
+// random is a machine that answers by chance.
+type random struct {
+	mu sync.Mutex
+	r  *rand.Rand
+}
+
+// draw calls fn, or returns an error in some cases.
+func (m *random) draw(fn func()) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fn()
 	if m.r.IntN(8) == 0 {
 		return &host.Error{Code: diag.FileError, Msg: "bad luck"}
 	}
 	return nil
 }
 
-func (m random) text() string {
+func (m *random) text() string {
 	s, _ := sample(types.Of(types.String), m.r).(string)
 	return s
 }
 
-func (m random) Exec(context.Context, host.Process) (host.Exit, error) {
-	if err := m.failure(); err != nil {
+func (m *random) Exec(context.Context, host.Process) (out host.Exit, err error) {
+	ended := false
+	err = m.draw(func() {
+		out = host.Exit{Started: true, Stdout: m.text(), Stderr: m.text()}
+		if ended = m.r.IntN(8) == 0; !ended {
+			out.Code = new(m.r.IntN(2) * m.r.IntN(2))
+		}
+	})
+	switch {
+	case err != nil:
 		return host.Exit{}, err
-	}
-	out := host.Exit{Started: true, Stdout: m.text(), Stderr: m.text()}
-	if m.r.IntN(8) == 0 {
+	case ended:
 		return out, &host.Error{Code: diag.EndedBySignal, Msg: "bad luck"}
 	}
-	out.Code = new(m.r.IntN(2) * m.r.IntN(2))
 	return out, nil
 }
 
-func (m random) ReadFile(context.Context, string) (string, error) { return m.text(), m.failure() }
-
-func (m random) WriteFile(context.Context, host.File) (bool, error) {
-	return m.r.IntN(2) == 0, m.failure()
+func (m *random) ReadFile(context.Context, string) (text string, err error) {
+	err = m.draw(func() { text = m.text() })
+	return text, err
 }
 
-func (m random) Stat(_ context.Context, path string) (host.Info, bool, error) {
-	return host.Info{Name: m.text(), Path: path, Kind: "file"}, m.r.IntN(3) > 0, m.failure()
+func (m *random) WriteFile(context.Context, host.File) (changed bool, err error) {
+	err = m.draw(func() { changed = m.r.IntN(2) == 0 })
+	return changed, err
 }
 
-func (m random) List(context.Context, string) ([]host.Info, error) {
-	return make([]host.Info, m.r.IntN(3)), m.failure()
+func (m *random) Stat(_ context.Context, path string) (out host.Info, found bool, err error) {
+	err = m.draw(func() {
+		out, found = host.Info{Name: m.text(), Path: path, Kind: "file"}, m.r.IntN(3) > 0
+	})
+	return out, found, err
+}
+
+func (m *random) List(context.Context, string) (out []host.Info, err error) {
+	err = m.draw(func() { out = make([]host.Info, m.r.IntN(3)) })
+	return out, err
 }
 
 // expected reports whether an evaluation succeeded. An error must be one that

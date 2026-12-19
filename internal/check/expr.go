@@ -84,6 +84,10 @@ func (c *checker) ident(x *syntax.Ident) ir.Expr {
 		c.reportf(diag.NotVisible, x.Range, `"result" is available after an operation only`)
 		return c.invalid(x)
 	}
+	if b == nil && c.inner[x.Name] {
+		c.reportf(diag.NotVisible, x.Range, "%q belongs to the inside of another step", x.Name)
+		return c.invalid(x)
+	}
 	if b == nil {
 		c.reportf(diag.UnknownName, x.Range, "unknown name %q%s", x.Name, suggest(x.Name, c.scope.visible()))
 		return c.invalid(x)

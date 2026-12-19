@@ -57,25 +57,84 @@ type Let struct {
 	Values []Expr
 }
 
-// Op performs an operation (gdx.md, section 12).
-type Op struct {
-	Name string // the name of its contract, or the head for a module
-	// Module is the scenario that the step runs, or nil for an operation.
-	Module *Program
-	Span   diag.Span // the head of the invocation
-	// Result is the result of the operation, which Output uses. Var is the
-	// name that following steps use, or nil.
-	Result *Var
-	Var    *Var
+// Execution is what an operation, a module invocation and a group have in
+// common (execution.md, section 2).
+type Execution struct {
+	Name string    // of the contract, of the group, or the head for a module
+	Span diag.Span // the head of the step
+	// Var is the published result that the following steps use, or nil.
+	Var *Var
 
-	When        Expr    // nil if there is no guard
-	Description Expr    // nil if there is none
-	Args        *Record // the arguments of the contract
-	Output      Expr    // nil if the operation publishes what it returns
+	Each *Each // nil if the step is not repeated
+	// Concurrency and MaxFailures are the limits of a repeated step or of
+	// the steps of a group; each can be nil.
+	Concurrency, MaxFailures Expr
+
+	When        Expr // nil if there is no guard
+	Description Expr // nil if there is none
+	Policies    []*Policy
+	// Result is the result of one try. Output and the conditions among the
+	// policies read it. It is nil for a group.
+	Result *Var
+	Output Expr // nil if the step publishes what it returns
+	// Items says that the result of a repeated step collects the outputs.
+	Items bool
+	// Final is the result of one execution, which the hooks read. It is nil
+	// if there are none.
+	Final             *Var
+	OnFailure, Always []Step
 }
 
-func (*Let) step() {}
-func (*Op) step()  {}
+// Each repeats a step for the elements of a collection.
+type Each struct {
+	Key   *Var // the index or the key; nil if it has no name
+	Value *Var
+	In    Expr
+}
+
+// Policy is a setting of an execution.
+type Policy struct {
+	Name  string
+	Value Expr
+}
+
+// Op performs an operation or runs a module (gdx.md, sections 12 and 13).
+type Op struct {
+	Execution
+	// Module is the scenario that the step runs, or nil for an operation.
+	Module *Program
+	Args   *Record // the arguments of the contract
+}
+
+// Group runs steps in a scope of their own (execution.md, section 6).
+type Group struct {
+	Execution
+	Steps []Step
+	// Parallel says that Concurrency and MaxFailures are about the steps.
+	Parallel bool
+}
+
+// Choice runs the steps of the case with a pattern equal to X
+// (execution.md, section 7).
+type Choice struct {
+	Span  diag.Span // the word "match"
+	X     Expr
+	At    diag.Span // the place of the error if no case fits
+	Cases []*Branch
+	Var   *Var // the published result, or nil
+}
+
+// Branch is one case of a Choice.
+type Branch struct {
+	Patterns []any // nil for "else"
+	Steps    []Step
+	Output   Expr // nil if the case has none
+}
+
+func (*Let) step()    {}
+func (*Op) step()     {}
+func (*Group) step()  {}
+func (*Choice) step() {}
 
 // Expr is an expression.
 type Expr interface{ Base() *Node }
