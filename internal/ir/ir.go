@@ -30,11 +30,28 @@ type Program struct {
 	// AlsoArgs has the same role as Args in the defaults of the parameters
 	// that the scenario takes over from other modules.
 	AlsoArgs []*Var
+	// Resources has the static files of the scenario, and then those of the
+	// modules from which it takes over parameters.
+	Resources []*Resources
 	// Inputs are the parameters in an order in which each default uses
 	// earlier parameters only.
 	Inputs []*Param
 	Steps  []Step
 	Output Expr // nil if the scenario publishes nothing
+	Tests  []*Test
+}
+
+// Resources holds the contents of static files.
+type Resources struct {
+	Var    *Var // a record with a field for every file
+	Values map[string]any
+}
+
+// Test compares the result of a template with an expected value.
+type Test struct {
+	Name      string
+	Span      diag.Span
+	Got, Want Expr
 }
 
 // Param is an input of a scenario.
@@ -269,6 +286,23 @@ type (
 		Cases []*Case
 	}
 
+	// Fragment inserts texts as lines (gdx.md, section 22.2). It is a part
+	// of an Interp.
+	Fragment struct {
+		Node
+		X         Expr   // a list of strings
+		Indent    string // of every line that is not empty
+		Separator Expr   // nil for a line feed
+	}
+
+	// Render evaluates a template. The program has no steps but a Let.
+	Render struct {
+		Node
+		Template *Program
+		Args     *Record
+		Frame    diag.Span // the place that errors in the template refer to
+	}
+
 	// Case is one case of a Match.
 	Case struct {
 		Patterns []any // nil for "else"
@@ -313,6 +347,10 @@ func Children(x Expr) []Expr {
 		}
 	case *Collect:
 		add(x.In, x.When, x.Key, x.Item)
+	case *Fragment:
+		add(x.X, x.Separator)
+	case *Render:
+		add(x.Args)
 	case *Match:
 		add(x.X)
 		for _, c := range x.Cases {

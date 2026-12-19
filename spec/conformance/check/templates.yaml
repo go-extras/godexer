@@ -1,0 +1,304 @@
+# Templates, their tests, and static resources (gdx.md, sections 22 and 23)
+cases:
+  - name: test of a template
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      test "Greeting":
+          template: greeting
+
+          input:
+              name: "Ada"
+
+          expect: "Hello, Ada!"
+    ok: true
+  - name: unknown template
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      message render(greetings, "Ann")
+    error: {code: GDX2001, at: "7:16"}
+  - name: value in the place of a template
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      message render("greeting", "Ann")
+    error: {code: GDX2001, at: "7:16"}
+  - name: render without arguments
+    source: |
+      message render()
+    error: {code: GDX2203, at: "1:9"}
+  - name: value piped into render
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      message "Ann" |> render(greeting)
+    error: {code: GDX2302, at: "7:18"}
+  - name: too many arguments for a template
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      message render(greeting, "Ann", "!", "x")
+    error: {code: GDX2201, at: "7:38"}
+  - name: unknown argument of a template
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      message render(greeting, nam: "Ann")
+    error: {code: GDX2202, at: "7:26"}
+  - name: argument of a template given twice
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      message render(greeting, "Ann", name: "Ben")
+    error: {code: GDX2204, at: "7:33"}
+  - name: argument of the wrong type
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      message render(greeting, 1)
+    error: {code: GDX2301, at: "7:26"}
+  - name: missing argument of a template
+    source: |
+      template greeting:
+          param name: string
+
+          text: "Hello, $name!"
+
+      message render(greeting)
+    error: {code: GDX2203, at: "6:9"}
+  - name: template declared twice
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      template greeting:
+          text: "x"
+    error: {code: GDX2006, at: "7:10"}
+  - name: template and value of the same name
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      values:
+          greeting: render(greeting)
+
+      message greeting
+    ok: true
+  - name: parameter of the module in a template
+    source: |
+      param name: string
+
+      template greeting:
+          text: "Hello, $name!"
+    error: {code: GDX2009, at: "4:20"}
+  - name: same parameter names in a template and in the module
+    source: |
+      param name: string
+
+      template greeting:
+          param name: string
+
+          text: "Hello, $name!"
+
+      message render(greeting, name)
+    ok: true
+  - name: templates that use each other
+    source: |
+      template a:
+          text: render(b)
+
+      template b:
+          text: render(a)
+    error: {code: GDX2008, at: "1:10"}
+  - name: values and sections that use each other
+    source: |
+      template a:
+          values:
+              x: len(lines)
+
+          section lines:
+              text: "$x"
+
+          text: "a"
+    error: {code: GDX2008, at: "3:9"}
+  - name: text of a template that is no string
+    source: |
+      template a:
+          param n: int
+
+          text: n
+    error: {code: GDX2301, at: "4:11"}
+  - name: data that does not fit the declared type
+    source: |
+      type Target:
+          host: string
+
+      template target returns Target:
+          data:
+              host: 1
+    error: {code: GDX2301, at: "6:15"}
+  - name: fragments that are no list of strings
+    source: |
+      template a:
+          param n: list[int]
+
+          text: f|
+              $[n]
+    error: {code: GDX2301, at: "5:11"}
+  - name: separator that is no string
+    source: |
+      template a:
+          section lines:
+              separator: 1
+              text: "a"
+
+          text: f|
+              $[lines]
+    error: {code: GDX2301, at: "3:20"}
+  - name: presence in the text of a section
+    source: |
+      template a:
+          param proxy: string?
+
+          section lines:
+              when: proxy has value
+              text: "url=" + proxy
+
+          text: f|
+              $[lines]
+    ok: true
+  - name: template file that does not exist
+    source: |
+      template a:
+          source: "./a.gdxt"
+    error: {code: GDX2101, at: "2:13"}
+  - name: error of syntax in a template file
+    files:
+      main.gdx: |
+        template a:
+            source: "./a.gdxt"
+      a.gdxt: |
+        text
+        cost: $5
+    error: {code: GDX1005, at: "2:7", file: "a.gdxt"}
+  - name: unknown name in a template file
+    files:
+      main.gdx: |
+        template a:
+            source: "./a.gdxt"
+      a.gdxt: |
+        text
+        $name
+    error: {code: GDX2001, at: "2:2", file: "a.gdxt"}
+  - name: resource that does not exist
+    source: |
+      resources:
+          note: text "./note.txt"
+
+      message resources.note
+    error: {code: GDX2101, at: "2:16"}
+  - name: resource declared twice
+    files:
+      main.gdx: |
+        resources:
+            note: text "./note.txt"
+            note: text "./note.txt"
+      note.txt: |
+        x
+    error: {code: GDX2006, at: "3:5"}
+  - name: unknown resource
+    files:
+      main.gdx: |
+        resources:
+            note: text "./note.txt"
+
+        message resources.notes
+      note.txt: |
+        x
+    error: {code: GDX2002, at: "4:19"}
+  - name: path of a resource that leaves the project
+    source: |
+      resources:
+          note: text "../note.txt"
+    error: {code: GDX2106, at: "2:16"}
+  - name: unknown template in a test
+    source: |
+      test "a":
+          template: greeting
+
+          input:
+              name: "a"
+
+          expect: "a"
+    error: {code: GDX2001, at: "2:15"}
+  - name: expected value of the wrong type in a test
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      test "a":
+          template: greeting
+
+          input:
+              name: "a"
+
+          expect: 1
+    error: {code: GDX2301, at: "13:13"}
+  - name: unknown input in a test
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      test "a":
+          template: greeting
+
+          input:
+              nam: "a"
+
+          expect: "a"
+    error: {code: GDX2202, at: "11:9"}

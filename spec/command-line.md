@@ -127,6 +127,16 @@ A tool keeps the result of a scenario apart from what it tells a person.
 
 A compiled program was checked when it was built, so it does not end with 3.
 
+## Tests
+
+```text
+godexer test scenario.gdx...
+```
+
+The command evaluates every `test` that the given files declare (gdx.md, section 22.8). It performs no operation and needs no arguments for the parameters of a scenario. The tests of imported modules are not run.
+
+The exit status is 0 if all tests passed, 1 if one failed, 2 for an invalid command line, and 3 if a file has errors.
+
 ## Cancellation
 
 The first interrupt or termination signal (`SIGINT`, `SIGTERM`) cancels the run. The hooks then have a limited time to clean up ([execution.md](execution.md), section 8). A second signal ends the cleanup at once. A time limit that the tool puts on the whole run cancels it in the same way.

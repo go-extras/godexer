@@ -156,9 +156,30 @@ group "Deploy" as deployed:
 output: deployed.items
 ```
 
+Templates make texts and data from typed parameters. `godexer test` runs the tests that stand next to them:
+
+```gdx
+template upstream:
+    param name: string
+    param servers: list[string]
+
+    section members:
+        each: server in servers
+        text: "server $server;"
+
+    text: f|
+        upstream $name {
+            least_conn;
+            $[members]
+        }
+
+writefile "/etc/nginx/conf.d/app.conf":
+    content: render(upstream, "app", ["10.0.0.1", "10.0.0.2"])
+```
+
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
-What runs today: parameters, types, values and functions, modules, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail` on the local machine. Other parts of the language are reported as not supported yet (`GDX2104`).
+What runs today: parameters, types, values and functions, modules, templates, static resources, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail` on the local machine. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ## CLI logging
 - `godexer run --log-level <trace|debug|info|warn|warning|error> scenario.yaml` selects the runtime log threshold.

@@ -29,6 +29,9 @@ type bound struct {
 }
 
 func (c *checker) call(x *syntax.Call, lead ir.Expr) ir.Expr {
+	if f := contract.Functions()[x.Func.String()]; f != nil && f.Rule == "render" {
+		return c.render(x, lead)
+	}
 	var args []*arg
 	ok := true
 	if lead != nil {
@@ -50,10 +53,6 @@ func (c *checker) call(x *syntax.Call, lead ir.Expr) ir.Expr {
 	if f == nil {
 		known := slices.Sorted(maps.Keys(contract.Functions()))
 		c.reportf(diag.UnknownFunction, x.Func.Range, "unknown function %q%s", name, suggest(name, known))
-		return c.invalid(x)
-	}
-	if f.Rule == "render" {
-		c.reportf(diag.NotSupported, x.Func.Range, "templates are not supported yet")
 		return c.invalid(x)
 	}
 	if !ok {

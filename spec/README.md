@@ -201,7 +201,7 @@ The scenario of an evaluation case uses no operation. It declares parameters and
 | `output` | The expected output, in the same notation; or |
 | `error` | `code` and `at` of the evaluation error |
 
-A case with several files tests argument binding: defaults, forwarding, `args` and `params` of a module that is invoked.
+A case can have several files: modules, external templates and resources.
 
 **Run**
 

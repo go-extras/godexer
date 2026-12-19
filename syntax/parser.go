@@ -77,6 +77,35 @@ func ParseType(name, src string, base diag.Pos) (*Type, diag.List) {
 	return parseFragment(name, src, base, (*parser).typ)
 }
 
+// ParseText parses the file of an external template: a text with
+// interpolations. name is used in the diagnostics.
+func ParseText(name, src string) (*String, diag.List) {
+	lx := newLexer(name, src, diag.Pos{})
+	if !lx.checkText() {
+		return nil, lx.diags
+	}
+	start := lx.cur
+	var parts []part
+	for !lx.atEnd() {
+		rest := lx.rest()
+		line, _, found := strings.Cut(rest, "\n")
+		line = strings.TrimSuffix(line, "\r")
+		at := lx.cur
+		parts = append(parts, lx.blockLine(len(line), true)...)
+		lx.cur = at
+		lx.advance(len(line))
+		if found {
+			lx.advance(lx.eol())
+			parts = append(parts, part{text: "\n"})
+		}
+	}
+	t := &token{kind: tString, pos: start, end: lx.cur, parts: parts}
+	p := newParser(name, []*token{t, {kind: tEOF, pos: lx.cur, end: lx.cur}})
+	var out *String
+	p.guard(func() { out = p.str() })
+	return out, p.result(lx.diags)
+}
+
 func parseFragment[T any](name, src string, base diag.Pos, fn func(*parser) T) (out T, diags diag.List) {
 	lx := newLexer(name, src, base)
 	for {

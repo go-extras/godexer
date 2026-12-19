@@ -85,6 +85,10 @@ func (c *checker) ident(x *syntax.Ident) ir.Expr {
 		c.reportf(diag.NotVisible, x.Range, `"result" is available after an operation only`)
 		return c.invalid(x)
 	}
+	if b == nil && c.outside != nil && (c.inner[x.Name] || c.outside.find(x.Name) != nil) {
+		c.reportf(diag.NotVisible, x.Range, "%q belongs to the module; a template sees its own names and the resources only", x.Name)
+		return c.invalid(x)
+	}
 	if b == nil && c.inner[x.Name] {
 		c.reportf(diag.NotVisible, x.Range, "%q belongs to the inside of another step", x.Name)
 		return c.invalid(x)
@@ -158,7 +162,9 @@ func (c *checker) str(x *syntax.String) ir.Expr {
 		case p.X == nil:
 			out.Parts = append(out.Parts, &ir.Lit{Node: c.node(x, stringType), Value: p.Text})
 		case p.Fragment:
-			c.reportf(diag.NotSupported, p.X.Position(), "fragments are not supported yet")
+			if v, ok := c.fragment(&p); ok {
+				out.Parts = append(out.Parts, v)
+			}
 		default:
 			v := c.expr(p.X)
 			if c.scalar(v) {

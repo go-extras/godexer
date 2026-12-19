@@ -23,7 +23,10 @@
 GDX1001:
   name: InvalidText
   title: The source is not valid text
-  at: the first character that is not valid UTF-8, is NUL, or is a carriage return without a line feed
+  at: >-
+    the first character that is not valid UTF-8, is NUL, or is a carriage
+    return without a line feed; for a text resource, its path in the
+    declaration
 
 GDX1002:
   name: InvalidIndentation
@@ -164,7 +167,8 @@ GDX2009:
     A name is declared but cannot be used here: it is bound later, in another
     scope or in the same concurrent batch, it is "result" outside a
     post-execution expression, it is a value, a result, a secret or a
-    session in the default of a parameter, it is the alias of a module where
+    session in the default of a parameter, it is a name of the module inside
+    a template or its test, it is the alias of a module where
     a value is needed, or it is the type "Output" inside its own module
   at: the name
 

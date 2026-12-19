@@ -3967,6 +3967,8 @@ Named arguments are supported.
 message render(greeting, name: "John")
 ```
 
+The first argument of `render` is the name of a template, not a value. It cannot come from a pipeline (`GDX2302`). The other arguments bind to the parameters of the template, by position in the order of their declaration, or by name. The errors are those of every call: `GDX2201`, `GDX2202`, `GDX2203` and `GDX2204`.
+
 ## 22.2. Fragment insertion
 
 ```gdx
@@ -3988,13 +3990,17 @@ template backend:
 
 Fragment insertion rules:
 
-- The expression must produce `list[string]` or a text section.
-- The insertion must occupy an entire logical line.
+- The expression must produce `list[string]` or name a section (`GDX2301`).
+- The insertion must occupy an entire logical line (`GDX1005`).
 - The insertion's indentation is applied to every nonempty inserted line.
 - An empty collection removes the insertion line.
 - One terminal line feed per fragment is consumed before joining.
 - The default fragment separator is one line feed.
 - Inserted contents are never evaluated recursively.
+
+The steps in their order: one line feed at the end of every text is removed, the texts are joined with the separator, the result is split into lines, and every line that is not empty gets the indentation. The line feed after the insertion stays. If the collection is empty, the insertion disappears together with the line feed after it, or with the line feed before it if it is the last line of the text.
+
+An empty text in the collection is a text: it gives an empty line.
 
 ## 22.3. Sections
 
@@ -4027,6 +4033,8 @@ section proxyConfig:
 
 Sections are shorthand for text collection construction with insertion metadata.
 
+The name of a section is a value of the type `list[string]` in the rest of the template: `len(members)` is the number of its texts. Its separator is used only where `$[...]` holds nothing but the name of the section. `$[sort(members)]` joins with a line feed.
+
 ## 22.4. Separators
 
 ```gdx
@@ -4039,6 +4047,8 @@ section hosts:
             HostName $(server.address)
             User deploy
 ```
+
+`separator` is a `string`. It can read what the template can read, but not the names of `each`.
 
 ## 22.5. Structured transformations
 
@@ -4071,7 +4081,7 @@ values:
         item: render(normalizeServer, server)
 ```
 
-A template has exactly one of `text`, `data` or `source`.
+A template has exactly one of `text`, `data` or `source`. The result of `text` and `source` is a `string`. The result of `data` has the type after `returns`, or the type of the data if there is no `returns`.
 
 Structured templates preserve presence and nullability.
 
@@ -4104,13 +4114,21 @@ upstream $name {
 
 External templates are statically resolved and checked with their declaring module.
 
+The whole file is the text of the template, with the interpolations and insertions of an `f|` literal: `$$` is a dollar sign, and a backslash has no special meaning. Every line break becomes one line feed, and the last one stays. The file must be valid text, as a scenario must (`GDX1001`). An error in the file is reported at its place in this file.
+
 ## 22.7. Restrictions
 
 Templates may use pure functions, static resources, collections and other templates.
 
 They cannot perform runtime I/O, execute scenarios, acquire sessions, retrieve new credentials or evaluate dynamically generated source.
 
-Recursive template dependencies are prohibited.
+Recursive template dependencies are prohibited (`GDX2008`).
+
+A template is closed. Its body, its values, its sections and the defaults of its parameters see the names that the template declares, `resources`, and the templates of the file and of imported modules. They do not see the parameters, values and results of the module (`GDX2009`). For the same reason a template can give a parameter the name that a parameter of the module has.
+
+The values and the sections of a template can use each other in any order, but not in a cycle (`GDX2008`).
+
+A template is evaluated each time that `render` is evaluated: the arguments in the order of the source, then the defaults of the parameters that were not given, the values and the sections, and the body. An error inside a template has its position in the template. The call of `render` is listed among the invocations that led there (section 13.14).
 
 ## 22.8. Template tests
 
@@ -4130,6 +4148,10 @@ test "Basic greeting":
 
 Template tests compare exact text or typed data.
 
+`input` is a block with the parameters of the template by name. A parameter with a default can be left out. `expect` has the type of the result. Both can use `resources`, and like a template they do not see the names of the module.
+
+The results are compared as `==` compares them. The check of a module checks its tests, but does not run them. A run of the module does not run them either; a tool has its own command for this ([command-line.md](command-line.md)).
+
 ---
 
 # 23. Static resources
@@ -4147,11 +4169,15 @@ writefile "/usr/local/bin/start":
     permissions: 0o755
 ```
 
-Resources are resolved during program loading or compilation.
+`resources` is a record with a field for every declared file: a `string` for `text`, `bytes` for `bytes`. A module sees its own resources only. Parameters, templates and steps can use them.
 
-Text resources use UTF-8.
+Resources are resolved during program loading or compilation. The path follows the rules of section 13.2. A file that cannot be read is the error `GDX2101`, at the path.
+
+Text resources use UTF-8. The text keeps its line breaks as they are. A file that is not valid UTF-8 is the error `GDX1001`, at the path.
 
 Binary resources preserve the original byte sequence.
+
+A resource is not a constant expression, so nothing that depends on its content is evaluated by the check.
 
 Compiled artifacts may contain declared static resources.
 

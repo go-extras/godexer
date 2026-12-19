@@ -529,3 +529,15 @@ cases:
 
       output: json(list)
     output: '[{"x":1.5,"y":null},{"x":2.0,"y":2}]'
+  - name: default of a float field that is an integer literal
+    source: |
+      type T:
+          a: string
+          w: float = 1
+
+      values:
+          t: T
+              a: "x"
+
+      output: t.w
+    output: {$float: "1.0"}
