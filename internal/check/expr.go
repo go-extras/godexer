@@ -478,9 +478,8 @@ func (c *checker) is(x *syntax.Is) ir.Expr {
 
 func (c *checker) selection(x *syntax.Select) ir.Expr {
 	name := x.Name.Name
-	if id, ok := x.X.(*syntax.Ident); ok && id.Name == "params" && !c.constant {
-		// params.name is the parameter itself.
-		all := c.scope.find("params")
+	// params.name is the parameter itself. A template has no "params".
+	if all := c.scope.find("params"); all != nil && isName(x.X, "params") && !c.constant {
 		i := slices.IndexFunc(all.all, func(b *binding) bool { return b.v.Name == name })
 		if i < 0 {
 			c.reportf(diag.UnknownField, x.Name.Range, "there is no parameter %q%s", name, suggest(name, all.v.Type.FieldNames()))
@@ -495,6 +494,12 @@ func (c *checker) selection(x *syntax.Select) ir.Expr {
 	out := &ir.Select{Node: c.node(x, types.Of(types.Any)), X: v, Name: name}
 	out.At = x.At
 	return c.field(out, x.Name.Range)
+}
+
+// isName reports whether x is the name given.
+func isName(x syntax.Expr, name string) bool {
+	id, ok := x.(*syntax.Ident)
+	return ok && id.Name == name
 }
 
 // field finds the type of a field. at is the place of its name.

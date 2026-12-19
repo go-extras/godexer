@@ -95,8 +95,11 @@ func (c *checker) templateBody(t *template) {
 	}
 	p.Args, p.Params = ps.records()
 	values := c.declareParts(t.node)
-	for _, b := range ps.bindings {
+	for _, b := range ps.bindings { // a value or a section is not visible yet
 		c.resolve(b)
+	}
+	for _, b := range values.entries {
+		b.later = false
 	}
 	for _, b := range values.entries {
 		c.resolve(b)
@@ -104,51 +107,63 @@ func (c *checker) templateBody(t *template) {
 	if len(values.entries) > 0 {
 		p.Steps = []ir.Step{values.let}
 	}
+	p.Output, t.typ = c.templateResult(t.node)
+}
 
+// templateResult checks the body of a template. It returns its output and
+// the type of its result, which is invalid after an error.
+func (c *checker) templateResult(node *syntax.Template) (ir.Expr, types.Type) {
 	want := stringType
-	if t.node.Returns != nil {
-		want = c.typeOf(t.node.Returns)
+	if node.Returns != nil {
+		want = c.typeOf(node.Returns)
 	}
 	valid := true
+	if node.Data == nil && node.Returns != nil && want.Kind != types.Invalid && !types.Identical(want, stringType) {
+		c.reportf(diag.TypeMismatch, node.Returns.Range, "a template with a text returns a string, not %s", want)
+		want, valid = stringType, false // the text is still checked
+	}
+	var out ir.Expr
 	switch {
-	case t.node.Source != nil:
-		p.Output, valid = c.external(t.node.Source, want)
-	case t.node.Text != nil:
-		p.Output = c.value(t.node.Text, &want)
-		valid = c.assign(p.Output, want)
-	case t.node.Data != nil && t.node.Returns == nil:
-		p.Output = c.value(t.node.Data, nil)
-		valid = c.finish(p.Output) && c.present(p.Output)
-	case t.node.Data != nil:
-		p.Output = c.value(t.node.Data, &want)
-		valid = c.assign(p.Output, want)
+	case node.Source != nil:
+		var ok bool
+		out, ok = c.external(node.Source, want)
+		valid = valid && ok
+	case node.Text != nil:
+		out = c.value(node.Text, &want)
+		valid = c.assign(out, want) && valid
+	case node.Data != nil && node.Returns == nil:
+		out = c.value(node.Data, nil)
+		valid = c.finish(out) && c.present(out)
+	case node.Data != nil:
+		out = c.value(node.Data, &want)
+		valid = c.assign(out, want)
 	}
-	if valid && p.Output != nil {
-		t.typ = p.Output.Base().Type
-		if t.node.Returns != nil {
-			t.typ = want
-		}
+	switch {
+	case !valid || out == nil:
+		return out, types.Type{}
+	case node.Returns != nil:
+		return out, want
 	}
+	return out, out.Base().Type
 }
 
 // declareParts declares the values and the sections of a template. Each can
-// use the others, in any order.
+// use the others, in any order. They are evaluated in the order of the
+// source, each after those that it reads.
 func (c *checker) declareParts(t *syntax.Template) *block {
 	var fields []*syntax.Field
 	for _, v := range t.Values {
 		fields = append(fields, v.Fields...)
 	}
 	out := c.declareBlock(fields)
-	for _, b := range out.entries {
-		b.later = false
-	}
 	for _, s := range t.Sections {
-		b := &binding{name: s.Name, v: &ir.Var{Name: s.Name.Name, Type: types.ListOf(stringType), Span: c.span(s.Name.Range)}}
+		b := &binding{name: s.Name, v: &ir.Var{Name: s.Name.Name, Type: types.ListOf(stringType), Span: c.span(s.Name.Range)}, later: true}
 		b.resolve = func() { c.section(s, b, out.let) }
 		if c.declare(b) {
 			out.entries = append(out.entries, b)
 		}
 	}
+	slices.SortStableFunc(out.entries, func(a, b *binding) int { return a.name.Start.Offset - b.name.Start.Offset })
 	return out
 }
 
@@ -203,7 +218,11 @@ func (c *checker) external(path *syntax.String, want types.Type) (ir.Expr, bool)
 // fragment checks "$[...]" in a text.
 func (c *checker) fragment(p *syntax.StringPart) (ir.Expr, bool) {
 	out := &ir.Fragment{Node: c.node(p.X, stringType), X: c.expr(p.X), Indent: p.Indent}
-	if id, ok := p.X.(*syntax.Ident); ok {
+	x := p.X
+	for paren, ok := x.(*syntax.Paren); ok; paren, ok = x.(*syntax.Paren) {
+		x = paren.X
+	}
+	if id, ok := x.(*syntax.Ident); ok {
 		if b := c.scope.find(id.Name); b != nil && b.separator != nil {
 			out.Separator = &ir.Ref{Node: c.node(p.X, stringType), Var: b.separator}
 		}
@@ -212,8 +231,9 @@ func (c *checker) fragment(p *syntax.StringPart) (ir.Expr, bool) {
 }
 
 // findTemplate returns the template that the first argument of "render" or
-// the property of a test names, or nil after an error.
-func (c *checker) findTemplate(parts []string, at syntax.Range) *template {
+// the property of a test names, or nil after an error. at holds the places
+// of the parts of the name.
+func (c *checker) findTemplate(parts []string, at []syntax.Range) *template {
 	owner, name := c, parts[len(parts)-1]
 	if len(parts) == 2 {
 		if c.foreign[parts[0]] {
@@ -221,7 +241,7 @@ func (c *checker) findTemplate(parts []string, at syntax.Range) *template {
 		}
 		m := c.modules[parts[0]]
 		if m == nil {
-			c.reportf(diag.UnknownName, at, "there is no module %q", parts[0])
+			c.reportf(diag.UnknownName, at[0], "there is no module %q", parts[0])
 			return nil
 		}
 		owner = m.checker
@@ -233,7 +253,7 @@ func (c *checker) findTemplate(parts []string, at syntax.Range) *template {
 			known = append(known, n)
 		}
 		slices.Sort(known)
-		c.reportf(diag.UnknownName, at, "there is no template %q%s", name, suggest(name, known))
+		c.reportf(diag.UnknownName, at[len(at)-1], "there is no template %q%s", name, suggest(name, known))
 		return nil
 	}
 	if owner == c {
@@ -267,10 +287,9 @@ func (c *checker) render(x *syntax.Call, lead ir.Expr) ir.Expr {
 		c.reportf(diag.MissingArgument, x.Func.Range, "render needs the name of a template as its first argument")
 		return rest()
 	}
-	parts := nameParts(x.Args[0].Value)
-	at := x.Args[0].Value.Position()
+	parts, at := nameParts(x.Args[0].Value)
 	if parts == nil {
-		c.reportf(diag.UnknownName, at, "the first argument of render is the name of a template")
+		c.reportf(diag.UnknownName, x.Args[0].Value.Position(), "the first argument of render is the name of a template")
 		return rest()
 	}
 	t := c.findTemplate(parts, at)
@@ -306,17 +325,18 @@ func (c *checker) rendered(x syntax.Node, t *template, fields []*syntax.Field, a
 	return out
 }
 
-// nameParts returns the parts of a name or of a name with an alias, or nil.
-func nameParts(x syntax.Expr) []string {
+// nameParts returns the parts of a name or of a name with an alias, and
+// their places, or nil.
+func nameParts(x syntax.Expr) ([]string, []syntax.Range) {
 	switch x := x.(type) {
 	case *syntax.Ident:
-		return []string{x.Name}
+		return []string{x.Name}, []syntax.Range{x.Range}
 	case *syntax.Select:
 		if id, ok := x.X.(*syntax.Ident); ok {
-			return []string{id.Name, x.Name.Name}
+			return []string{id.Name, x.Name.Name}, []syntax.Range{id.Range, x.Name.Range}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -324,12 +344,22 @@ func nameParts(x syntax.Expr) []string {
 
 // checkTests checks the tests of the templates (gdx.md, section 22.8).
 func (c *checker) checkTests(f *syntax.File) {
+	names := make(map[string]bool)
 	for _, d := range f.Decls {
 		node, ok := d.(*syntax.Test)
 		if !ok {
 			continue
 		}
-		t := c.findTemplate(node.Template.Parts, node.Template.Range)
+		if name, _ := node.Name.Plain(); names[name] {
+			c.reportf(diag.DuplicateDeclaration, node.Name.Range, "the test %q is declared twice", name)
+		} else {
+			names[name] = true
+		}
+		at := make([]syntax.Range, len(node.Template.Parts))
+		for i := range at {
+			at[i] = partOf(node.Template, i)
+		}
+		t := c.findTemplate(node.Template.Parts, at)
 		if t == nil {
 			continue
 		}

@@ -320,3 +320,162 @@ cases:
         first
         n = $(parse[int](text))
     error: {code: GDX4006, at: "2:7", file: "t.gdxt"}
+  - name: insertion in a folded text
+    source: |
+      template a:
+          param names: list[string]
+
+          text: f>
+              hosts
+              $[names]
+              end
+
+      output: render(a, ["x", "y"])
+    output: "hosts\nx\ny\nend\n"
+  - name: spaces after an insertion
+    source: "template a:\n    param names: list[string]\n\n    text: f|\n        a\n        $[names]   \n        b\n\noutput: render(a, [\"x\", \"y\"])\n"
+    output: "a\nx\ny\nb\n"
+  - name: separator of a section in parentheses
+    source: |
+      template a:
+          param names: list[string]
+
+          section lines:
+              each: n in names
+              separator: ","
+              text: n
+
+          text: f|-
+              $[(lines)]
+              $[sort(lines)]
+
+      output: render(a, ["x", "y"])
+    output: "x,y\nx\ny"
+  - name: condition of a section that reads the element
+    source: |
+      template a:
+          param names: list[string?]
+
+          section lines:
+              each: n in names
+              when: n has value
+              text: n
+
+          text: f|
+              $[lines]
+
+      output: render(a, ["x", null, "y"])
+    output: "x\ny\n"
+  - name: values of a template in the order of the source
+    source: |
+      template a:
+          param s: string
+
+          values:
+              y: parse[float](s)
+              x: parse[int](s)
+
+          text: "$x $y"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "5:12"}
+  - name: value of a template after the values that it reads
+    source: |
+      template a:
+          param s: string
+
+          values:
+              x: parse[int](s) + z
+              z: parse[int](s + "z")
+
+          text: "$x"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "6:12"}
+  - name: section and value that nothing reads, in the order of the source
+    source: |
+      template a:
+          param s: string
+
+          section lines:
+              text: "$(parse[int](s))"
+
+          values:
+              x: parse[float](s)
+
+          text: "b"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "5:18"}
+  - name: separator that nothing uses
+    source: |
+      template a:
+          param s: string
+
+          section lines:
+              separator: "$(parse[int](s))"
+              text: "a"
+
+          text: "b"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "5:23"}
+  - name: separator after the texts of its section
+    source: |
+      template a:
+          param s: string
+
+          section lines:
+              separator: "$(parse[int](s))"
+              text: "$(parse[float](s))"
+
+          text: "b"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "6:18"}
+  - name: default of a template after the parameters that it reads
+    source: |
+      template a:
+          param s: string
+          param x: int = parse[int](s + y)
+          param y: string = "$(parse[int](s))"
+
+          text: "$x"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "4:26"}
+  - name: arguments of a template in the order of the source
+    source: |
+      template a:
+          param x: int
+          param y: int
+
+          text: "$x $y"
+
+      param s: string
+
+      output: render(a, y: parse[int](s), x: parse[int](s + "x"))
+    args: {s: "q"}
+    error: {code: GDX4006, at: "9:22"}
+  - name: template files without a margin and with their own end
+    files:
+      main.gdx: |
+        template a:
+            source: "./a.gdxt"
+
+        template b:
+            source: "./b.gdxt"
+
+        output: [render(a), render(b)]
+      a.gdxt: "  x\n"
+      b.gdxt: "y"
+    output: ["  x\n", "y"]
+  - name: text resource with a byte order mark
+    files:
+      main.gdx: |
+        resources:
+            note: text "./note.txt.raw"
+
+        output: resources.note
+      note.txt.raw: "\uFEFFa\r\n"
+    output: "\uFEFFa\r\n"

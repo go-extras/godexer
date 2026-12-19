@@ -77,6 +77,10 @@ func ParseType(name, src string, base diag.Pos) (*Type, diag.List) {
 	return parseFragment(name, src, base, (*parser).typ)
 }
 
+// byteOrderMark is not allowed at the start of a file of a template, as in a
+// scenario, where the lexer finds it as an unexpected character.
+const byteOrderMark = "\ufeff"
+
 // ParseText parses the file of an external template: a text with
 // interpolations. name is used in the diagnostics.
 func ParseText(name, src string) (*String, diag.List) {
@@ -85,6 +89,11 @@ func ParseText(name, src string) (*String, diag.List) {
 		return nil, lx.diags
 	}
 	start := lx.cur
+	if strings.HasPrefix(src, byteOrderMark) {
+		lx.advance(len(byteOrderMark))
+		lx.errorf(diag.InvalidCharacter, start, lx.cur, "the file starts with a byte order mark; save it without one")
+		return nil, lx.diags
+	}
 	var parts []part
 	for !lx.atEnd() {
 		rest := lx.rest()

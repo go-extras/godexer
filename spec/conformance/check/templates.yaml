@@ -48,7 +48,7 @@ cases:
             param mark: string = "!"
 
             text: "Hello, $name$mark"
-    error: {code: GDX2001, at: "3:16"}
+    error: {code: GDX2001, at: "3:20"}
   - name: value in the place of a template
     source: |
       template greeting:
@@ -365,3 +365,207 @@ cases:
 
           expect: "a"
     error: {code: GDX2202, at: "11:9"}
+  - name: named first argument of render
+    source: |
+      template greeting:
+          text: "Hello"
+
+      message render(t: greeting)
+    error: {code: GDX2203, at: "4:9"}
+  - name: render with type arguments
+    source: |
+      template greeting:
+          text: "Hello"
+
+      message render[string](greeting)
+    error: {code: GDX2305, at: "4:16"}
+  - name: render in the default of a field
+    source: |
+      template greeting:
+          text: "Hello"
+
+      type T:
+          x: string = render(greeting)
+    error: {code: GDX2208, at: "5:17"}
+  - name: text template that returns a string
+    source: |
+      template a returns string:
+          text: "1"
+
+      message render(a)
+    ok: true
+  - name: text template that returns no string
+    source: |
+      template a returns int:
+          text: "1"
+    error: {code: GDX2301, at: "1:20"}
+  - name: template file that returns no string
+    files:
+      main.gdx: |
+        template a returns list[string]:
+            source: "./a.gdxt"
+      a.gdxt: "a\n"
+    error: {code: GDX2301, at: "1:20"}
+  - name: data without a type of its own
+    source: |
+      template a:
+          data: []
+    error: {code: GDX2307, at: "2:11"}
+  - name: data that can be missing
+    source: |
+      type T:
+          d?: string
+
+      template a:
+          param t: T
+
+          data: t.d
+    error: {code: GDX2303, at: "7:11"}
+  - name: value of the template in the default of a parameter
+    source: |
+      template a:
+          param x: string = y
+
+          values:
+              y: "a"
+
+          text: x
+    error: {code: GDX2009, at: "2:23"}
+  - name: section of the template in the default of a parameter
+    source: |
+      template a:
+          param x: int = len(lines)
+
+          section lines:
+              text: "a"
+
+          text: "$x"
+    error: {code: GDX2009, at: "2:24"}
+  - name: defaults of a template that read each other
+    source: |
+      template a:
+          param x: string = y
+          param y: string = x
+
+          text: x
+    error: {code: GDX2008, at: "2:11"}
+  - name: params in a template
+    source: |
+      param n: int = 1
+
+      template a:
+          text: "$(params.n)"
+    error: {code: GDX2009, at: "4:14"}
+  - name: args in a template
+    source: |
+      param n: int = 1
+
+      template a:
+          text: "$(args.n)"
+    error: {code: GDX2009, at: "4:14"}
+  - name: result in a template
+    source: |
+      template a:
+          text: "$result"
+    error: {code: GDX2009, at: "2:13"}
+  - name: parameter and value of a template with one name
+    source: |
+      template a:
+          param x: string
+
+          values:
+              x: "a"
+
+          text: x
+    error: {code: GDX2006, at: "5:9"}
+  - name: parameter and section of a template with one name
+    source: |
+      template a:
+          param lines: string
+
+          section lines:
+              text: "a"
+
+          text: lines
+    error: {code: GDX2006, at: "4:13"}
+  - name: value and section of a template with one name
+    source: |
+      template a:
+          values:
+              lines: ["a"]
+
+          section lines:
+              text: "a"
+
+          text: "b"
+    error: {code: GDX2006, at: "5:13"}
+  - name: condition of a section that reads the element
+    source: |
+      template a:
+          param names: list[string?]
+
+          section lines:
+              each: n in names
+              when: n has value
+              text: n
+
+          text: f|
+              $[lines]
+    ok: true
+  - name: two tests with one name
+    source: |
+      template greeting:
+          param name: string = "world"
+
+          text: "Hello, $name"
+
+      test "a":
+          template: greeting
+
+          input:
+              name: "a"
+
+          expect: "Hello, a"
+
+      test "a":
+          template: greeting
+
+          input:
+              name: "b"
+
+          expect: "Hello, b"
+    error: {code: GDX2006, at: "14:6"}
+  - name: input of a test that is no block
+    source: |
+      template greeting:
+          param name: string = "world"
+
+          text: "Hello, $name"
+
+      test "a":
+          template: greeting
+
+          input: "a"
+
+          expect: "Hello, a"
+    error: {code: GDX2301, at: "9:12"}
+  - name: expected value of a test that needs the type of the result
+    source: |
+      template none returns list[int]:
+          data: []
+
+      test "a":
+          template: none
+
+          input:
+              unused: 1
+
+          expect: []
+    error: {code: GDX2202, at: "8:9"}
+  - name: byte order mark in a template file
+    files:
+      main.gdx: |
+        template a:
+            source: "./a.gdxt"
+      a.gdxt: "\uFEFFa\n"
+    error: {code: GDX1007, at: "1:1", file: "a.gdxt"}

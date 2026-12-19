@@ -42,6 +42,7 @@ func TestTestCmd(t *testing.T) {
 		source string
 		args   []string
 		out    string
+		errOut string
 		code   int
 	}{
 		{
@@ -55,14 +56,16 @@ func TestTestCmd(t *testing.T) {
 		{
 			name: "fail", code: shared.ExitFailed,
 			source: template + passing + "\ntest \"Wrong\":\n    template: greeting\n    input:\n        name: \"Ben\"\n    expect: \"Hello\\nBen\"\n",
-			out:    "FAIL t.gdx:20:6: Wrong\n  got:\n    \"Hello, Ben!\"\n  want:\n    Hello\n    Ben\n1 passed, 1 failed\n",
+			errOut: "FAIL t.gdx:20:6: Wrong\n  got:\n    \"Hello, Ben!\"\n  want:\n    Hello\n    Ben\n",
+			out:    "1 passed, 1 failed\n",
 		},
 		{
 			name: "error in a template", code: shared.ExitFailed,
 			source: template + "test \"Count\":\n    template: count\n    input:\n        text: \"x\"\n    expect:\n        n: 1\n",
-			out: "FAIL t.gdx:12:6: Count\n" +
+			errOut: "FAIL t.gdx:12:6: Count\n" +
 				"    t.gdx:10:12: error[GDX4006]: \"x\" is not a valid int\n                n: parse[int](text)\n                   ^\n" +
-				"      t.gdx:13:15: in this invocation\n0 passed, 1 failed\n",
+				"      t.gdx:13:15: in this invocation\n",
+			out: "0 passed, 1 failed\n",
 		},
 		{name: "scenario with errors", source: "message text\n", code: shared.ExitScenario},
 		{name: "other file", file: "t.yaml", source: "commands: []\n", code: shared.ExitArguments},
@@ -76,10 +79,10 @@ func TestTestCmd(t *testing.T) {
 			}
 			c.Assert(os.WriteFile(filepath.Clean(tt.file), []byte(tt.source), 0o600), qt.IsNil)
 			cmd := testcmd.New(&shared.Context{}).Cmd()
-			var out bytes.Buffer
+			var out, errOut bytes.Buffer
 			cmd.SetOut(&out)
-			cmd.SetErr(&bytes.Buffer{})
-			cmd.SilenceUsage = true // as the root command does
+			cmd.SetErr(&errOut)
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true // as the root command does
 			cmd.SetArgs(append(tt.args, tt.file))
 			err := cmd.Execute()
 			code := 0
@@ -91,6 +94,7 @@ func TestTestCmd(t *testing.T) {
 			c.Assert(code, qt.Equals, tt.code)
 			if tt.out != "" {
 				c.Assert(out.String(), qt.Equals, tt.out)
+				c.Assert(errOut.String(), qt.Equals, tt.errOut)
 			}
 		})
 	}

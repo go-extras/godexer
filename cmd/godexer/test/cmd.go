@@ -43,6 +43,8 @@ The exit code is 1 if a test fails, and 3 if a file has errors.`,
 // Cmd returns the cobra command.
 func (c *Command) Cmd() *cobra.Command { return c.cmd }
 
+// run runs the tests. A test that fails is named on standard error
+// (command-line.md); the rest of the report goes to standard output.
 func (c *Command) run(cmd *cobra.Command, args []string) error {
 	out := cmd.OutOrStdout()
 	passed, failed := 0, 0
@@ -59,7 +61,7 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 			switch {
 			case problem != "":
 				failed++
-				fmt.Fprintf(out, "FAIL %s: %s\n%s", s.Place(t.Span), t.Name, problem)
+				fmt.Fprintf(cmd.ErrOrStderr(), "FAIL %s: %s\n%s", s.Place(t.Span), t.Name, problem)
 			case c.verbose:
 				fmt.Fprintf(out, "ok   %s: %s\n", s.Place(t.Span), t.Name)
 				fallthrough
