@@ -16,6 +16,8 @@ program [arguments of the scenario]
 
 Everything after the path of the scenario belongs to the scenario. A compiled program accepts the same arguments that the executor accepts after the path.
 
+`scenario.gdx` stands for a scenario in either form: a `.gdx` file, or a YAML or JSON file with the key `version` ([yaml.md](yaml.md), section 2.2). Every command of this document handles both forms in the same way. A YAML or JSON file without the key is a scenario of version 1, which this document does not cover.
+
 With `--dry-run` the tool changes nothing and reports what a run would do (see "Dry run" below).
 
 ## The project

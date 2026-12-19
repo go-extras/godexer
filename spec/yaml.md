@@ -889,7 +889,7 @@ A template has exactly one of `text`, `data` and `source`: none is the error `GD
 
 The GDX text has `text` last.
 
-A key of `tests` is static text: the name of the test. The keys of a test are `template` (source: `QName`), `input` and `expect` (data, value places). All three are required. The GDX text has them in this order.
+A key of `tests` is static text: the name of the test. The keys of a test are `template` (source: `QName`), `input` and `expect` (data, value places). `template` and `expect` are required; a test without `input` gives the template no arguments, as in GDX. The GDX text has the keys in this order.
 
 The file of an external template is not YAML. It is the text that gdx.md, section 22.6, defines, with `$name`, `$(...)` and `$[...]`, whichever form the template declaration has.
 
@@ -1358,7 +1358,7 @@ A YAML file never has `GDX1002` and `GDX1006`: its indentation belongs to YAML.
 |---|---|---|---|
 | `GDX1301` | MalformedYAML | A file that is not well-formed YAML 1.2; an escape of a surrogate code point | Not normative |
 | `GDX1302` | UnsupportedYAML | A second document, a directive, an anchor, an alias, a merge key, a tag that this document does not define, a key that is not a scalar | The start of the second document; the `%`; the node with the anchor; the alias; the key `<<`; the tag; the key |
-| `GDX1303` | DuplicateKey | A mapping with the same key twice | The second key |
+| `GDX1303` | DuplicateYAMLKey | A mapping with the same key twice | The second key |
 | `GDX1304` | UnexpectedKey | A key that its mapping does not accept, or a key of the document that stands after a key that must follow it | The key |
 | `GDX1305` | UnexpectedNode | A node of the wrong kind for its place, a tag of this document where it is not accepted, a mapping without entries, a sequence without entries where one is needed | The node; for a tag, the tag |
 | `GDX1306` | AmbiguousScalar | An empty value, or a plain scalar that is a truth value or null in some YAML schema and is not `null`, `true` or `false` | The scalar |
@@ -1420,7 +1420,14 @@ steps:
 - The rules for paths, for cycles and for the root of a project are those of gdx.md, section 13.2. The name of a file in a diagnostic, in an event and in the order of diagnostics is its path from the root, with its extension.
 - An error of the parse stage in a file of either form stops the check of the whole project.
 - Static resources and external templates are read in the same way from both forms.
-- A tool handles a YAML scenario as it handles a GDX scenario: the same options, the same help, the same output ([command-line.md](command-line.md)).
+
+A tool handles a YAML scenario as it handles a GDX scenario: the same options, the same help, the same output, the same exit status ([command-line.md](command-line.md)). This holds for every command that takes a scenario: checking it, running it, a dry run ([dry-run.md](dry-run.md)), the history of runs, the tests of its templates, and compiling it. A compiled program holds the files of the project as they are, YAML files among them, and reads them as the executor does.
+
+The help of a scenario shows the default of a parameter as the source writes it. In a YAML file this is the text of the scalar, such as `world` for `default: world`.
+
+A tool decides between the two versions by the key `version` (section 2.2). A YAML or JSON file without it is a scenario of Version 1, also on the command line. A tool can read a scenario of Version 1 from standard input; this document does not require that for Version 2.
+
+The formatter does not apply to YAML files (section 1.1).
 
 ---
 
@@ -1437,12 +1444,12 @@ The stage `yaml` of the conformance suite tests this document. Its cases stand i
 | `files` | Instead of `source`: the texts of several files by their names, for a project with both forms. The entry is `main.yaml`, or `main.gdx` if there is no such file |
 | `ok` | With `files`: `true` if the check of the project finds no error |
 
-- A case with `source` has `gdx` or `error`. A case with `files` has `ok` or `error`, and its `error` has `file` if the error is not in the entry.
+- A case with `source` has `gdx` or `error`. A case with `files` has `ok` or `error`, and its `error` has `file` if the error is not in the entry. The error of a case with `files` can be a diagnostic of the check: it shows the positions of section 9 for the later stages.
 - `error` is the first diagnostic (section 9.4).
 - An implementation that produces the text compares it with `gdx`, byte for byte. An implementation that builds its internal form directly compares the form that it builds from `source` with the one that it builds from `gdx`. They are equal in everything but positions.
 - The text of `gdx` is canonical: the formatter does not change it.
 
-The later stages have no cases in the YAML form. A YAML source means what its GDX text means, and the cases of the stages `check`, `evaluate` and `run` test that meaning.
+The later stages have no cases in the YAML form. A YAML source means what its GDX text means, and the cases of the stages `check`, `evaluate` and `run` test that meaning. An implementation that checks a scenario can show this for the cases with `gdx`: if the GDX text is a valid scenario, the source gives the same plan, except for positions and the names of files.
 
 ---
 

@@ -9,6 +9,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | File | Content | Status |
 |---|---|---|
 | [gdx.md](gdx.md) | The language: syntax, types, execution, contracts, grammar | Normative, Draft 3 |
+| [yaml.md](yaml.md) | The YAML form of a scenario: files, the GDX text that a YAML file denotes, positions, diagnostics | Normative |
 | [portability.md](portability.md) | Text forms, ranges, ordering, JSON and YAML, regular expressions, source positions | Normative |
 | [operations.md](operations.md) | The primitive operations and the state operations, the result of an operation, failures, the end of a run | Normative |
 | [execution.md](execution.md) | Repetition, groups, selection, policies, hooks, deadlines and cancellation | Normative |

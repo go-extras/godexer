@@ -1,0 +1,443 @@
+# YAML sources that are rejected (yaml.md, sections 2 to 10).
+cases:
+  - name: not well-formed
+    source: |
+      version: 2
+      steps: [
+    error: {code: GDX1301}
+  - name: no version
+    source: |
+      steps:
+        - message: hi
+    error: {code: GDX1307, at: "1:1"}
+  - name: an empty file
+    source: ""
+    error: {code: GDX1307, at: "1:1"}
+  - name: a document that is not a mapping
+    source: |
+      - version: 2
+    error: {code: GDX1307, at: "1:1"}
+  - name: another version
+    source: |
+      version: "2"
+    error: {code: GDX1307, at: "1:10"}
+  - name: version is not the first key
+    source: |
+      steps:
+        - message: hi
+      version: 2
+    error: {code: GDX1304, at: "3:1"}
+  - name: a byte order mark
+    source: "\uFEFFversion: 2\n"
+    error: {code: GDX1007, at: "1:1"}
+  - name: a second document
+    source: |
+      version: 2
+      ---
+      version: 2
+    error: {code: GDX1302, at: "2:1"}
+  - name: a directive
+    source: |
+      %YAML 1.2
+      ---
+      version: 2
+    error: {code: GDX1302, at: "1:1"}
+  - name: an anchor
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: &x 1
+    error: {code: GDX1302, at: "4:10"}
+  - name: an alias without an anchor
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: 1
+            b: *x
+    error: {code: GDX1301}
+  - name: a merge key
+    source: |
+      version: 2
+      steps:
+        - values:
+            <<: {a: 1}
+    error: {code: GDX1302, at: "4:7"}
+  - name: a tag of a YAML schema
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: !!str 1
+    error: {code: GDX1302, at: "4:10"}
+  - name: a duplicate key
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: 1
+            a: 2
+    error: {code: GDX1303, at: "5:7"}
+  - name: an unknown key of the document
+    source: |
+      version: 2
+      command:
+        - message: hi
+    error: {code: GDX1304, at: "2:1"}
+  - name: an unknown key of a step
+    source: |
+      version: 2
+      steps:
+        - exec: [ls]
+          workdir: /tmp
+    error: {code: GDX1304, at: "4:5"}
+  - name: keys of the document out of order
+    source: |
+      version: 2
+      steps:
+        - message: hi
+      params:
+        a: {type: int}
+    error: {code: GDX1304, at: "4:1"}
+  - name: a step that is a string
+    source: |
+      version: 2
+      steps:
+        - healthCheck
+    error: {code: GDX1305, at: "3:5"}
+  - name: an empty mapping
+    source: |
+      version: 2
+      steps:
+        - values: {}
+    error: {code: GDX1305, at: "3:13"}
+  - name: a mapping in an expression place
+    source: |
+      version: 2
+      steps:
+        - message: {a: 1}
+    error: {code: GDX1305, at: "3:14"}
+  - name: a tag of the YAML form in the wrong place
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: !collect 1
+    error: {code: GDX1305, at: "4:10"}
+  - name: an empty value
+    source: |
+      version: 2
+      steps:
+        - values:
+            a:
+    error: {code: GDX1306, at: "4:9"}
+  - name: a truth value of YAML 1.1
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: yes
+    error: {code: GDX1306, at: "4:10"}
+  - name: n of YAML 1.1
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: n
+    error: {code: GDX1306, at: "4:10"}
+  - name: on of YAML 1.1
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: On
+    error: {code: GDX1306, at: "4:10"}
+  - name: a tilde
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: ~
+    error: {code: GDX1306, at: "4:10"}
+  - name: a version number without quotes
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: 1.26.0
+    error: {code: GDX1003, at: "4:10"}
+  - name: a number with a leading zero
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: 0644
+    error: {code: GDX1003, at: "4:10"}
+  - name: an exponent
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: 1e3
+    error: {code: GDX1003, at: "4:10"}
+  - name: an expression that is not closed
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: x ${{ y
+    error: {code: GDX1005, at: "4:12"}
+  - name: a line insertion in a quoted string
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: "$[[ x ]]"
+    error: {code: GDX1005, at: "4:11"}
+  - name: a line insertion in an expression place
+    source: |
+      version: 2
+      steps:
+        - message: |
+            $[[ x ]]
+    error: {code: GDX1005, at: "4:7"}
+  - name: a comment in a source scalar
+    source: |
+      version: 2
+      steps:
+        - message: hi
+          when: "a #b"
+    error: {code: GDX1007, at: "4:14"}
+  - name: an expression marker in a source scalar
+    source: |
+      version: 2
+      steps:
+        - message: hi
+          when: ${{ a }}
+    error: {code: GDX1007, at: "4:11"}
+  - name: an error inside an expression
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: ${{ 1 + }}
+    error: {code: GDX1101, at: "4:18"}
+  - name: a source scalar with more than its rule
+    source: |
+      version: 2
+      params:
+        a: {type: "int = 5"}
+    error: {code: GDX1101, at: "3:18"}
+  - name: a reserved word as a name
+    source: |
+      version: 2
+      steps:
+        - message: hi
+          as: true
+    error: {code: GDX1205, at: "4:9"}
+  - name: a position inside a literal block
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: |-
+              ${{ x +
+                  * y }}
+    error: {code: GDX1101, at: "6:13"}
+  - name: an expression in a path
+    source: |
+      version: 2
+      imports:
+        lib: ./${{ name }}.gdx
+    error: {code: GDX1204, at: "3:8"}
+  - name: an expression in a pattern
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: !match
+              match: x
+              cases:
+                - case: ["${{ y }}"]
+                  value: 1
+    error: {code: GDX1204, at: "7:20"}
+  - name: null as a pattern
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: !match
+              match: x
+              cases:
+                - case: [null]
+                  value: 1
+    error: {code: GDX1101, at: "7:20"}
+  - name: a parameter without a type
+    source: |
+      version: 2
+      params:
+        a:
+          default: 1
+    error: {code: GDX1202, at: "3:3"}
+  - name: a field that is optional and has a default
+    source: |
+      version: 2
+      types:
+        T:
+          fields:
+            a: {type: int, optional: true, default: 1}
+    error: {code: GDX1203, at: "5:38"}
+  - name: a second primary parameter
+    source: |
+      version: 2
+      params:
+        a: {type: int, primary: true}
+        b: {type: int, primary: true}
+    error: {code: GDX1201, at: "4:18"}
+  - name: a limit without each
+    source: |
+      version: 2
+      steps:
+        - message: hi
+          concurrency: 2
+    error: {code: GDX1202, at: "4:18"}
+  - name: embed without fills
+    source: |
+      version: 2
+      steps:
+        - embed: ./x.gdx
+    error: {code: GDX1202, at: "3:5"}
+  - name: a template with two bodies
+    source: |
+      version: 2
+      templates:
+        t:
+          text: a
+          data: b
+    error: {code: GDX1203, at: "5:5"}
+  - name: outputType without output
+    source: |
+      version: 2
+      outputType: int
+    error: {code: GDX1202, at: "2:1"}
+  - name: an empty step
+    source: |
+      version: 2
+      steps:
+        -
+    error: {code: GDX1306, at: "3:4"}
+  - name: literal on a mapping
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: !literal {b: 1}
+    error: {code: GDX1305, at: "4:10"}
+  - name: a tag on a sequence
+    source: |
+      version: 2
+      steps:
+        - values:
+            a: !collect [1]
+    error: {code: GDX1305, at: "4:10"}
+  - name: a mapping in a list in an expression place
+    source: |
+      version: 2
+      steps:
+        - exec: [ls, {a: 1}]
+    error: {code: GDX1305, at: "3:16"}
+  - name: a case without patterns
+    source: |
+      version: 2
+      steps:
+        - match: x
+          cases:
+            - case: []
+              output: 1
+    error: {code: GDX1305, at: "5:15"}
+  - name: a fill with a scenario and steps
+    source: |
+      version: 2
+      steps:
+        - embed: ./x.gdx
+          fills:
+            a:
+              with: ./y.gdx
+              steps:
+                - message: hi
+    error: {code: GDX1203, at: "7:9"}
+  - name: a fill with a scenario and an alias
+    source: |
+      version: 2
+      steps:
+        - embed: ./x.gdx
+          fills:
+            a:
+              as: b
+              with: ./y.gdx
+    error: {code: GDX1304, at: "6:9"}
+  - name: a resource with text and bytes
+    source: |
+      version: 2
+      resources:
+        a: {text: ./a, bytes: ./a}
+    error: {code: GDX1203, at: "3:18"}
+  - name: defaults as a property of a trait
+    source: |
+      version: 2
+      traits:
+        t:
+          set:
+            defaults: 1
+    error: {code: GDX1101, at: "5:7"}
+  - name: a trait applied with two keys
+    source: |
+      version: 2
+      steps:
+        - message: hi
+          use:
+            - a: {x: 1}
+              b: {x: 2}
+    error: {code: GDX1304, at: "6:9"}
+  - name: a tag on the name of a group
+    source: |
+      version: 2
+      steps:
+        - group: !collect g
+          steps:
+            - message: hi
+    error: {code: GDX1305, at: "3:12"}
+  - name: a tag on a source scalar
+    source: |
+      version: 2
+      steps:
+        - message: hi
+          when: !literal a
+    error: {code: GDX1305, at: "4:11"}
+  - name: an empty mapping of parameters
+    source: |
+      version: 2
+      params: {}
+    error: {code: GDX1305, at: "2:9"}
+  - name: a description with a carriage return
+    source: "version: 2\ndescription: \"a\\rb\"\n"
+    error: {code: GDX1001, at: "2:14"}
+  - name: a tag of the YAML form on a key
+    source: |
+      version: 2
+      steps:
+        - values:
+            !match a: 1
+    error: {code: GDX1302, at: "4:7"}
+  - name: a test without a template
+    source: |
+      version: 2
+      tests:
+        t:
+          expect: a
+    error: {code: GDX1202, at: "3:3"}
+  - name: a surrogate pair in JSON
+    source: |
+      {"version": 2, "steps": [{"message": "\ud83d\ude00"}]}
+    error: {code: GDX1301}
