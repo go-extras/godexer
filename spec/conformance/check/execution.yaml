@@ -506,3 +506,10 @@ cases:
 
       message x.stdout
     error: {code: GDX2009, at: "5:9"}
+  - name: predefined name as an iteration variable
+    source: |
+      param xs: list[string]
+
+      message "x":
+          each: result in xs
+    error: {code: GDX2007, at: "4:11"}

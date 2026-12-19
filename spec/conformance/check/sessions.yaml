@@ -306,3 +306,15 @@ cases:
 
       here.exec ["b"]
     error: {code: GDX2009, at: "8:1"}
+  - name: unknown field of the result in sensitive
+    source: |
+      exec ["a"] as x:
+          sensitive: ["nope"]
+    error: {code: GDX2002, at: "2:17"}
+  - name: sensitive that is not constant
+    source: |
+      param flag: bool
+
+      exec ["a"] as x:
+          sensitive: flag
+    error: {code: GDX2208, at: "4:16"}
