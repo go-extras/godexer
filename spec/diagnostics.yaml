@@ -487,6 +487,16 @@ GDX4012:
   title: A value or a computation exceeds a limit of the implementation
   at: the operator or the name of the function
 
+GDX4013:
+  name: ValueNotKept
+  title: >-
+    A resumed run reads a value that the record of the earlier run does not
+    hold
+  at: >-
+    the last selection that leads to the value: the name of the field, or the
+    opening bracket of the index; the name, if nothing is selected (resume.md,
+    section 7.2)
+
 # ---------------------------------------------------------------------------
 # Execution of operations
 #
@@ -604,6 +614,18 @@ GDX5305:
   name: ElevationFailed
   title: The machine refused to run the operation as another user
   at: the operation
+
+# resume.md defines when this failure occurs.
+
+GDX5401:
+  name: UnknownOutcome
+  title: >-
+    A resumed run would perform an operation again whose outcome in the
+    earlier run is unknown, the operation is not safe to perform again, and
+    no decision of a person allows it
+  at: >-
+    the operation; or the group or the module invocation that cannot start
+    again because it holds such an operation
 
 # ---------------------------------------------------------------------------
 # External data
