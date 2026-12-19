@@ -106,6 +106,60 @@ interfaces:
             required: true
             minItems: 1
             sensitive: expose
+            literal: command    # a string literal is a command line
+
+          env:
+            type: map[string]
+            sensitive: accept
+
+          stdin:
+            type: string
+            sensitive: accept
+
+          workdir:
+            type: string
+
+          readOnly:
+            type: bool
+            default: false
+
+          okCodes:
+            type: list[int]
+            default: [0]
+
+        result:
+          stdout:
+            type: string
+            optional: true
+
+          stderr:
+            type: string
+            optional: true
+
+          exitCode:
+            type: int?
+            optional: true
+
+        capabilities:
+          cancellation: true
+          planning: conditional
+          reconciliation: false
+
+      # A script for a shell (gdx.md, section 12.11). It is performed as
+      # "exec" (operations.md, section 3.6): a session type has no code for
+      # it. The variables of the script are added to "env".
+      sh:
+        primary: script
+
+        arguments:
+          script:
+            type: string
+            required: true
+            literal: script     # each insertion is an exposing sink
+
+          shell:
+            type: string
+            default: sh
 
           env:
             type: map[string]

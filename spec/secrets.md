@@ -93,6 +93,8 @@ A sink is a place that receives a value and can make it visible. Each sink has a
 |---|---|
 | An argument of an operation, a setting of a session | The class that the contract gives it with `sensitive` (gdx.md, section 30.12). Without one: public |
 | The elements of `cmd` of `exec` | Exposing |
+| The words of a command line (gdx.md, section 12.10) | Exposing, each word on its own |
+| The insertions of a script (gdx.md, section 12.11) | Exposing, each insertion on its own |
 | `stdin`, the values of `env`, the `content` of `writefile` | Protected |
 | An argument of a module invocation | Public |
 | A secret of a module, bound with `using` | Protected |
@@ -121,6 +123,7 @@ A value in a sink that does not accept its level is the error `GDX2401`.
 |---|---|
 | An expression | The expression that the sink receives |
 | A list that is written in brackets or as a block, a block of fields | The first element or entry that the sink does not accept |
+| A command line, a script | The expression of the first insertion that the sink does not accept |
 
 ```gdx
 secret token: string
@@ -146,6 +149,24 @@ exec command
 ```
 
 Here `command` is marked as a whole. The operation is valid, and all its arguments are redacted.
+
+In a command line and in a script, every insertion is judged on its own:
+
+```gdx
+secret token: string
+
+exec "tool --token $token"
+
+exec "tool --token $(expose(token))"
+
+sh "tool --token $(expose(token)) | tee /var/log/tool.log"
+
+sh "tool | tee /var/log/tool.log":
+    env:
+        TOOL_TOKEN: token
+```
+
+The first operation has the error at the name `token` after the dollar sign. The others are valid. The last one needs no mark: the values of `env` are a protected sink.
 
 ---
 
@@ -174,6 +195,8 @@ An engine never shows the value of an expression that is not public. In events, 
 | Where | Rule |
 |---|---|
 | The arguments of an operation in an event | A value that is not public is redacted. A list or a block that is written in place is redacted part by part; the keys of a map stay |
+| A command line | It is the list of its words. A word with an insertion that is not public is redacted as a whole word |
+| A script | Its text is shown: it holds no value. A variable whose insertion is not public is redacted, like every such entry of `env`. If the `env` of the invocation is redacted as a whole, so is the `env` with the variables |
 | The pieces of the output of a process | None are reported for a stream whose result field is sensitive |
 | The message of an error | It never contains the value of an expression that is not public. An evaluation error that would quote such a value quotes nothing |
 | The diff of a file in a dry run | None is reported if the new content is not public, or if the operation has `sensitive: true`. Only the fact of a change is reported (operations.md, section 4.5) |

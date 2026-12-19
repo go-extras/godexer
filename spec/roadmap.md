@@ -294,3 +294,5 @@ The converter maps what has a counterpart: tasks to operations, `when` to guards
 - Case mapping outside ASCII. `lower` and `upper` change ASCII letters only, so that no implementation needs Unicode tables. Unicode case mapping would need a table shipped with the specification.
 - Binary files: `readfile` returns text. [network.md](network.md), section 10, proposes `bytes` as the content of `writefile`, and the operation `read` for bytes.
 - A YAML form for `collect` and for typed construction.
+- A script of `sh` from a text resource. Today a script is a literal or a constant, so that no value can be a part of it (gdx.md, section 12.11). A resource is as fixed as a literal, and could be allowed.
+- Insertions in a here-document of a script. The rule for references does not follow here-documents and rejects an insertion after one. It can learn them without a change to scripts that are valid today.

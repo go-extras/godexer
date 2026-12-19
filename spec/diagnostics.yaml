@@ -422,6 +422,32 @@ GDX2402:
   at: the expression, or the type
 
 # ---------------------------------------------------------------------------
+# Checking: command lines and scripts (gdx.md, sections 12.10 and 12.11)
+#
+# A character that an escape of the literal gives has the position of the
+# first character of the escape.
+
+GDX2501:
+  name: UnclosedQuote
+  title: A quote in a command line is not closed
+  at: the quote
+
+GDX2502:
+  name: ShellCharacter
+  title: >-
+    A command line has a character that only a shell acts on, outside the
+    quotes that would make it plain
+  at: the character
+
+GDX2503:
+  name: MisplacedInsertion
+  title: >-
+    An insertion stands where a command line or a script cannot take it: a
+    list that is not a word by itself, an insertion directly after a
+    backslash or after a here-document operator of a script, or $[...]
+  at: the dollar sign of the insertion
+
+# ---------------------------------------------------------------------------
 # Evaluation of expressions
 #
 # The position is the part of the expression that failed: the operator, the
