@@ -16,6 +16,17 @@ const publicSink = ""
 // sink checks that a place accepts the level of a value. A list or a block
 // that is written in place is judged part by part, and the first part that
 // does not fit is reported (secrets.md, section 5).
+// EntryOutput reports GDX2401 if the output of a scenario is not public. A
+// command-line tool writes the output of its entry scenario where everyone
+// can read it (command-line.md).
+func EntryOutput(p *ir.Program) diag.List {
+	c := &checker{}
+	if p.Output != nil {
+		c.sink(p.Output, publicSink)
+	}
+	return c.diags
+}
+
 func (c *checker) sink(x ir.Expr, class string) bool {
 	level := ir.LevelOf(x)
 	if class == contract.Accept || level == ir.Public || class == contract.Expose && level == ir.Marked {

@@ -106,7 +106,7 @@ func TestParse(t *testing.T) {
 			c := qt.New(t)
 			got, err := cmdline.Parse(program(t, source), tt.argv, read)
 			c.Assert(err, qt.IsNil)
-			c.Assert(got, qt.DeepEquals, tt.want)
+			c.Assert(got.Args, qt.DeepEquals, tt.want)
 		})
 	}
 }
@@ -116,7 +116,7 @@ func TestParse_PrimaryList(t *testing.T) {
 	p := program(t, "primary param ports: list[int]\n")
 	got, err := cmdline.Parse(p, []string{"1", "2"}, read)
 	c.Assert(err, qt.IsNil)
-	c.Assert(got, qt.DeepEquals, map[string]any{"ports": []any{int64(1), int64(2)}})
+	c.Assert(got.Args, qt.DeepEquals, map[string]any{"ports": []any{int64(1), int64(2)}})
 }
 
 func TestParse_Errors(t *testing.T) {
@@ -171,7 +171,7 @@ func TestParse_ParameterHelp(t *testing.T) {
 	}
 	got, err := cmdline.Parse(p, []string{"--args-file=x.yaml"}, func(string) ([]byte, error) { return []byte("help: a"), nil })
 	c.Assert(err, qt.IsNil)
-	c.Assert(got, qt.DeepEquals, map[string]any{"help": "a"})
+	c.Assert(got.Args, qt.DeepEquals, map[string]any{"help": "a"})
 	var out strings.Builder
 	cmdline.Help(&out, p, "run", nil)
 	c.Assert(out.String(), qt.Contains, "help  (string, required, only with --args-file)")

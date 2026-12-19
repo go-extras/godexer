@@ -5,7 +5,9 @@ package cmdline
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/go-extras/godexer/diag"
@@ -18,9 +20,19 @@ import (
 var ErrHelp = errors.New("help requested")
 
 const (
-	argsFile = "args-file"
-	help     = "help"
+	argsFile   = "args-file"
+	help       = "help"
+	secretEnv  = "secret-env"
+	secretFile = "secret-file"
 )
+
+// Line is what the command line gives a scenario.
+type Line struct {
+	// Args has the values of the parameters. Defaults are not applied.
+	Args map[string]any
+	// Secrets has the sources that options name, by the name of the secret.
+	Secrets map[string]Source
+}
 
 // parser collects the arguments of a scenario.
 type parser struct {
@@ -29,7 +41,10 @@ type parser struct {
 	primary *ir.Param
 	read    func(path string) ([]byte, error)
 
-	args map[string]any
+	secrets map[string]bool // the names of the secrets
+
+	args    map[string]any
+	sources map[string]Source
 	// from has the way in which a parameter was given: "option" or
 	// "positional".
 	from map[string]string
@@ -38,12 +53,17 @@ type parser struct {
 }
 
 // Parse reads the arguments that follow the path of a scenario. The values
-// have the types of the parameters, but defaults are not applied. It reports
-// all errors together. read reads the argument file.
-func Parse(p *ir.Program, argv []string, read func(path string) ([]byte, error)) (map[string]any, error) {
+// have the types of the parameters. It reports all errors together, and the
+// line has what could be read. read reads the argument file.
+func Parse(p *ir.Program, argv []string, read func(path string) ([]byte, error)) (*Line, error) {
 	r := &parser{
-		inputs: make(map[string]*ir.Param), read: read,
-		args: make(map[string]any), from: make(map[string]string),
+		inputs: make(map[string]*ir.Param), read: read, secrets: make(map[string]bool),
+		args: make(map[string]any), sources: make(map[string]Source), from: make(map[string]string),
+	}
+	for _, n := range p.Needs {
+		if n.Session == "" {
+			r.secrets[n.Var.Name] = true
+		}
 	}
 	for _, in := range p.Inputs {
 		r.inputs[in.Var.Name] = in
@@ -52,8 +72,9 @@ func Parse(p *ir.Program, argv []string, read func(path string) ([]byte, error))
 			r.primary = in
 		}
 	}
+	line := &Line{Args: r.args, Secrets: r.sources}
 	if err := r.parse(argv); err != nil {
-		return nil, err
+		return line, err
 	}
 	if r.file != nil {
 		r.readFile(*r.file)
@@ -63,7 +84,7 @@ func Parse(p *ir.Program, argv []string, read func(path string) ([]byte, error))
 			r.failf("%s is required", r.display(in))
 		}
 	}
-	return r.args, errors.Join(r.errs...)
+	return line, errors.Join(r.errs...)
 }
 
 func (r *parser) failf(format string, args ...any) {
@@ -99,7 +120,7 @@ func (r *parser) parse(argv []string) error {
 		name, value, given := strings.Cut(arg[2:], "=")
 		in := r.inputs[name]
 		switch {
-		case name == argsFile, in != nil && in.Var.Type.Kind != types.Bool:
+		case name == argsFile, name == secretEnv, name == secretFile, in != nil && in.Var.Type.Kind != types.Bool:
 			if !given {
 				if i++; i == len(argv) {
 					r.failf("the option --%s needs a value", name)
@@ -116,6 +137,10 @@ func (r *parser) parse(argv []string) error {
 		case !given:
 			value = "true"
 		}
+		if name == secretEnv || name == secretFile {
+			r.secret(name, value)
+			continue
+		}
 		if name == argsFile {
 			if r.file != nil {
 				r.failf("the option --%s is given twice", name)
@@ -130,10 +155,36 @@ func (r *parser) parse(argv []string) error {
 
 func (r *parser) unknown(name string) {
 	hint := ""
-	if s := diag.Suggest(name, append(r.names, argsFile, help)); s != "" {
+	known := slices.Concat(r.names, []string{argsFile, help})
+	if len(r.secrets) > 0 {
+		known = append(known, secretEnv, secretFile)
+	}
+	if s := diag.Suggest(name, known); s != "" {
 		hint = "; did you mean --" + s + "?"
 	}
 	r.failf("unknown option --%s%s", name, hint)
+}
+
+// secret reads --secret-env name=VARIABLE or --secret-file name=path.
+func (r *parser) secret(option, text string) {
+	name, value, ok := strings.Cut(text, "=")
+	_, twice := r.sources[name]
+	switch {
+	case !ok || name == "" || value == "":
+		r.failf("the option --%s needs the form name=%s", option, map[string]string{secretEnv: "VARIABLE", secretFile: "path"}[option])
+	case !r.secrets[name]:
+		hint := ""
+		if s := diag.Suggest(name, slices.Sorted(maps.Keys(r.secrets))); s != "" {
+			hint = "; did you mean " + s + "?"
+		}
+		r.failf("the scenario has no secret %q%s", name, hint)
+	case twice:
+		r.failf("the secret %s has two sources on the command line", name)
+	case option == secretEnv:
+		r.sources[name] = Source{Env: value}
+	default:
+		r.sources[name] = Source{File: value}
+	}
 }
 
 func (r *parser) option(in *ir.Param, text string) {

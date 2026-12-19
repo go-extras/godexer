@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/go-extras/godexer/cmd/godexer/shared"
 	"github.com/go-extras/godexer/diag"
@@ -19,6 +22,7 @@ import (
 	"github.com/go-extras/godexer/internal/engine"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/host"
+	"github.com/go-extras/godexer/internal/ir"
 	internallogger "github.com/go-extras/godexer/internal/logger"
 	"github.com/go-extras/godexer/internal/rt"
 )
@@ -39,17 +43,30 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	if err != nil {
 		return err
 	}
-	args, err := cmdline.Parse(s.Program, argv, os.ReadFile)
+	line, err := cmdline.Parse(s.Program, argv, os.ReadFile)
 	if errors.Is(err, cmdline.ErrHelp) {
 		cmdline.Help(cmd.OutOrStdout(), s.Program, cmd.CommandPath()+" "+path, s.Text)
 		return nil
 	}
+	values, ask, problem := secretsOf(cmd, s, line)
 	if err != nil {
-		return shared.NewExitErrorf(shared.ExitArguments, "%w\nRun '%s %s --help' for the parameters.", err, cmd.CommandPath(), path)
+		return shared.NewExitErrorf(shared.ExitArguments, "%w\nRun '%s %s --help' for the parameters.",
+			errors.Join(err, problem), cmd.CommandPath(), path)
 	}
-	env, err := eval.Bind(s.Program, args)
+	env, err := eval.Bind(s.Program, line.Args)
 	if err != nil {
-		return shared.NewExitError(shared.ExitArguments, s.Explain(err))
+		return shared.NewExitError(shared.ExitArguments, errors.Join(s.Explain(err), problem))
+	}
+	if problem != nil {
+		return shared.NewExitError(shared.ExitArguments, problem)
+	}
+	if ask != nil { // only now, when the arguments are valid
+		if values, err = ask(); err != nil {
+			return shared.NewExitError(shared.ExitArguments, err)
+		}
+	}
+	if err := eval.Secrets(s.Program, env, values); err != nil {
+		return shared.NewExitError(shared.ExitArguments, err)
 	}
 
 	ctx, cancel := c.withTimeout(cmd.Context())
@@ -68,6 +85,39 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 		}
 	}
 	return nil
+}
+
+// secretsOf finds the secrets of a scenario without asking anybody. If some
+// are missing and the program runs on a terminal, ask asks a person for them.
+func secretsOf(cmd *cobra.Command, s *shared.Scenario, line *cmdline.Line) (
+	values map[string]any, ask func() (map[string]any, error), err error,
+) {
+	manifest, err := s.Manifest()
+	if err != nil {
+		return nil, nil, err
+	}
+	secrets := &cmdline.Secrets{
+		Options: line.Secrets, Manifest: manifest, Root: s.Root(),
+		Getenv: os.LookupEnv, ReadFile: os.ReadFile, Run: runProgram,
+	}
+	values, err = secrets.Values(s.Program)
+	stdin := int(os.Stdin.Fd())
+	if err == nil || !term.IsTerminal(stdin) {
+		return values, nil, err
+	}
+	secrets.Prompt = func(n *ir.Need) (string, error) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "The secret %s (%s): ", n.Var.Name, n.Var.Type)
+		value, err := term.ReadPassword(stdin)
+		fmt.Fprintln(cmd.ErrOrStderr())
+		return string(value), err
+	}
+	return nil, func() (map[string]any, error) { return secrets.Values(s.Program) }, nil
+}
+
+// runProgram runs the program of a secret source with an empty input. What
+// it writes to its standard error is not shown: it can contain the secret.
+func runProgram(args []string) ([]byte, error) {
+	return exec.Command(args[0], args[1:]...).Output() //nolint:gosec,noctx // the manifest names the program
 }
 
 // secondSignal returns a channel that is closed by a signal that arrives
@@ -99,15 +149,41 @@ type progress struct {
 	w     io.Writer
 	level internallogger.Level
 	place func(diag.Span) diag.Span
+
+	mu        sync.Mutex // steps can run at the same time
+	described map[step]bool
+}
+
+// step is an execution of a step: its place, and the element of its
+// collection.
+type step struct {
+	at    diag.Span
+	index int
 }
 
 func (p *progress) report(ev engine.Event) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	switch ev.Kind {
 	case engine.Started:
 		p.started(ev)
 		return
 	case engine.Waiting:
-		p.printf(internallogger.InfoLevel, "%s: %s failed, trying again in %s", p.place(ev.Span), ev.Operation, ev.Wait)
+		what := ev.Operation + " failed"
+		if ev.Session != "" {
+			what = "the session " + ev.Session + " cannot be opened"
+		}
+		p.printf(internallogger.InfoLevel, "%s: %s, trying again in %s", p.place(ev.Span), what, ev.Wait)
+		return
+	case engine.Opening:
+		p.printf(internallogger.DebugLevel, "%s: opening the session %s", p.place(ev.Span), ev.Session)
+		return
+	case engine.Closed:
+		if ev.Err != nil {
+			p.printf(internallogger.WarnLevel, "the session %s on %s could not be closed: %v", ev.Session, ev.Machine, ev.Err)
+		} else {
+			p.printf(internallogger.DebugLevel, "closed the session %s on %s", ev.Session, ev.Machine)
+		}
 		return
 	}
 	status, _ := ev.Result["status"].(string)
@@ -130,7 +206,12 @@ func (p *progress) report(ev engine.Event) {
 }
 
 func (p *progress) started(ev engine.Event) {
-	if ev.Description != "" && ev.Attempt == 1 {
+	// The first try can fail before it starts, while a session is opened.
+	if key := (step{ev.Span, ev.Index}); ev.Description != "" && (ev.Attempt == 1 || !p.described[key]) {
+		if p.described == nil {
+			p.described = make(map[step]bool)
+		}
+		p.described[key] = true
 		p.printf(internallogger.InfoLevel, "%s", ev.Description)
 	}
 	if ev.Operation == "message" {
