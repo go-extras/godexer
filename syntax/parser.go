@@ -36,7 +36,13 @@ func moduleDoc(toks []*token) string {
 		if t.kind == tComment && strings.HasPrefix(t.text, "##") && t.pos.Line != line {
 			break // it does not stand after code
 		}
-		line = t.end.Line
+		switch t.kind {
+		case tNewline, tIndent, tDedent: // they can have the position of what follows
+		case tBlock: // it starts with the marker and ends below
+			line = t.pos.Line
+		default:
+			line = t.end.Line
+		}
 	}
 	if i == len(toks) {
 		return ""

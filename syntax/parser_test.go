@@ -281,6 +281,9 @@ func TestModuleDoc(t *testing.T) {
 		{"declaration below", "## One.\nparam a: int\n", ""},
 		{"comment after code", "a \"x\" ## One.\nb\n", ""},
 		{"comment after code and an empty line", "a \"x\" ## One.\n\nb\n", ""},
+		{"below an indented line", "a:\n  b: 1\n## One.", "One."},
+		{"below a block", "a:\n  b: |\n      x\n## One.\n", "One."},
+		{"after the marker of a block", "a:\n  b: | ## One.\n      x\n", ""},
 		{"none", "a\n", ""},
 	}
 	for _, tt := range tests {
