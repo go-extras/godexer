@@ -34,6 +34,24 @@ A scenario that imports files from a directory above its own therefore needs a `
 
 The name of a file is its path from the root. Conformance cases and events use the name. In a diagnostic for a person, a tool can show the path as it is seen from the working directory instead, so that an editor can open it.
 
+### Limits of size
+
+A project has limits for the size of one file and for the size of all its files together (gdx.md, section 13.2). A file above a limit is the error `GDX2107` at its path, and the exit status is 3. An entry file above the limit cannot be read, like a missing one, and the exit status is 2. By default the limits are 256 MiB for one file and 1 GiB for the project ([portability.md](portability.md), section 18). A tool finds each limit by the first rule that applies:
+
+1. `--max-file-size=size` and `--max-project-size=size` on the command line.
+2. The keys `file` and `project` under `limits` in the `godexer.yaml` at the root of the project.
+3. The default.
+
+```yaml
+limits:
+  file: 512MiB
+  project: 2GiB
+```
+
+A size is digits with an optional unit: `B`, `KiB` (1024 bytes), `MiB`, `GiB` or `TiB`, as in `512MiB`, `2GiB` or `1000000`. The units are binary and case-sensitive, and there is no space before the unit. In `godexer.yaml` a size can also be a number of bytes. A size is greater than zero. Any other value, and a key under `limits` other than `file` and `project`, is an error of the command line: the exit status is 2 and nothing is checked.
+
+The options belong to every command that loads a scenario: `run`, `validate`, `test` and `compile`, and to `debug` as arguments of `launch`.
+
 ## Options
 
 Every parameter of the entry scenario is an option. Its name is `--` and the name of the parameter exactly as it is declared, with the same upper and lower case. No other spelling is accepted: the parameter `configDir` is `--configDir`.
@@ -313,6 +331,7 @@ The command is a debug adapter: it speaks the Debug Adapter Protocol on standard
 | `program` | The path of a `.gdx` scenario |
 | `args` | The rest of the command line of a run: the options of the parameters, the argument file and the options of the secrets |
 | `projectRoot` | The root of the project, as `--project-root` gives it |
+| `maxFileSize`, `maxProjectSize` | The limits of size, as `--max-file-size` and `--max-project-size` give them |
 | `env` | Environment variables in which the secrets are looked up, before those of the tool: `GDX_SECRET_` variables and the variables that `env` sources of `godexer.yaml` and of the options name. The processes of the scenario and the commands that give secrets get the environment of the tool, as with `godexer run` |
 | `stopOnEntry` | `true` to pause before the first step |
 
@@ -337,7 +356,7 @@ godexer compile [--main] [--package name] [-o file.go] [--check] scenario.gdx
 The command checks a scenario and writes a Go file that contains it with every file that it uses: modules, templates and static resources. The exit status is 3 if the scenario has errors or cannot be compiled, 2 for an invalid command line, and 1 if the file cannot be written.
 
 - By default the file has a function named after the entry file (`deploy.gdx` gives `Deploy`). Its arguments are a struct with a field for each parameter and the settings of the run, which include the values of the secrets. It returns the output of the scenario as a Go type. A parameter with a default is a pointer, and `nil` takes the default.
-- With `--main` the file is a program. It accepts the same arguments as `godexer run` after the path of the scenario, takes secrets from `--secret-env`, `--secret-file` and the environment, and has the same exit status, except 3. It has no project directory, so it reads no `godexer.yaml`.
+- With `--main` the file is a program. It accepts the same arguments as `godexer run` after the path of the scenario, takes secrets from `--secret-env`, `--secret-file` and the environment, and has the same exit status, except 3. It has no project directory, so it reads no `godexer.yaml`. The files that it contains passed the limits of size when it was compiled, and it does not check them again.
 - `--check` writes nothing and ends with 1 if the file is not what the command would write. The output is deterministic, so a build can check that generated code is up to date.
 
 A scenario that takes a session from its caller cannot be compiled yet.

@@ -846,7 +846,9 @@ An implementation accepts at least the sizes below. Beyond them it can stop with
 | Length of a regular expression | 1000 characters | `GDX4012` |
 | Number of nodes of a YAML document after the expansion of aliases | 1,000,000 | `GDX4012` |
 | Size of a string, a list or a map | What the memory allows | `GDX4012` |
-| Size of one file of a project (gdx.md, section 13.2) | 16 MiB (16,777,216 bytes) | `GDX2107` |
-| Size of all files of a project together | 64 MiB (67,108,864 bytes) | `GDX2107` |
+| Size of one file of a project (gdx.md, section 13.2) | 256 MiB (268,435,456 bytes) | `GDX2107` |
+| Size of all files of a project together | 1 GiB (1,073,741,824 bytes) | `GDX2107` |
+
+The sizes of a project are the defaults. A tool can let a person set other limits for a project ([command-line.md](command-line.md), "The project"); a file above a limit that a person set is `GDX2107` as well.
 
 A conformance case does not test the space between a guaranteed size and the point where an implementation stops.
