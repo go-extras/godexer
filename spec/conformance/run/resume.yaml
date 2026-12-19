@@ -422,6 +422,33 @@ cases:
         operation: writefile
         args: {path: "/etc/motd"}
       - close: web01
+  - name: unknown outcome of exec with creates is performed again
+    source: |
+      exec ["tar", "-xzf", "app.tgz", "-C", "/opt/app"] as unpack:
+          creates: "/opt/app/bin/app"
+
+      output: unpack.status
+    earlier:
+      world:
+        - machine: local
+          operation: fs.stat
+          args: {path: "/opt/app/bin/app"}
+          result: {output: null}
+        - machine: local
+          operation: exec
+          args: {cmd: ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+          duration: {"$duration": "9s"}
+      cancelAt: {"$duration": "3s"}
+      error: {code: GDX5004, at: "1:1"}
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/opt/app/bin/app"}
+        result: {output: {name: "app", path: "/opt/app/bin/app", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 493}}
+    status: success
+    output: "skipped"
+    calls: []
   - name: sensitive value that no performed step reads
     source: |
       exec ["gen"] as pw:

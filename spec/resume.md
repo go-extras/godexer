@@ -361,6 +361,7 @@ An operation is safe to perform again if one of these holds:
 - Its contract has the capability `reconciliation`. Of the core operations these are `readfile`, `writefile`, `fs.stat` and `fs.list`.
 - It changes no machine, whatever its arguments are: `message`, `sleep`, `fail`, `password` and `facts`.
 - Its argument `readOnly` is true. The author states that the process changes nothing (gdx.md, section 12.7).
+- It is an `exec` with `creates` or `removes`. The author states that the process is done when the path exists or is gone, and the check before the process skips it then (operations.md, section 3.6).
 - Its policy `recovery` is `"retry"` or `"reconcile"`. The author or the contract states that repeating it does no harm (sessions.md, section 6.2).
 
 `readOnly` and `recovery` are values of one execution. The engine therefore judges an operation when it ends, and writes the answer into the record.

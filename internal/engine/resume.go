@@ -253,6 +253,9 @@ func (s *execution) repeatable() bool {
 	if readOnly, _ := s.event.Args["readOnly"].(bool); readOnly {
 		return true
 	}
+	if s.Skips { // exec with creates or removes checks again before it starts
+		return true
+	}
 	recovery := policy[string](s, "recovery")
 	return recovery == "retry" || recovery == "reconcile"
 }
