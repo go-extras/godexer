@@ -92,7 +92,7 @@ func (r *run) handlers(ctx context.Context, hs *ir.Handlers, env *eval.Env, sum 
 		if slices.Contains(p.ran, h) {
 			continue
 		}
-		r.report(&Event{Kind: Finished, Operation: "handler", Handler: h.Name, Span: h.Span, Index: -1, State: stateUnknown})
+		r.report(&Event{Kind: Finished, Operation: "handler", Handler: h.Name, Span: h.Span, Index: -1, Depth: depthOf(ctx), State: stateUnknown})
 		sum.left, sum.maybe = true, true
 	}
 	return nil

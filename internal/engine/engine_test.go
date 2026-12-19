@@ -142,6 +142,38 @@ func TestEngine_StartOrder(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, want)
 }
 
+// The depth of a step counts the groups and the hooks around it.
+func TestEngine_Depth(t *testing.T) {
+	c := qt.New(t)
+	const source = `message "top"
+
+group "outer":
+    steps:
+        group "inner":
+            steps:
+                message "deep":
+                    always:
+                        message "hook"
+`
+	p := load(t, conformance.Program{Source: source})
+	env, err := eval.Bind(p, nil)
+	c.Assert(err, qt.IsNil)
+	got := make(map[string]int)
+	e := &engine.Engine{Report: func(ev engine.Event) {
+		if ev.Kind != engine.Started {
+			return
+		}
+		name := ev.Description
+		if ev.Operation == "message" {
+			name, _ = ev.Args["text"].(string)
+		}
+		got[name] = ev.Depth
+	}}
+	_, err = e.Run(t.Context(), p, env)
+	c.Assert(err, qt.IsNil)
+	c.Check(got, qt.DeepEquals, map[string]int{"top": 0, "outer": 0, "inner": 1, "deep": 2, "hook": 3})
+}
+
 // A second request to cancel ends the hooks that clean up.
 func TestEngine_Abort(t *testing.T) {
 	const source = "sleep 1h:\n    always:\n        sleep 20s\n        message \"never\"\n"

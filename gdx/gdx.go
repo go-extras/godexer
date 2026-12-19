@@ -49,8 +49,9 @@ type Options struct {
 	// Secrets has the values of the secrets that the scenario declares, by
 	// their names.
 	Secrets map[string]string
-	// Log receives the descriptions of the steps, the text of message and
-	// the output of a process that failed, one line each. nil discards them.
+	// Log receives the progress of the run as godexer run shows it: the
+	// groups, the steps with a description and their status, the text of
+	// message and the output of a process that failed. nil discards it.
 	Log io.Writer
 	// Abort ends the cleanup of a canceled run when it is closed.
 	Abort <-chan struct{}

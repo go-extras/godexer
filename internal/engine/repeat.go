@@ -114,7 +114,7 @@ func (r *run) repeat(ctx context.Context, x *ir.Execution, create func() body, e
 		concurrency, maxFailures, err = limits(x, env)
 	}
 	if r.dry && errors.Is(err, eval.ErrUnknown) {
-		r.unknownStep(&Event{Operation: x.Name, Span: x.Span, Index: -1}, res)
+		r.unknownStep(&Event{Operation: x.Name, Span: x.Span, Index: -1, Depth: depthOf(ctx)}, res)
 		notifyMaybe(x, env)
 		began()
 		return done{result: res, effects: res.effects()}

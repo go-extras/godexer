@@ -48,19 +48,19 @@ func TestRun(t *testing.T) {
 	}{
 		{
 			name: "defaults", files: gdx.Files{"main.gdx": scenario}, secrets: map[string]string{"token": "t"},
-			out: `{"text":"hello world"}`, log: "Greeting world\n",
+			out: `{"text":"hello world"}`, log: "- Greeting world ... done\n",
 		},
 		{
 			name: "arguments", files: gdx.Files{"main.gdx": scenario}, args: `{"name": "Ann"}`,
-			secrets: map[string]string{"token": "t"}, out: `{"text":"hello Ann"}`, log: "Greeting Ann\n",
+			secrets: map[string]string{"token": "t"}, out: `{"text":"hello Ann"}`, log: "- Greeting Ann ... done\n",
 		},
 		{
 			name: "failure", files: gdx.Files{"main.gdx": scenario}, args: `{"fail": true}`,
-			secrets: map[string]string{"token": "t"}, log: "Greeting world\n", code: "GDX5001", at: "main.gdx:12:1",
+			secrets: map[string]string{"token": "t"}, log: "- Greeting world ... done\n- fail (main.gdx:12:1) ... failed (GDX5001)\n", code: "GDX5001", at: "main.gdx:12:1",
 		},
 		{
 			name: "secret that the process rejects", files: gdx.Files{"main.gdx": scenario},
-			secrets: map[string]string{"token": ""}, log: "Greeting world\n", code: "GDX5101", at: "main.gdx:6:1",
+			secrets: map[string]string{"token": ""}, log: "- Greeting world ... failed (GDX5101)\n", code: "GDX5101", at: "main.gdx:6:1",
 		},
 		{name: "no output", files: gdx.Files{"main.gdx": "sleep 0s\n"}},
 		{name: "missing secret", files: gdx.Files{"main.gdx": scenario}, args2: true},

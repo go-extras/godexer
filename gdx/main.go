@@ -96,6 +96,7 @@ func (p *Program) Run(ctx context.Context, argv []string) int {
 	show := progress.New(p.Stderr, internallogger.InfoLevel, s.Place)
 	e := &engine.Engine{Host: host.Local{}, Report: show.Report, Abort: p.Abort}
 	out, err := e.Run(ctx, s.Program, env)
+	show.Finish(err)
 	if err != nil {
 		fmt.Fprintln(p.Stderr, s.Explain(err))
 		return ExitFailed

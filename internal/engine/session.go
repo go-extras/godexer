@@ -217,7 +217,7 @@ func (s *session) connect(ctx context.Context, settings host.Settings) (host.Mac
 
 // tell reports something about the session while an operation waits for it.
 func (s *session) tell(ev *Event, kind EventKind, wait time.Duration) {
-	s.report(&Event{Kind: kind, Session: s.name, Span: ev.Span, Index: ev.Index, Key: ev.Key, Wait: wait})
+	s.report(&Event{Kind: kind, Session: s.name, Span: ev.Span, Index: ev.Index, Key: ev.Key, Depth: ev.Depth, Wait: wait})
 }
 
 // drop forgets a machine whose connection was lost. The caller has the lock.

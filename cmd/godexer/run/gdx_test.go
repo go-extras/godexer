@@ -4,10 +4,12 @@ package runcmd_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -34,8 +36,9 @@ outputs:
 `
 
 func TestRunCmd_GDX(t *testing.T) {
-	const failed = `stderr of exec:
-    broken
+	const failed = `- exec \(main.gdx:11:1\) \.\.\. failed \(GDX5101\)
+  stderr of exec:
+  \| broken
 `
 	tests := []struct {
 		name     string
@@ -49,11 +52,11 @@ func TestRunCmd_GDX(t *testing.T) {
 	}{
 		{
 			name: "defaults", scenario: gdxScenario,
-			stdout: `{"text":"hello world"}` + "\n", stderr: "Greeting world\ndone: hello world\n",
+			stdout: `{"text":"hello world"}` + "\n", stderr: "- Greeting world ... done\n> done: hello world\n2 operations, 1 done, 1 skipped in [0-9.]+[mµn]?s\n",
 		},
 		{
 			name: "option", scenario: gdxScenario, args: []string{"--name", "Ann"},
-			stdout: `{"text":"hello Ann"}` + "\n", stderr: "Greeting Ann\ndone: hello Ann\n",
+			stdout: `{"text":"hello Ann"}` + "\n", stderr: "- Greeting Ann ... done\n> done: hello Ann\n2 operations, 1 done, 1 skipped in [0-9.]+[mµn]?s\n",
 		},
 		{
 			name: "quiet", scenario: gdxScenario, flags: []string{"--quiet"},
@@ -62,7 +65,8 @@ func TestRunCmd_GDX(t *testing.T) {
 		{
 			name: "verbose", scenario: gdxScenario, flags: []string{"-v"},
 			stdout: `{"text":"hello world"}` + "\n",
-			stderr: `(?s)Greeting world\nmain.gdx:5:1: exec: success, maybe changed, .*stdout of exec:\n    hello world\n.*exec: skipped, not changed, 0s\n`,
+			stderr: `- Greeting world \.\.\. done, [0-9.]+[mµn]?s\n  stdout of exec:\n  \| hello world\n> done: hello world\n` +
+				`- exec \(main.gdx:11:1\) \.\.\. skipped\n2 operations, 1 done, 1 skipped in .*\n`,
 		},
 		{
 			name: "failure", scenario: gdxScenario, flags: []string{"--quiet"}, args: []string{"--fail"},
@@ -73,10 +77,11 @@ func TestRunCmd_GDX(t *testing.T) {
 		},
 		{
 			name: "timeout", scenario: "exec [\"sleep\", \"30\"]\n", flags: []string{"--timeout", "100ms"}, code: 1,
-			err: `(?s)main.gdx:1:1: error\[GDX5004\]: timed out after 100ms.*`,
+			stderr: `- exec \(main.gdx:1:1\) \.\.\. failed \(GDX5004\)\n1 operation, 1 failed in .*\n`,
+			err:    `(?s)main.gdx:1:1: error\[GDX5004\]: timed out after 100ms.*`,
 		},
 		{
-			name: "no output", scenario: "sleep 0s\n",
+			name: "no output", scenario: "sleep 0s\n", stderr: "1 operation, 1 ok in .*\n",
 		},
 		{
 			name: "invalid arguments", scenario: gdxScenario, args: []string{"--nme=x", "y"}, code: 2,
@@ -403,6 +408,69 @@ func TestRunCmd_HistoryOfYAML(t *testing.T) {
 	exit, ok := errors.AsType[*shared.ExitError](cmd.Execute())
 	c.Assert(ok, qt.IsTrue)
 	c.Check(exit.Code, qt.Equals, shared.ExitArguments)
+}
+
+func TestRunCmd_GDXEvents(t *testing.T) {
+	tests := []struct {
+		name   string
+		args   []string
+		events []string // the field event of each line
+		status string
+		err    error
+	}{
+		{name: "success", events: []string{"started", "finished", "started", "finished", "finished", "end"}, status: "success"},
+		{
+			name: "failure", args: []string{"--fail"}, err: shared.NewExitError(shared.ExitFailed, nil),
+			events: []string{"started", "finished", "started", "finished", "started", "finished", "end"}, status: "failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("main.gdx", []byte(gdxScenario), 0o600), qt.IsNil)
+			cmd := newRunCmd().Cmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"--events", "json", "main.gdx"}, tt.args...))
+			err := cmd.Execute()
+			if tt.err == nil {
+				c.Assert(err, qt.IsNil)
+			} else {
+				exit, ok := errors.AsType[*shared.ExitError](err)
+				c.Assert(ok, qt.IsTrue)
+				c.Check(exit.Code, qt.Equals, shared.ExitFailed)
+				c.Check(exit.Error(), qt.Equals, "") // the stream has the error
+			}
+			var kinds []string
+			var last map[string]any
+			for line := range strings.SplitSeq(strings.TrimSpace(stderr.String()), "\n") {
+				last = nil
+				c.Assert(json.Unmarshal([]byte(line), &last), qt.IsNil, qt.Commentf("%s", line))
+				kind, _ := last["event"].(string)
+				kinds = append(kinds, kind)
+			}
+			c.Check(kinds, qt.DeepEquals, tt.events)
+			c.Check(last["status"], qt.Equals, tt.status)
+		})
+	}
+}
+
+func TestRunCmd_GDXEventsInvalid(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("main.gdx", []byte(gdxScenario), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("s.yaml", []byte("commands: []\n"), 0o600), qt.IsNil)
+	for _, args := range [][]string{{"--events", "xml", "main.gdx"}, {"--events", "json", "s.yaml"}} {
+		cmd := newRunCmd().Cmd()
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		cmd.SetArgs(args)
+		exit, ok := errors.AsType[*shared.ExitError](cmd.Execute())
+		c.Assert(ok, qt.IsTrue)
+		c.Check(exit.Code, qt.Equals, shared.ExitArguments)
+	}
 }
 
 func TestRunCmd_GDXDryRun(t *testing.T) {

@@ -116,7 +116,7 @@ A tool keeps the result of a scenario apart from what it tells a person.
 |---|---|
 | The `output` of the entry scenario | Standard output |
 | The text of `message` | Standard error |
-| Progress: the description of each operation that starts | Standard error |
+| Progress: the groups, the steps with a description and their status, and a summary at the end | Standard error |
 | The error of a run that failed | Standard error |
 | The output of processes | Nowhere, unless the tool is asked to show it |
 
@@ -124,6 +124,7 @@ A tool keeps the result of a scenario apart from what it tells a person.
 - The text of `message` is written with a line feed after it, in the order of the run.
 - The error of a failed run names its code and its position as `file:line:column`. The rest of that line, and the form of the progress, are the choice of the tool.
 - A tool can show the standard output and the standard error of processes on its own standard error: of every operation, or of the one that failed. It shows nothing of a result that is marked as sensitive.
+- `--events json` writes the events of the run to standard error as a stream ([events.md](events.md)), in place of the progress. The text of `message` is then in the stream, and the error of a failed run is its last event; no text follows it. An error before the run, such as an invalid argument, is text as without the option. `--events text`, the default, is the progress for a person.
 - For a command-line tool the output of the entry scenario is a public sink. A sensitive output is the error `GDX2401` at the check.
 
 ## Dry run

@@ -38,6 +38,7 @@ type Command struct {
 	history         string
 	dryRun          bool
 	exitCode        bool
+	events          string
 }
 
 // New creates the run command.
@@ -75,6 +76,7 @@ func New(ctx *shared.Context) *Command {
 	f.StringVar(&c.history, "history", "", "Keep a record of the run of a .gdx scenario in this directory")
 	f.BoolVar(&c.dryRun, "dry-run", false, "Change nothing and report what a run of a .gdx scenario would do")
 	f.BoolVar(&c.exitCode, "exit-code", false, "With --dry-run: exit with 4 if a run would do something")
+	f.StringVar(&c.events, "events", "text", "How a .gdx scenario shows its progress on standard error: text or json")
 
 	return c
 }
@@ -103,6 +105,9 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	}
 	if c.history != "" {
 		return shared.NewExitErrorf(shared.ExitArguments, "--history is for .gdx scenarios")
+	}
+	if c.events != "text" {
+		return shared.NewExitErrorf(shared.ExitArguments, "--events is for .gdx scenarios")
 	}
 	if c.dryRun || c.exitCode {
 		return shared.NewExitErrorf(shared.ExitArguments, "--dry-run and --exit-code are for .gdx scenarios")
