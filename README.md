@@ -129,7 +129,36 @@ retention "/opt/releases":
 
 The nearest directory above the scenario with a file `godexer.yaml` is the root of the project, and imports cannot leave it. Without such a file, the root is the directory of the scenario. `--project-root` names another one.
 
-What runs today: parameters, types, values and functions, modules, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail` on the local machine, one after another. Other parts of the language are reported as not supported yet (`GDX2104`).
+Steps can be repeated, grouped and tried again, and hooks run after a failure or in any case:
+
+```gdx
+param servers: list[string]
+
+group "Deploy" as deployed:
+    each: server in servers
+    concurrency: 5
+    maxFailures: 2
+
+    steps:
+        exec ["ssh", server, "deploy-app"]:
+            on failure:
+                exec ["ssh", server, "rollback-app"]
+
+        exec ["curl", "-fsS", "https://$server/health"]:
+            policy:
+                attempts: 10
+                delay: 1s
+                backoff: "exponential"
+                timeout: 1m
+
+    output: server
+
+output: deployed.items
+```
+
+Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
+
+What runs today: parameters, types, values and functions, modules, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail` on the local machine. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ## CLI logging
 - `godexer run --log-level <trace|debug|info|warn|warning|error> scenario.yaml` selects the runtime log threshold.

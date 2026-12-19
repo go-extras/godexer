@@ -126,3 +126,7 @@ A tool keeps the result of a scenario apart from what it tells a person.
 | 3 | The scenario has errors of syntax or of the check. Nothing ran |
 
 A compiled program was checked when it was built, so it does not end with 3.
+
+## Cancellation
+
+The first interrupt or termination signal (`SIGINT`, `SIGTERM`) cancels the run. The hooks then have a limited time to clean up ([execution.md](execution.md), section 8). A second signal ends the cleanup at once. A time limit that the tool puts on the whole run cancels it in the same way.

@@ -179,41 +179,17 @@ func paths(f *syntax.File) []*syntax.String {
 	for _, d := range f.Imports {
 		out = append(out, d.Path)
 	}
-	var steps func([]syntax.Step)
-	var invoke func(*syntax.Invoke)
-	invoke = func(x *syntax.Invoke) {
-		if x.Path != nil {
-			out = append(out, x.Path)
-		}
-		for _, f := range x.Fills {
-			if f.With != nil {
-				invoke(f.With)
+	add := func(steps []syntax.Step) {
+		walkSteps(steps, func(s syntax.Step) {
+			if x, ok := s.(*syntax.Invoke); ok && x.Path != nil {
+				out = append(out, x.Path)
 			}
-			steps(f.Steps)
-		}
-		steps(x.OnFailure)
-		steps(x.Always)
+		})
 	}
-	steps = func(list []syntax.Step) {
-		for _, s := range list {
-			switch s := s.(type) {
-			case *syntax.Invoke:
-				invoke(s)
-			case *syntax.Group:
-				steps(slices.Concat(s.Steps, s.OnFailure, s.Always))
-			case *syntax.Slot:
-				steps(s.Default)
-			case *syntax.MatchStep:
-				for _, c := range s.Cases {
-					steps(c.Steps)
-				}
-			}
-		}
-	}
-	steps(f.Steps)
+	add(f.Steps)
 	for _, d := range f.Decls {
 		if h, ok := d.(*syntax.Handler); ok {
-			steps(h.Steps)
+			add(h.Steps)
 		}
 	}
 	return out

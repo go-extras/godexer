@@ -11,6 +11,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [gdx.md](gdx.md) | The language: syntax, types, execution, contracts, grammar | Normative, Draft 3 |
 | [portability.md](portability.md) | Text forms, ranges, ordering, JSON and YAML, regular expressions, source positions | Normative |
 | [operations.md](operations.md) | The primitive operations, the result of an operation, failures, the end of a run | Normative |
+| [execution.md](execution.md) | Repetition, groups, selection, policies, hooks, deadlines and cancellation | Normative |
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
 | [contracts/core.yaml](contracts/core.yaml) | Contracts of the core operations and of the interface `host` | Normative in part; the file says where |
 | [diagnostics.yaml](diagnostics.yaml) | Codes of diagnostics and their positions | Normative |
@@ -134,6 +135,7 @@ Two checkers can produce different plans for one source. What counts is that eve
 A run reports events. Their format will be specified as JSON, one object for each event. These requirements are fixed now:
 
 - An event belongs to a logical frame and names its position in the source.
+- An iteration of a repeated step is a frame of its own. It carries its index in the order of the collection, starting at 0, and its key if the collection is a map.
 - The start of an operation carries its description (gdx.md, section 12.8) and its arguments, with sensitive values redacted.
 - The end of an operation carries its common result fields.
 - While a process runs, its output can be reported in pieces, each with the operation and the stream that it belongs to. The size of a piece is not defined, and a piece does not split a character. The result of the operation holds the complete text in any case. An operation that is marked as sensitive reports no pieces.
@@ -213,6 +215,7 @@ A run case replaces the machines with a script.
 | `output` | The expected output of the scenario, in the notation of portability.md, section 16 |
 | `error` | For a failed run: `code` and `at`; `file` if the failure is not in the entry file; `frames` if it is inside a module; `message` for the code `GDX5001` |
 | `calls` | The operations that the run performs, in their order |
+| `cancelAt` | The time on the clock of the case at which the run is canceled |
 
 An entry of `world`:
 
@@ -223,6 +226,7 @@ An entry of `world`:
 | `args` | Arguments that the operation must have, in the notation of portability.md, section 16. An argument that is not listed is not compared |
 | `result` | The result fields that the machine returns: `exitCode`, `stdout` and `stderr` for `exec`; `output` for `readfile`, `fs.stat` and `fs.list`; `changed` for `writefile` |
 | `failure` | The failure that the machine reports: `code`, and optionally `message`. It can stand next to `result`, for a process that was ended by a signal |
+| `duration` | How long the operation takes on the clock of the case. Without it, no time |
 
 An entry of `calls` has `operation` and `args` with the same meaning, `machine` for an operation of `host`, and `description` if the case compares it.
 
@@ -230,13 +234,22 @@ A module invocation that is entered has an entry of its own in `calls`. In the p
 
 `frames` of an error lists the invocations that led to the failure, from the innermost to the entry file, each as `name:line:column`.
 
+A run case has a clock of its own. It starts at zero and moves only when something takes time: `sleep`, a wait between two tries, and an operation whose entry has `duration`. Nothing waits in real time. A deadline and `cancelAt` are moments on this clock. An operation that is ended before its `duration` is over returns nothing: for `exec`, `stdout` and `stderr` are empty and `exitCode` is null.
+
+`calls` has two more kinds of entries:
+
+- A wait between two tries is an entry with the single key `wait` and the duration. A wait of `0s` has no entry. Every try is an entry of its own.
+- Where steps run at the same time, their order is not fixed. An entry with the single key `interleaved` holds a list of sequences. The engine must perform all their entries, each sequence in its order; how the sequences mix does not matter. A case gives every iteration, or every step of a batch, as one sequence.
+
+The steps of a hook are entries like all others.
+
 Rules:
 
 - The script stands for the machine, not for the engine. It returns what a machine observes, such as the exit code of a process. The engine under test applies `okCodes` and `readOnly`, evaluates `output`, and decides how the run goes on.
 - `message`, `sleep` and `fail` are performed by the engine and have no entry in `world`. `sleep` does not wait in a test.
 - An operation is answered by the first entry that was not used before and that has its machine, its operation and its arguments. An operation without such an entry fails the case. So does an entry that is not used.
 - `calls` lists every operation that started, also `message`, `sleep` and `fail`. An operation that was skipped is not listed.
-- `duration` and `attempts` are never part of a case.
+- The `duration` of a result is never part of a case.
 
 **Which stages an implementation must pass**
 

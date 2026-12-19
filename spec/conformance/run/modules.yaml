@@ -376,6 +376,44 @@ cases:
     status: success
     output: {a: 3, b: 2}
     calls: []
+  - name: output of a module or of a group that fails
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+        import "./group.gdx" as inner
+
+        lib as r:
+            policy:
+                allowFail: true
+
+        inner as s:
+            policy:
+                allowFail: true
+
+        outputs:
+            module: r.outcome
+            group: s.outcome
+      lib.gdx: |
+        param n: int = 0
+
+        output: 1 / n
+      group.gdx: |
+        param n: int = 0
+
+        group "Numbers":
+            steps:
+                values:
+                    zero: n
+
+            output: 1 / zero
+    world: []
+    status: success
+    output: {module: "completed", group: "completed"}
+    calls:
+      - module: lib.gdx
+        args: {n: 0}
+      - module: group.gdx
+        args: {n: 0}
   - name: include of a path
     files:
       main.gdx: |
@@ -468,3 +506,67 @@ cases:
     calls:
       - module: lib.gdx
         args: {}
+  - name: document with the parameters of a module
+    files:
+      main.gdx: |
+        import "./deploy.gdx" as deploy
+
+        param config: string
+        param changes: string
+
+        values:
+            full: json.decode[deploy.Args](config)
+            some: json.decode[partial[deploy.Args]](changes)
+
+        deploy:
+            forward full
+
+        deploy:
+            forward some except [release]
+            release: some.release ?? "r2"
+            servers: full.servers
+      deploy.gdx: |
+        type Server:
+            name: string
+            port: int = 22
+
+        param servers: list[Server]
+        param release: string
+        param keep: int = 3
+
+        message "$(servers[0].port) $release $keep"
+    args: {config: '{"servers": [{"name": "a"}], "release": "r1"}', changes: '{"keep": 9}'}
+    world: []
+    status: success
+    calls:
+      - module: deploy.gdx
+        args: {release: "r1", keep: 3}
+      - operation: message
+        file: deploy.gdx
+        args: {text: "22 r1 3"}
+      - module: deploy.gdx
+        args: {release: "r2", keep: 9}
+      - operation: message
+        file: deploy.gdx
+        args: {text: "22 r2 9"}
+  - name: document that does not fit the parameters of a module
+    files:
+      main.gdx: |
+        import "./deploy.gdx" as deploy
+
+        param config: string
+
+        values:
+            full: json.decode[deploy.Args](config)
+
+        deploy:
+            forward full
+      deploy.gdx: |
+        param servers: list[string]
+
+        message "$(len(servers))"
+    args: {config: '{"server": ["a"]}'}
+    world: []
+    status: failed
+    error: {code: GDX6103, at: "6:11"}
+    calls: []

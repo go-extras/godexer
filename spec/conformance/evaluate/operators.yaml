@@ -235,3 +235,17 @@ cases:
       param ratio: float
       output: [ratio * (2), ratio + (-2), ratio * -((2)), (2) / ratio]
     output: [{$float: "2.5"}, {$float: "-0.75"}, {$float: "-2.5"}, {$float: "1.6"}]
+  - name: empty lists in comparisons
+    source: |
+      param a: list[string] = []
+      param b: map[int] = emptyMap()
+
+      output: [a == [], [] == a, a != [], b == emptyMap()]
+    output: [true, true, false, true]
+  - name: integer literals next to "in"
+    source: |
+      param a: list[float] = [1.0, 2.5]
+      param x: float = 2
+
+      output: [1 in a, 2 not in a, x in [1, 2], x in [1.5], 1 in [1.0], 1 in [0.5, 1]]
+    output: [true, true, true, false, true, true]

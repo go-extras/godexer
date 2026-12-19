@@ -231,7 +231,7 @@ The error of a run has a code, a position and a message.
 
 An operation whose own work succeeded still fails if its `output` cannot be evaluated. The error is reported at the expression, not at the operation.
 
-Policies, hooks and groups can let a run continue after a failure. They are outside this document.
+`allowFail` lets a run go on after a failure of an operation. [execution.md](execution.md) defines it, with the other policies, the hooks, repetition and groups.
 
 ---
 
@@ -242,6 +242,8 @@ Policies, hooks and groups can let a run continue after a failure. They are outs
 | `GDX5001` | ExplicitFailure | `fail` ran | `completed` |
 | `GDX5003` | Timeout | The operation did not end before its deadline | `unknown` |
 | `GDX5004` | Canceled | The run was canceled while the operation ran | `unknown` |
+| `GDX5005` | ConditionFailed | `failedWhen` was true after the operation did its work (execution.md, section 3.3) | `completed` |
+| `GDX5006` | OperationFailed | The machine failed in a way that has no code of its own | `unknown`, unless the machine knows that nothing started |
 | `GDX5101` | UnacceptedExitCode | A process ended with a code that is not in `okCodes` | `completed` |
 | `GDX5102` | ProgramNotFound | No program has the name or the path of `cmd` | `notStarted` |
 | `GDX5103` | StartFailed | The program or its working directory cannot be used | `notStarted` |
@@ -253,6 +255,8 @@ Policies, hooks and groups can let a run continue after a failure. They are outs
 | `GDX5205` | NotText | The content of a file, or a file name, is not valid UTF-8 | `completed` |
 
 The position of each of them is the operation.
+
+Every failure has a code. A machine reports `GDX5006` for a failure that fits no other row, such as a process whose output could not be read to its end.
 
 `readfile` on a path that does not exist is `GDX5201`, and on a path that it may not read `GDX5202`. A scenario can tell the two apart:
 

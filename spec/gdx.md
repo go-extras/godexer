@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -36,6 +36,7 @@
 | Checking | Defined assignability, expected and common types, narrowing, name spaces, and the order and independence of diagnostics |
 | Operations | `operations.md` defines the primitive operations, the result record, the failure codes and the end of a run |
 | Modules | Defined the files of a project, import cycles, what a module exports, and the result of a module invocation |
+| Execution | `execution.md` defines repetition, groups, selection, policies, hooks, deadlines and cancellation |
 
 ## Changes in Draft 2
 
@@ -673,7 +674,10 @@ The expected type passes down into an expression.
 | `match` | The value of every case gets the expected type |
 | `collect` | `item` gets the element type of the expected list or map |
 
-Nothing else passes it on. An operator does not. A call gives its arguments the types of its contract.
+Nothing else passes it on. An operator does not, with two exceptions. A call gives its arguments the types of its contract.
+
+- For `a == b` and `a != b`, an operand whose own type is unknown, such as `[]` or `emptyMap()`, has the type of the other operand as its expected type. `servers == []` is valid. If both are unknown, the error is `GDX2307`, at the first.
+- For `x in c` and `x not in c`, the element type of a list `c` is the expected type of `x`, and the type of `x` is the expected type of the elements of a list that is written in brackets. An integer literal on the left of a `list[float]` is therefore a `float`.
 
 With an expected type, every part is checked against that type alone. The error of section 4.10 is reported at the innermost part that received an expected type and does not fit it. For a parameter of the type `list[int]` with the default `[80, "x"]`, the position is `"x"`.
 
@@ -1431,7 +1435,7 @@ A call is checked against the contract of the function (section 30.6) in the ste
 5. A named argument binds to the argument of that name. An unknown name is `GDX2202`, at the name. An argument that is bound twice is `GDX2204`, at the second binding.
 6. An argument that is not bound and has no default is `GDX2203`, at the name of the function.
 7. Type parameters that are not written are inferred. Each argument whose contract type contains the parameter gives a type for it, and several of them give their common type (section 4.11). A parameter that no argument determines is taken from the expected type of the call. A parameter that is still unknown is `GDX2307`. A type that does not satisfy its constraint is `GDX2305`: at the type argument if it is written, and at the name of the function if it is inferred, as in `sort([true])`.
-8. Every argument must fit the type that the contract requires, which is its expected type (section 4.10).
+8. Every argument must fit the type that the contract requires, which is its expected type (section 4.10). A possibly missing value fits only an argument that the contract marks with `missing`. A default does not help here: `json(x, indent: n)` with a possibly missing `n` is `GDX2303`, and the author writes `n ?? 0`.
 9. A constant argument is checked against `minimum`, `maximum` and `format` of the contract. A value outside them is `GDX4005`, at the name of the function, as it would be during the run. A constant pattern that is not valid is `GDX2310`, at the pattern.
 
 In a pipeline the value on the left is the first positional argument. If it does not fit in step 8, the error is `GDX2302`, at the name of the function of the stage.
@@ -2269,6 +2273,8 @@ An invocation is bound to the contract of its target. Every argument is checked 
 
 An argument with a default accepts a possibly missing value: the default then applies (section 18.7).
 
+The rows do not exclude each other. An invocation with a primary argument that its target cannot take, and with a required argument that is not bound, has both `GDX2201` and `GDX2203`. The second stands at the head and is therefore the first diagnostic.
+
 `args` holds arguments in the same way as the block itself. Inside `args`, the name of a structural property is the name of an argument.
 
 A contract can limit an argument with `enum`, `minimum`, `maximum` and `minItems` (section 30.4). The checker tests a constant value against them. A computed value is tested when the operation is about to start; the operation then fails with the same code at the same position, and does not start.
@@ -2816,6 +2822,8 @@ An empty input collection produces a successful empty aggregate.
 
 The number of published items must not be interpreted as the number of actual state changes.
 
+[execution.md](execution.md), section 5, defines repetition exactly: the order of work, the scheduling, and every field of the result. The result of a repeated step has `items` and `iterations` in the place of `output` and of the result fields of the contract.
+
 ## 14.9. Choosing steps with match
 
 A `match` step runs the steps of one case. The cases follow the rules of section 8.9.
@@ -2858,7 +2866,7 @@ Rules:
 - Every case has its own scope. The names that it binds are private. Two cases can bind the same name.
 - A case can end with `output` or `outputs`. The outputs of all cases must have a common type.
 - The result of the step has the common result fields. `changed` and `failed` follow the rules of a group. `output` is the output of the chosen case. It is possibly missing if a case has no output.
-- A `match` step has no guard, no repetition and no policy of its own. A group around it provides them.
+- A `match` step has no guard, no repetition, no policy and no hooks of its own. A group around it provides a guard, repetition and hooks.
 - In a plan, a subject that is not yet known makes every case a possible continuation.
 
 When no case should apply for some values, write a guard instead:
@@ -2963,6 +2971,8 @@ Sequential `values` blocks act as synchronization boundaries between concurrent 
 
 Operations in the same concurrent batch cannot depend on one another's results.
 
+[execution.md](execution.md), section 6, defines groups exactly, with the batches of a group whose steps run at the same time.
+
 ## 15.5. Failure limits
 
 ```gdx
@@ -3008,7 +3018,7 @@ group "Check servers" as checks:
 
 A repeated group publishes its successful iteration outputs in input order.
 
-`checks.items` is shorthand for the resulting collection.
+`checks.items` is the resulting collection.
 
 Iteration-local bindings remain private.
 
@@ -3211,6 +3221,8 @@ Where `x.failed` is known to be true, `x.error` is not null. No other test of a 
 These two tests work on the name that `as` binds, and on `result`. A value that holds a copy of a result, as `y` after `values:` with `y: x`, is an ordinary record: `y.succeeded` narrows nothing, and `y.stdout is present` works as for every optional field.
 
 A result has the field `output` only if its operation has an output (operations.md, section 1.1). Reading `output` of another result is the error `GDX2002`.
+
+[execution.md](execution.md), section 9, extends these rules to groups, module invocations, `match` steps, repeated steps and hooks.
 
 ---
 
@@ -3876,6 +3888,8 @@ exec ["go", "test", "./..."] as tests:
 Negative retry delays and non-positive attempt counts are invalid.
 
 The description of an operation is not a policy. It is a property of the operation (section 12.8).
+
+[execution.md](execution.md), section 3, defines the policies exactly: their limits, the tries and the waits between them, the categories of `retryOn`, the conditions, tolerated failure and the deadline. `policy` belongs to an operation and to a module invocation; a module invocation can have `timeout` and `allowFail` only.
 
 ## 21.2. Timeout
 
@@ -4646,6 +4660,8 @@ exec ["deploy", release] as deployment:
 
 Successful recovery actions do not erase the original error.
 
+[execution.md](execution.md), section 4, defines when the hooks run, what `result` is in them, and what a failure inside a hook means for the run.
+
 ## 27.4. Lifecycle
 
 ```mermaid
@@ -4680,9 +4696,11 @@ Previously observed errors remain available.
 
 A skipped operation does not execute cleanup hooks.
 
+[execution.md](execution.md), section 8, defines cancellation: which operations get `GDX5004`, which hooks still run and for how long, and where the error of the run points.
+
 ## 27.6. The first failure
 
-Without a policy or a hook that says otherwise, the first operation that fails ends the run. No later step runs, and the error of the run is the error of that operation. [operations.md](operations.md), section 6, gives the code and the position for every kind of failure.
+The first step that fails ends the run, unless its failure is tolerated by `allowFail`. No later step runs, and the error of the run is the error of that step. [operations.md](operations.md), section 6, gives the code and the position for every kind of failure. A hook does not let the run go on; it only runs before the end.
 
 ---
 

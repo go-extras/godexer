@@ -259,27 +259,9 @@ func (c *checker) collect(x *syntax.Collect, want *types.Type) ir.Expr {
 	outer := c.scope
 	c.scope = newScope(outer)
 	defer func() { c.scope = outer }()
-	variable := func(id *syntax.Ident, t types.Type) *ir.Var {
-		if id == nil {
-			return nil
-		}
-		v := &ir.Var{Name: id.Name, Type: t, Span: c.span(id.Range)}
-		c.declare(&binding{name: id, v: v})
-		return v
-	}
-	index, value := types.Type{}, types.Type{}
-	if ok {
-		in := out.In.Base().Type
-		index, value = intType, *in.Elem
-		if in.Kind == types.Map {
-			index = stringType
-		}
-		if value.Has(types.Never) { // an empty list; reported by finish
-			value = types.Type{}
-		}
-	}
-	out.Index = variable(x.Each.Key, index)
-	out.Value = variable(x.Each.Value, value)
+	key, value := elementTypes(out.In, ok)
+	out.Index = c.variable(x.Each.Key, key)
+	out.Value = c.variable(x.Each.Value, value)
 	var known facts
 	if x.When != nil {
 		out.When = c.expr(x.When)

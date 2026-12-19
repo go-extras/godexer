@@ -37,6 +37,8 @@ type checker struct {
 	// foreign has the names of declarations that cannot be used, because
 	// they are not supported yet or because their file is missing.
 	foreign map[string]bool
+	// inner has the names that steps bind in any scope.
+	inner map[string]bool
 	// deferred holds the errors of parts that have no common type.
 	deferred map[ir.Expr]diag.Diagnostic
 }
@@ -52,6 +54,7 @@ func newChecker(p *project, f *file) *checker {
 func (c *checker) file(f *syntax.File) {
 	p := c.program
 	p.EntryPoint = len(f.Steps) > 0 || f.Output != nil
+	c.inner = boundInside(f.Steps)
 	c.unsupported(f)
 	c.declareImports(f)
 	declared := c.declareTypes(f)
@@ -66,9 +69,7 @@ func (c *checker) file(f *syntax.File) {
 	for _, b := range inputs {
 		c.resolve(b)
 	}
-	for _, s := range steps {
-		p.Steps = append(p.Steps, s.check(c))
-	}
+	p.Steps = c.checkSteps(steps, sequential)
 	if f.Output != nil {
 		p.Output = c.output(f.Output)
 	}
@@ -137,32 +138,6 @@ func (c *checker) unsupported(f *syntax.File) {
 			report(d, "this declaration is")
 		}
 	}
-	for _, s := range f.Steps {
-		switch s.(type) {
-		case *syntax.Values, *syntax.Invoke:
-		default:
-			report(s, "this step is")
-		}
-	}
-}
-
-// step is a step whose names are declared.
-type step interface {
-	// check checks the step and makes its names visible to the next steps.
-	check(c *checker) ir.Step
-}
-
-func (c *checker) declareSteps(steps []syntax.Step) []step {
-	var out []step
-	for _, s := range steps {
-		switch s := s.(type) {
-		case *syntax.Values:
-			out = append(out, c.declareBlock(s.Fields))
-		case *syntax.Invoke:
-			out = append(out, c.declareOperation(s))
-		}
-	}
-	return out
 }
 
 // ---------------------------------------------------------------------------
@@ -345,6 +320,8 @@ func (c *checker) declareBlock(fields []*syntax.Field) *block {
 	return bl
 }
 
+func (*block) publish(*checker) {}
+
 func (bl *block) check(c *checker) ir.Step {
 	for _, b := range bl.entries {
 		b.later = false
@@ -355,22 +332,28 @@ func (bl *block) check(c *checker) ir.Step {
 	return bl.let
 }
 
+// output checks the output of a step or of a scenario.
 func (c *checker) output(o *syntax.Output) ir.Expr {
-	if o.Value == nil {
-		x := c.record(&syntax.Record{Range: o.Range, Fields: o.Fields}, nil)
-		c.finish(x)
-		return x
-	}
-	var want *types.Type
-	if o.Type != nil {
-		t := c.typeOf(o.Type)
-		want = &t
-	}
-	x := c.value(o.Value, want)
-	if want != nil {
-		c.assign(x, *want)
-	} else if c.finish(x) {
+	x := c.outputValue(o)
+	if c.finish(x) && o.Value != nil {
 		c.present(x)
+	}
+	return x
+}
+
+// outputValue checks an output whose integer literals can still become
+// floats.
+func (c *checker) outputValue(o *syntax.Output) ir.Expr {
+	if o.Value == nil {
+		return c.record(&syntax.Record{Range: o.Range, Fields: o.Fields}, nil)
+	}
+	if o.Type == nil {
+		return c.value(o.Value, nil)
+	}
+	want := c.typeOf(o.Type)
+	x := c.value(o.Value, &want)
+	if !c.fit(x, want) {
+		return c.invalid(o.Value)
 	}
 	return x
 }

@@ -37,6 +37,39 @@ type result struct {
 	output   any            // or rt.Missing
 }
 
+// newResult returns the result of a step that did nothing.
+func newResult() *result {
+	return &result{status: skipped, outcome: notStarted, changed: new(false), output: rt.Missing}
+}
+
+// enter begins a try. The result is a success with an unknown effect until
+// something else is known.
+func (r *result) enter() {
+	attempts := r.attempts + 1
+	*r = result{status: success, outcome: completed, attempts: attempts, output: rt.Missing}
+}
+
+// of completes the result of a step that consists of other steps (gdx.md,
+// section 13.14). err is the failure that ended it, or nil.
+func (r *result) of(sum effects, err error) {
+	r.changed = sum.aggregate()
+	switch {
+	case err == nil:
+	case sum.lost:
+		r.outcome = unknown
+	case !sum.began:
+		r.outcome = notStarted
+	}
+}
+
+// effects returns what the steps around the step have to know.
+func (r *result) effects() effects {
+	return effects{
+		began: r.outcome != notStarted, lost: r.outcome == unknown,
+		changed: r.changed != nil && *r.changed, unknown: r.changed == nil || r.outcome == unknown,
+	}
+}
+
 func (r *result) fail(err error) {
 	r.status = failed
 	r.err, _ = errors.AsType[*eval.Error](err)
@@ -101,18 +134,7 @@ func message(_ context.Context, c *call) error {
 
 func sleep(ctx context.Context, c *call) error {
 	c.changed = new(false)
-	d := arg[time.Duration](c, "duration")
-	if c.Sleep != nil {
-		return c.Sleep(ctx, d)
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return context.Cause(ctx)
-	}
+	return c.pause(ctx, arg[time.Duration](c, "duration"))
 }
 
 func fail(_ context.Context, c *call) error {

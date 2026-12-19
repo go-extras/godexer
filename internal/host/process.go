@@ -50,6 +50,10 @@ func (Local) Exec(ctx context.Context, p Process) (Exit, error) {
 	switch {
 	case canceled:
 		return out, context.Cause(ctx)
+	case cmp.Or(s.lost[0], s.lost[1]) != nil:
+		return out, &Error{
+			Code: diag.OperationFailed, Msg: "the output cannot be read: " + cmp.Or(s.lost[0], s.lost[1]).Error(),
+		}
 	case out.Code != nil:
 		return out, nil
 	}
@@ -97,6 +101,7 @@ func within(dir, path string) string { return dir + string(filepath.Separator) +
 type process struct {
 	cmd            *exec.Cmd
 	stdout, stderr buffer
+	lost           [2]error // why the rest of the output could not be read
 	pipes          []io.Closer
 	done           chan struct{} // closed when it ended and its output was read
 }
@@ -119,8 +124,8 @@ func start(cmd *exec.Cmd, stdin string) (*process, error) {
 		_ = in.Close()
 	}()
 	var reading sync.WaitGroup
-	reading.Go(func() { _, _ = io.Copy(&p.stdout, stdout) })
-	reading.Go(func() { _, _ = io.Copy(&p.stderr, stderr) })
+	reading.Go(func() { _, p.lost[0] = io.Copy(&p.stdout, stdout) })
+	reading.Go(func() { _, p.lost[1] = io.Copy(&p.stderr, stderr) })
 	go func() {
 		defer close(p.done)
 		reading.Wait()

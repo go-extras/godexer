@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -82,6 +83,10 @@ func (c *checker) ident(x *syntax.Ident) ir.Expr {
 	}
 	if b == nil && x.Name == "result" {
 		c.reportf(diag.NotVisible, x.Range, `"result" is available after an operation only`)
+		return c.invalid(x)
+	}
+	if b == nil && c.inner[x.Name] {
+		c.reportf(diag.NotVisible, x.Range, "%q belongs to the inside of another step", x.Name)
 		return c.invalid(x)
 	}
 	if b == nil {
@@ -236,7 +241,11 @@ func (c *checker) filled(xs ...ir.Expr) bool {
 
 func (c *checker) present(x ir.Expr) bool {
 	if n := x.Base(); n.Maybe {
-		c.reportAtf(diag.MissingValueRead, n.Span, "the value can be missing; use ?? or test it first")
+		what := "the value"
+		if field, ok := x.(*ir.Select); ok {
+			what = fmt.Sprintf("the field %q", field.Name)
+		}
+		c.reportAtf(diag.MissingValueRead, n.Span, "%s can be missing; use ?? or test it first", what)
 		return false
 	}
 	return true
@@ -275,7 +284,7 @@ func (c *checker) binary(x *syntax.Binary) ir.Expr {
 		ok = c.equality(l, r)
 		filled = func() bool { return c.present(l) && c.present(r) }
 	case "in", "not in":
-		if list, isList := r.(*ir.List); isList && l.Base().Type.Kind != types.Null {
+		if list, isList := r.(*ir.List); isList && l.Base().Type.Kind != types.Null && !floats(l, list) {
 			l.Base().Type = types.Settle(l.Base().Type)
 			if !c.fit(list, types.ListOf(l.Base().Type)) {
 				return c.invalid(x)
@@ -386,6 +395,13 @@ func (c *checker) contains(l, r ir.Expr) bool {
 		return a.Kind == types.String || a.Kind == types.Null
 	}
 	return false
+}
+
+// floats reports whether an integer literal is looked for in floats, and is
+// one of them.
+func floats(l ir.Expr, list *ir.List) bool {
+	elem := list.Type.Elem
+	return l.Base().Type.Kind == types.Literal && elem != nil && elem.Kind == types.Float
 }
 
 // holdsNull reports whether null can be an element of a collection.
