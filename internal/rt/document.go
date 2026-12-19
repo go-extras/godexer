@@ -401,7 +401,11 @@ func (r *yamlReader) mapping(n *yaml.Node, depth int) (any, error) {
 
 // toJSON implements json(value, indent).
 func toJSON(args []any, t []types.Type) (any, error) {
-	w := &writer{step: int(args[1].(int64))}
+	step := integer(args[1])
+	if step < 0 || step > 16 {
+		return nil, fault(diag.InvalidArgument, "the indent "+formatInt(step)+" is outside 0 to 16")
+	}
+	w := &writer{step: int(step)}
 	w.json(args[0], t[0], 0)
 	return w.String(), nil
 }
