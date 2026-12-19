@@ -36,6 +36,7 @@ The largest risk is a specification that runs ahead of the implementation. The n
 | Secrets at rest | `secret` declarations only | | Secret providers | Encrypted text in scenarios |
 | Sharing modules | `extension`, `import` | Extensions made of GDX modules | Fetching, vendoring, lock file | Fetching during a run |
 | Requirements on the target | | Session types | | An agent, an interpreter |
+| Calling services, moving files | The type `stream` (proposed) | Extension `godexer/http` (proposed) | | Protocols written in GDX |
 
 ### Inventory
 
@@ -157,6 +158,17 @@ In detail:
 One point needs care in the design of `sudo`: file metadata without SFTP has no portable command, since `stat` differs between systems.
 
 The requirement stays the same when parts of a scenario are compiled and run on the host itself. That is a direction of its own; see "Compiled parts on the target host" below.
+
+### Network operations and byte streams
+
+[network.md](network.md) is the design, and nothing of it is implemented. It has two parts:
+
+- The extension `godexer/http`: requests with a typed answer, a check of a service, and the transfer of a file from or to a URL. An operation runs on the machine of its session.
+- The type `stream`: a reference to bytes, such as a file on a machine, that operations pass on without holding them. It makes it possible to copy a large or a binary file from one machine to another.
+
+The first implementation runs `curl` on the machine of the session, so a target host needs nothing new but that program. The contracts do not name `curl`, and a later engine can open the connection itself.
+
+The last section of network.md lists the steps of the implementation.
 
 ## The executor without a build step
 
@@ -280,5 +292,5 @@ The converter maps what has a counterpart: tasks to operations, `when` to guards
 - Whether the tool should run top-level groups by name.
 - A source for the current time. The language has no function that reads the clock, because a function is pure. An engine could bind the start time of the run as a value.
 - Case mapping outside ASCII. `lower` and `upper` change ASCII letters only, so that no implementation needs Unicode tables. Unicode case mapping would need a table shipped with the specification.
-- Binary files: `readfile` returns text. Reading bytes needs a second operation or an argument.
+- Binary files: `readfile` returns text. [network.md](network.md), section 10, proposes `bytes` as the content of `writefile`, and the operation `read` for bytes.
 - A YAML form for `collect` and for typed construction.

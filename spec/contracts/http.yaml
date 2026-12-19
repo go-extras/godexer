@@ -1,0 +1,490 @@
+# Proposed contract of the extension godexer/http of GDX, Version 2, Draft 3.
+#
+# Status: proposed. Nothing in this file is implemented, and none of it is
+# normative yet. network.md describes the operations and lists the steps in
+# which they become normative. No profile has this extension, and no engine
+# reads this file.
+#
+# gdx.md, sections 30.4 and 30.12, defines the keys. The type "stream" is
+# proposed in network.md, section 10.
+#
+# Every command has the receiver "host": it runs on the machine of its
+# session, or on the machine of the engine if it is written without one.
+#
+# "expect" has no default, because a contract cannot write a range. Without
+# the argument, every status from 200 to 299 is accepted.
+
+name: http
+language: 2
+
+commands:
+  # Requests with a typed answer (network.md, section 5). The five commands
+  # differ in the method, in "body", "redirects" and "readOnly", and in the
+  # capability "reconciliation".
+  get:
+    receiver: host
+    primary: url
+
+    arguments:
+      url:
+        type: string
+        required: true
+        sensitive: accept
+
+      headers:
+        type: map[string]
+        sensitive: accept
+
+      expect:
+        type: int
+        minimum: 100
+        maximum: 599
+
+      maxBody:
+        type: int
+        default: 1048576
+        minimum: 0
+
+      redirects:
+        type: int
+        default: 10
+        minimum: 0
+
+      user:
+        type: string
+
+      password:
+        type: secret[string]
+
+      ca:
+        type: string
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+    result:
+      statusCode:
+        type: int
+        optional: true
+
+      headers:
+        type: map[string]
+        optional: true
+
+      body:
+        type: string
+        optional: true
+
+    capabilities:
+      cancellation: true
+      inspection: true
+      planning: true
+      reconciliation: true
+
+  post:
+    receiver: host
+    primary: url
+
+    arguments:
+      url:
+        type: string
+        required: true
+        sensitive: accept
+
+      headers:
+        type: map[string]
+        sensitive: accept
+
+      body:
+        type: stream
+        sensitive: accept
+
+      expect:
+        type: int
+        minimum: 100
+        maximum: 599
+
+      maxBody:
+        type: int
+        default: 1048576
+        minimum: 0
+
+      readOnly:
+        type: bool
+        default: false
+
+      user:
+        type: string
+
+      password:
+        type: secret[string]
+
+      ca:
+        type: string
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+    result:
+      statusCode:
+        type: int
+        optional: true
+
+      headers:
+        type: map[string]
+        optional: true
+
+      body:
+        type: string
+        optional: true
+
+    capabilities:
+      cancellation: true
+      planning: conditional
+      reconciliation: false
+
+  # Sending it twice has the effect of sending it once.
+  put:
+    receiver: host
+    primary: url
+
+    arguments:
+      url:
+        type: string
+        required: true
+        sensitive: accept
+
+      headers:
+        type: map[string]
+        sensitive: accept
+
+      body:
+        type: stream
+        sensitive: accept
+
+      expect:
+        type: int
+        minimum: 100
+        maximum: 599
+
+      maxBody:
+        type: int
+        default: 1048576
+        minimum: 0
+
+      readOnly:
+        type: bool
+        default: false
+
+      user:
+        type: string
+
+      password:
+        type: secret[string]
+
+      ca:
+        type: string
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+    result:
+      statusCode:
+        type: int
+        optional: true
+
+      headers:
+        type: map[string]
+        optional: true
+
+      body:
+        type: string
+        optional: true
+
+    capabilities:
+      cancellation: true
+      planning: conditional
+      reconciliation: true
+
+  patch:
+    receiver: host
+    primary: url
+
+    arguments:
+      url:
+        type: string
+        required: true
+        sensitive: accept
+
+      headers:
+        type: map[string]
+        sensitive: accept
+
+      body:
+        type: stream
+        sensitive: accept
+
+      expect:
+        type: int
+        minimum: 100
+        maximum: 599
+
+      maxBody:
+        type: int
+        default: 1048576
+        minimum: 0
+
+      readOnly:
+        type: bool
+        default: false
+
+      user:
+        type: string
+
+      password:
+        type: secret[string]
+
+      ca:
+        type: string
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+    result:
+      statusCode:
+        type: int
+        optional: true
+
+      headers:
+        type: map[string]
+        optional: true
+
+      body:
+        type: string
+        optional: true
+
+    capabilities:
+      cancellation: true
+      planning: conditional
+      reconciliation: false
+
+  # Sending it twice has the effect of sending it once.
+  delete:
+    receiver: host
+    primary: url
+
+    arguments:
+      url:
+        type: string
+        required: true
+        sensitive: accept
+
+      headers:
+        type: map[string]
+        sensitive: accept
+
+      expect:
+        type: int
+        minimum: 100
+        maximum: 599
+
+      maxBody:
+        type: int
+        default: 1048576
+        minimum: 0
+
+      readOnly:
+        type: bool
+        default: false
+
+      user:
+        type: string
+
+      password:
+        type: secret[string]
+
+      ca:
+        type: string
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+    result:
+      statusCode:
+        type: int
+        optional: true
+
+      headers:
+        type: map[string]
+        optional: true
+
+      body:
+        type: string
+        optional: true
+
+    capabilities:
+      cancellation: true
+      planning: conditional
+      reconciliation: true
+
+  # One test whether a service answers (network.md, section 6).
+  check:
+    receiver: host
+    primary: url
+
+    arguments:
+      url:
+        type: string
+        required: true
+        sensitive: accept
+
+      headers:
+        type: map[string]
+        sensitive: accept
+
+      expect:
+        type: int
+        minimum: 100
+        maximum: 599
+
+      user:
+        type: string
+
+      password:
+        type: secret[string]
+
+      ca:
+        type: string
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+    result:
+      statusCode:
+        type: int
+        optional: true
+
+    capabilities:
+      cancellation: true
+      inspection: true
+      planning: true
+      reconciliation: true
+
+  # A file of the machine with the content of a URL (network.md, section 7).
+  download:
+    receiver: host
+    primary: url
+
+    arguments:
+      url:
+        type: string
+        required: true
+        sensitive: accept
+
+      to:
+        type: string
+        required: true
+
+      sha256:
+        type: string         # 64 hexadecimal digits
+
+      permissions:
+        type: int
+        minimum: 0
+        maximum: 4095       # 0o7777
+
+      headers:
+        type: map[string]
+        sensitive: accept
+
+      redirects:
+        type: int
+        default: 10
+        minimum: 0
+
+      user:
+        type: string
+
+      password:
+        type: secret[string]
+
+      ca:
+        type: string
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+    capabilities:
+      cancellation: true
+      inspection: true
+      planning: conditional
+      application: true
+      reconciliation: true
+
+  # A file of the machine sent to a URL (network.md, section 8). "statusCode"
+  # is null for a scheme without a status.
+  upload:
+    receiver: host
+    primary: path
+
+    arguments:
+      path:
+        type: string
+        required: true
+
+      to:
+        type: string
+        required: true
+        sensitive: accept
+
+      method:
+        type: string
+        default: PUT
+        enum: [PUT, POST]
+
+      headers:
+        type: map[string]
+        sensitive: accept
+
+      expect:
+        type: int
+        minimum: 100
+        maximum: 599
+
+      user:
+        type: string
+
+      password:
+        type: secret[string]
+
+      ca:
+        type: string
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+    result:
+      statusCode:
+        type: int?
+        optional: true
+
+    capabilities:
+      cancellation: true
+      planning: conditional
+      reconciliation: false
