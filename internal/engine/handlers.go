@@ -82,7 +82,8 @@ func (r *run) handlers(ctx context.Context, hs *ir.Handlers, env *eval.Env, sum 
 		if sum.left {
 			ctx = afterLeftOut(ctx)
 		}
-		more, err := r.sequence(ctx, h.Steps, eval.NewEnv(env))
+		at := r.enterFrame(ctx, &Frame{Kind: FrameHandler, Name: h.Name, Span: h.Span, Index: -1, Caller: env})
+		more, err := r.sequence(at, h.Steps, eval.NewEnv(env))
 		sum.add(more)
 		if err != nil {
 			return err

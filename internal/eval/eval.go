@@ -4,6 +4,7 @@ package eval
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/ir"
@@ -52,6 +53,23 @@ func (e *Env) Get(v *ir.Var) any {
 		}
 	}
 	panic("the variable " + v.Name + " has no value") // a bug in the checker
+}
+
+// Visible returns the variables that e and the Envs around it bind, the
+// innermost first, for a debugger. A variable is listed once.
+func (e *Env) Visible() []*ir.Var {
+	var out []*ir.Var
+	for ; e != nil; e = e.parent {
+		own := make([]*ir.Var, 0, len(e.vars))
+		for v := range e.vars {
+			if !slices.Contains(out, v) {
+				own = append(own, v)
+			}
+		}
+		slices.SortFunc(own, func(a, b *ir.Var) int { return strings.Compare(a.Name, b.Name) })
+		out = append(out, own...)
+	}
+	return out
 }
 
 // Eval evaluates an expression. The result is rt.Missing if the expression

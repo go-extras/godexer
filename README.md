@@ -300,6 +300,33 @@ Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were
 
 What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).
 
+### Debugging in an editor
+
+`godexer debug` is a debug adapter: an editor starts it and speaks the Debug Adapter Protocol with it on standard input and output. It supports breakpoints with conditions, step over, into and out, pause, the stack of logical frames, the values in scope with sensitive values redacted, and the evaluation of expressions. [spec/command-line.md](spec/command-line.md), "Debugging", has the details.
+
+VS Code starts a debug adapter that an extension declares. A minimal extension needs only a `package.json` with these entries:
+
+```json
+"contributes": {
+  "breakpoints": [{ "language": "gdx" }],
+  "debuggers": [{ "type": "godexer", "label": "GDX", "program": "godexer", "args": ["debug"], "languages": ["gdx"] }]
+}
+```
+
+The launch configuration in `.vscode/launch.json` names the scenario and its command line:
+
+```json
+{
+  "type": "godexer",
+  "request": "launch",
+  "name": "Debug the scenario",
+  "program": "${file}",
+  "args": ["--name", "Ann"],
+  "env": { "GDX_SECRET_deployKey": "..." },
+  "stopOnEntry": false
+}
+```
+
 ## CLI logging
 - `godexer run --log-level <trace|debug|info|warn|warning|error> scenario.yaml` selects the runtime log threshold.
 - If `--log-level` is set, it overrides the legacy `-q` / `--quiet` and `-v` / `--verbose` flags.

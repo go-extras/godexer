@@ -277,7 +277,7 @@ func (s *execution) try(ctx context.Context) error {
 		return s.planned()
 	}
 	s.tell(Started)
-	err := s.body.perform(ctx, s.env, s.result)
+	err := s.body.perform(s.enter(ctx), s.env, s.result)
 	if s.dry && err == nil && s.command() != nil && dryMode(s.command(), s.event.Args) == compared &&
 		(s.result.changed == nil || *s.result.changed) {
 		s.result.state = statePlanned
@@ -486,13 +486,14 @@ func codeOf(err error) string {
 func (s *execution) hooks(ctx context.Context) (effects, error) {
 	var sum effects
 	var first error
-	hook := func(steps []ir.Step) {
+	hook := func(name string, steps []ir.Step) {
 		if len(steps) == 0 {
 			return
 		}
 		env := eval.NewEnv(s.env)
 		env.Set(s.Final, s.result.value())
-		more, err := s.sequence(deeper(forHooks(ctx)), steps, env)
+		inner := s.enterFrame(deeper(forHooks(ctx)), &Frame{Kind: FrameHook, Name: name, Span: s.Span, Index: -1, Caller: s.env})
+		more, err := s.sequence(inner, steps, env)
 		lost := sum.lost
 		sum.add(more)
 		if first != nil {
@@ -502,9 +503,9 @@ func (s *execution) hooks(ctx context.Context) (effects, error) {
 		first = err
 	}
 	if s.result.status == failed {
-		hook(s.OnFailure)
+		hook("on failure", s.OnFailure)
 	}
-	hook(s.Always)
+	hook("always", s.Always)
 	return sum, first
 }
 
