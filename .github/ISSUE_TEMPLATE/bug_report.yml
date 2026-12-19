@@ -1,0 +1,70 @@
+name: Bug report
+description: Something behaves differently from what the documentation says, or from what it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues first. Give this issue a short title in
+        plain English that names the problem.
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Problem and expected result
+      description: >-
+        In a short paragraph, explain what you were trying to do, what went
+        wrong, what you expected, and why the difference matters. Put commands
+        and logs in the fields below.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Which part of godexer
+      options:
+        - Go library
+        - godexer command
+        - SSH commands
+        - GDX language
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: godexer version
+      description: Output of `godexer version`, or the version in your go.mod.
+      placeholder: "v0.4.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Smallest scenario that reproduces it
+      description: >-
+        The scenario, cut down as far as it still reproduces, and the Go code
+        that runs it if you use the library. Remove passwords and other secrets.
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The command you ran and its output, or the error message, word for word.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Operating system, Go version, the remote system, or anything else that you suspect matters.
+    validations:
+      required: false

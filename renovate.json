@@ -17,6 +17,7 @@
   ],
   "packageRules": [
     {
+      "description": "The Go toolchain is declared once, as the toolchain directive in go.mod, and the gomod manager proposes its updates.",
       "matchDatasources": [
         "golang-version",
         "docker"

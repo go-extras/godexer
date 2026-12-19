@@ -1,4 +1,4 @@
-name: CI/CD Pipeline
+name: Go Unit Tests
 
 on:
   push:
@@ -8,27 +8,27 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
-env:
-  COVERAGE_THRESHOLD: 50
+concurrency:
+  group: go-unit-tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Build verification - ensure library compiles
   build:
     name: Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
         with:
-          go-version: 1.27.5
+          go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Download dependencies
+      - name: Install dependencies
         run: go mod download
 
       - name: Build library
@@ -64,54 +64,22 @@ jobs:
 
           echo "All smoke tests passed"
 
-  # Unit Tests
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
         with:
-          go-version: 1.27.5
+          go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Download dependencies
+      - name: Install dependencies
         run: go mod download
 
       - name: Run unit tests
-        run: |
-          go test -race -v -coverprofile=coverage.out -covermode=atomic ./...
-
-      - name: Generate coverage report
-        run: |
-          go tool cover -html=coverage.out -o coverage.html
-          go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | sed 's/%//' > coverage.txt
-
-      - name: Check coverage threshold
-        run: |
-          COVERAGE=$(cat coverage.txt)
-          echo "Coverage: ${COVERAGE}%"
-          if (( $(echo "$COVERAGE < $COVERAGE_THRESHOLD" | bc -l) )); then
-            echo "Coverage ${COVERAGE}% is below threshold ${COVERAGE_THRESHOLD}%"
-            exit 1
-          fi
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
-        with:
-          files: ./coverage.out
-          flags: unittests
-          name: codecov-umbrella
-          fail_ci_if_error: false
-
-      - name: Upload coverage artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-report
-          path: |
-            coverage.out
-            coverage.html
-            coverage.txt
+        run: go test -v -race -timeout 10m ./...

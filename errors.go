@@ -1,6 +1,7 @@
 package godexer
 
 import (
+	"maps"
 	"reflect"
 
 	"github.com/go-extras/errors"
@@ -14,9 +15,7 @@ type CommandAwareError struct {
 
 func NewCommandAwareError(err error, cmd Command, variables map[string]any) *CommandAwareError {
 	varsCopy := make(map[string]any, len(variables))
-	for k, v := range variables {
-		varsCopy[k] = v
-	}
+	maps.Copy(varsCopy, variables)
 
 	result := &CommandAwareError{
 		err:       err,

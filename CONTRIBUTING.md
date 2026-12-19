@@ -1,14 +1,15 @@
 # Contributing to godexer
 
-Thanks for your interest in improving godexer! This document is a lightweight starter you can extend. It outlines the basics to report issues, propose changes, and develop locally.
+Thanks for your interest in improving godexer. This page covers reporting an issue, proposing a change, and the checks that a change has to pass. [AGENTS.md](AGENTS.md) has the rules for the code, the language, and pull requests.
 
 ## Code of Conduct
 
-Be respectful and constructive. Treat others as you’d like to be treated. Harassment or discrimination is not tolerated.
+Participation is covered by the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Ways to contribute
 
-- Report bugs and request features via GitHub Issues
+- Ask questions and discuss ideas in [Discussions](https://github.com/go-extras/godexer/discussions)
+- Report bugs and request features via GitHub Issues; the issue forms ask for what is needed
 - Improve documentation (README, examples, comments)
 - Triage issues, reproduce problems, and share workarounds
 - Submit pull requests for fixes and enhancements
@@ -32,15 +33,13 @@ Requirements:
 Common tasks:
 
 ```sh
-# Ensure dependencies are in good shape
-go mod tidy
-
-# Run tests (race detector and coverage recommended)
-go test -race -v ./...
-
-# Lint (if you have golangci-lint installed)
-golangci-lint run
+make build      # the godexer command
+make test       # tests with the race detector
+make lint       # golangci-lint and the repository checks
+make coverage   # tests and the coverage threshold
+make fuzz       # the parser and the formatter for 30 seconds
 ```
+
 ## Dependencies
 
 - Use `go get` to add or update dependencies; do not edit `go.mod` by hand.
@@ -77,9 +76,9 @@ go run ./example/local
 
 - Create feature branches from `master`.
 - Keep pull requests small and focused; include tests and docs updates.
-- Ensure `go test ./...` passes locally; run `go mod tidy` and address lint warnings.
-- CI runs build, unit tests with race and coverage (>=80% enforced), uploads coverage to Codecov, and runs lint (golangci-lint) and govulncheck; PRs must pass all checks.
-- Use descriptive PR titles and summaries (include context and rationale).
+- Ensure `make test lint` passes locally; run `go mod tidy`.
+- CI runs the build, tests with the race detector, lint, govulncheck, a short fuzz run, and a coverage check (70%). A pull request must pass all checks, and its review conversations must be resolved.
+- Use the [pull request template](.github/pull_request_template.md).
 
 ## Commit messages
 
@@ -92,7 +91,7 @@ go run ./example/local
 
 ## Security
 
-If you discover a security issue, please report it privately via issues marked as security or contact a maintainer directly. Avoid public disclosure until a fix is available.
+Report a vulnerability with a [private report](https://github.com/go-extras/godexer/security/advisories/new). Do not open a public issue for it.
 
 ## License
 

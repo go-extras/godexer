@@ -1,0 +1,51 @@
+name: Feature request
+description: godexer cannot do something you need, or can only do it awkwardly.
+labels: ["feature-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Give this issue a short title in plain English that says what you need
+        to do. Describe the task before you suggest a design.
+
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do
+      description: >-
+        In a short paragraph, explain what you need to do, what is missing or
+        difficult today, and why that matters.
+    validations:
+      required: true
+
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today
+      description: The workaround, the manual step, or the other tool you use. If nothing works at all, say that.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of godexer
+      options:
+        - GDX language
+        - YAML and JSON scenarios
+        - Commands and operations
+        - Remote execution
+        - Go API
+        - godexer command
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: shape
+    attributes:
+      label: A shape you have in mind
+      description: Optional. A sketch of a scenario or of an API call is useful even when it turns out to be wrong.
+    validations:
+      required: false

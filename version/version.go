@@ -1,3 +1,4 @@
+// Package version provides evaluator functions that compare versions.
 package version
 
 import (

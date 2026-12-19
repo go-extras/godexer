@@ -1,0 +1,36 @@
+name: Documentation
+description: A page is wrong, missing, out of date, or hard to follow.
+labels: ["documentation"]
+body:
+  - type: textarea
+    id: detail
+    attributes:
+      label: Problem with the documentation
+      description: >-
+        In a short paragraph, explain what is wrong, missing, or hard to follow
+        and why it matters to a reader. Then quote the text or describe what you
+        tried and what happened.
+    validations:
+      required: true
+
+  - type: input
+    id: page
+    attributes:
+      label: Which page
+      description: The URL, or the path in the repository.
+      placeholder: "README.md, section Quick start"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong with it
+      options:
+        - It states something that is not true
+        - It is out of date
+        - It is missing something a reader needs
+        - It is accurate but hard to follow
+        - A link, an example, or a command does not work
+    validations:
+      required: true

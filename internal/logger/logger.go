@@ -1,3 +1,4 @@
+// Package logger provides the leveled logger of the command-line tool.
 package logger
 
 import (

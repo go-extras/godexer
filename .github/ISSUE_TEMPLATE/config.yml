@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question about using godexer
+    url: https://github.com/go-extras/godexer/discussions/categories/q-a
+    about: Ask in Discussions, where the next reader can find the answer.
+  - name: An idea that is still taking shape
+    url: https://github.com/go-extras/godexer/discussions/categories/ideas
+    about: A use case or a direction to discuss before it becomes a feature request.
+  - name: Security report
+    url: https://github.com/go-extras/godexer/security/advisories/new
+    about: Report a vulnerability in private. Do not open a public issue for it.

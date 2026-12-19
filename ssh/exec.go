@@ -1,3 +1,5 @@
+// Package ssh provides godexer commands that run programs and write files on
+// a remote host over SSH.
 package ssh
 
 import (

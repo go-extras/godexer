@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -175,9 +176,7 @@ func (c *Command) loadVariables() (map[string]any, error) {
 		if err := json.Unmarshal([]byte(c.varJSON), &jsonVars); err != nil {
 			return nil, fmt.Errorf("--var-json: %w", err)
 		}
-		for k, v := range jsonVars {
-			variables[k] = v
-		}
+		maps.Copy(variables, jsonVars)
 	}
 
 	// 4. --var name=value flags (in order given).
@@ -202,9 +201,7 @@ func mergeVarFile(path string, vars map[string]any) error {
 	if err := yaml.Unmarshal(data, &fileVars); err != nil {
 		return err
 	}
-	for k, v := range fileVars {
-		vars[k] = v
-	}
+	maps.Copy(vars, fileVars)
 	return nil
 }
 

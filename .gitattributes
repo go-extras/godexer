@@ -1,0 +1,2 @@
+# The repository stores LF, so a checkout does not depend on core.autocrlf.
+* text=auto eol=lf

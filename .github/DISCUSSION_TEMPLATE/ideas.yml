@@ -1,0 +1,23 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas is for a need that is still taking shape. When you already know
+        the task and the outcome you need, open a
+        [feature request](https://github.com/go-extras/godexer/issues/new?template=feature_request.yml).
+
+  - type: textarea
+    id: need
+    attributes:
+      label: The need
+      description: What you are trying to do and why it matters.
+    validations:
+      required: true
+
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today
+      description: The workaround, the manual step, or the other tool you use.
+    validations:
+      required: false

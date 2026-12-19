@@ -1,0 +1,49 @@
+name: Go Fuzz
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-fuzz-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Install dependencies
+        run: go mod download
+
+      - name: Select fuzz duration
+        id: duration
+        run: |
+          case "${{ github.event_name }}" in
+            schedule|workflow_dispatch) echo "fuzztime=10m" >> "$GITHUB_OUTPUT" ;;
+            *) echo "fuzztime=30s" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Check the fuzz wrapper
+        run: scripts/run-fuzz-selftest.sh
+
+      - name: Fuzz the parser and the formatter
+        run: scripts/run-fuzz.sh FuzzFormat ${{ steps.duration.outputs.fuzztime }} ./syntax
