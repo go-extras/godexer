@@ -66,7 +66,7 @@ func TestBlocks(t *testing.T) {
 			if len(diags) > 0 {
 				t.Fatal(diags)
 			}
-			s, ok := f.Decls[0].(*syntax.Values).Fields[0].Value.(*syntax.String)
+			s, ok := f.Steps[0].(*syntax.Values).Fields[0].Value.(*syntax.String)
 			if !ok || decoded(s) != c.want {
 				t.Errorf("got %q, want %q", decoded(s), c.want)
 			}
@@ -146,7 +146,7 @@ func TestErrors(t *testing.T) {
 		{"stray indent", "a\n    b\n", []string{"2:5: this line is indented, but the line above does not open a block"}},
 		{"empty block", "a:\nb\n", []string{"1:3: expected an indented block"}},
 		{"braces", "a {\n", []string{"1:3: unexpected character '{'; blocks use indentation"}},
-		{"assignment", "x = 1\n", []string{`1:1: there is no assignment; name a result with "command as x"`}},
+		{"assignment", "x = 1\n", []string{`1:3: there is no assignment; name a result with "command as x"`}},
 		{"octal", "a:\n    m: 0644\n", []string{"2:8: a number cannot start with 0; write 0o644"}},
 		{"duration", "sleep 5min\n", []string{`1:7: "min" is not a duration unit`}},
 		{"unclosed bracket", "exec [\"a\",\nb\n", []string{`1:6: "[" is never closed`, "3:1: "}},
@@ -161,10 +161,9 @@ func TestErrors(t *testing.T) {
 			[]string{`2:5: "concurency" is not a property of a group, did you mean "concurrency"?`}},
 		{"group without steps", "group \"g\":\n    each: a in b\n", []string{`1:7: the group has no "steps"`}},
 		{"step in a group", "group \"g\":\n    exec [\"a\"]\n", []string{`1:7: the group has no "steps"`, `2:5: "exec" is not a property`}},
-		{"use as argument", "a:\n    use: x\n", []string{`2:5: write "use name"`}},
 		{"given twice", "a:\n    when: b\n    when: c\n", []string{`3:5: "when" is given twice`}},
 		{"order", "a\nimport \"x\" as y\nparam z: int\n",
-			[]string{"2:1: imports must come before", `3:1: "param" must come before the first step`}},
+			[]string{"2:1: imports and extensions must come before", `3:1: "param" must come before the first step`}},
 		{"dynamic path", "include \"$x\"\n", []string{"1:9: a scenario path must be a plain string"}},
 		{"embed without fill", "embed \"x\"\n", []string{`1:7: "embed" needs at least one "fill"`}},
 		{"optional with default", "type T:\n    a?: int = 1\n", []string{`2:5: the field "a" is optional and has a default`}},

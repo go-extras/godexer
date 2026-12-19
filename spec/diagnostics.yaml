@@ -1,0 +1,90 @@
+# Codes of diagnostics.
+#
+# The code and the position of a diagnostic are part of the language. The text
+# of the message is not: an implementation can word and translate it freely.
+#
+# GDX1xxx  syntax
+# GDX2xxx  names, types, contracts and bindings
+# GDX5xxx  execution
+# GDX6xxx  external data
+#
+# "at" says which position a diagnostic has.
+
+GDX1001:
+  name: InvalidText
+  title: The source is not valid text
+  at: the first character that is not valid UTF-8, is NUL, or is a carriage return without a line feed
+
+GDX1002:
+  name: InvalidIndentation
+  title: Invalid indentation
+  at: >-
+    the first tab of the indentation; the first character of a line with an
+    unexpected indentation; or the end of the line that should open a block
+
+GDX1003:
+  name: InvalidNumber
+  title: Invalid number or duration
+  at: the start of the number
+
+GDX1004:
+  name: InvalidString
+  title: Invalid string
+  at: the opening quote of a string that is not closed, or the backslash of an invalid escape
+
+GDX1005:
+  name: InvalidInsertion
+  title: Invalid "$" in a string
+  at: the dollar sign, or the first character that cannot follow $[...] on its line
+
+GDX1006:
+  name: InvalidBlockLiteral
+  title: The text of a block literal is not indented far enough
+  at: the start of the line
+
+GDX1007:
+  name: InvalidCharacter
+  title: Unexpected character
+  at: the character
+
+GDX1008:
+  name: UnbalancedBracket
+  title: Unbalanced bracket
+  at: the bracket without a partner
+
+GDX1101:
+  name: UnexpectedToken
+  title: The source does not match the grammar
+  at: the first token after which no valid source can follow
+
+GDX1102:
+  name: TooDeep
+  title: The nesting is too deep
+  at: the token that exceeds the limit of the implementation
+
+GDX1201:
+  name: Repeated
+  title: A construct that can occur once occurs again
+  at: the second occurrence
+
+GDX1202:
+  name: MissingPart
+  title: A required part is missing
+  at: >-
+    the name of the construct, or its first word if it has no name; for a limit
+    without "each", the value of the limit
+
+GDX1203:
+  name: ConflictingParts
+  title: Two parts exclude each other
+  at: the name of the construct, or the part that is not allowed
+
+GDX1204:
+  name: NotStatic
+  title: A string that must be known before execution contains an interpolation
+  at: the string
+
+GDX1205:
+  name: ReservedName
+  title: A reserved word is used as a name
+  at: the word

@@ -9,8 +9,8 @@ import (
 // FuzzFormat checks that the parser does not panic, and that formatting
 // keeps the meaning of every input that parses.
 func FuzzFormat(f *testing.F) {
-	for _, e := range specExamples(f) {
-		f.Add(e.src)
+	for _, e := range syntax.SpecExamples(f) {
+		f.Add(e.Src)
 	}
 	f.Fuzz(func(t *testing.T, src string) {
 		tree, diags := syntax.Parse("spec", src)

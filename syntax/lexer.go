@@ -33,10 +33,10 @@ func newLexer(file, src string, base diag.Pos) *lexer {
 	return &lexer{file: file, src: src, end: len(src), cur: base}
 }
 
-func (lx *lexer) errorf(start, end diag.Pos, format string, args ...any) {
+func (lx *lexer) errorf(code string, start, end diag.Pos, format string, args ...any) {
 	lx.diags = append(lx.diags, diag.Diagnostic{
 		Span:    diag.Span{File: lx.file, Start: start, End: end},
-		Code:    "syntax",
+		Code:    code,
 		Message: fmt.Sprintf(format, args...),
 	})
 }
@@ -51,11 +51,11 @@ func (lx *lexer) checkText() bool {
 		lx.advance(size)
 		switch {
 		case r == utf8.RuneError && size == 1:
-			lx.errorf(at, lx.cur, "the file is not valid UTF-8 text")
+			lx.errorf(diag.InvalidText, at, lx.cur, "the file is not valid UTF-8 text")
 		case r == 0:
-			lx.errorf(at, lx.cur, "the file contains a NUL character")
+			lx.errorf(diag.InvalidText, at, lx.cur, "the file contains a NUL character")
 		case r == '\r' && lx.peek(0) != '\n':
-			lx.errorf(at, lx.cur, "a carriage return must be followed by a line feed")
+			lx.errorf(diag.InvalidText, at, lx.cur, "a carriage return must be followed by a line feed")
 		default:
 			continue
 		}
@@ -142,7 +142,7 @@ func (lx *lexer) logicalLine(l *layout) {
 		tab := lx.cur
 		lx.skipSpace()
 		if lx.eol() == 0 && !lx.atEnd() {
-			lx.errorf(tab, lx.cur, "a tab cannot be used for indentation; use spaces")
+			lx.errorf(diag.InvalidIndentation, tab, lx.cur, "a tab cannot be used for indentation; use spaces")
 		}
 	}
 	if n := lx.eol(); n > 0 || lx.atEnd() {
@@ -156,6 +156,10 @@ func (lx *lexer) logicalLine(l *layout) {
 		l.comments = append(l.comments, c)
 		lx.advance(lx.eol())
 		return
+	}
+
+	if strings.HasPrefix(lx.rest(), "|>") {
+		lx.errorf(diag.InvalidIndentation, lx.cur, lx.cur, "a pipeline stage must be indented more than the line that it continues")
 	}
 
 	doc := docComment(l, lx.cur.Line)
@@ -208,7 +212,7 @@ func (lx *lexer) settle(l *layout, col int) {
 	l.comments = nil
 	pop(col)
 	if l.top() != col {
-		lx.errorf(lx.cur, lx.cur, "the indentation does not match any enclosing block")
+		lx.errorf(diag.InvalidIndentation, lx.cur, lx.cur, "the indentation does not match any enclosing block")
 	}
 }
 
@@ -238,7 +242,7 @@ func (lx *lexer) dash(l *layout, lineStart int) int {
 	lx.skipSpace()
 	col := lx.cur.Offset - lineStart
 	if lx.atDash() {
-		lx.errorf(lx.cur, lx.cur, `write a nested list on its own lines below the "-"`)
+		lx.errorf(diag.UnexpectedToken, lx.cur, lx.cur, `write a nested list on its own lines below the "-"`)
 	}
 	if !lx.atKey() {
 		return start.Offset - lineStart
@@ -284,10 +288,14 @@ func (lx *lexer) line(key int) (blank bool) {
 	for {
 		lx.skipSpace()
 		if n := lx.eol(); n > 0 || lx.atEnd() {
+			if len(open) == 0 && lx.continued(key) {
+				lx.advance(n)
+				continue
+			}
 			if len(open) == 0 || lx.atEnd() {
 				if len(open) > 0 {
 					t := open[len(open)-1]
-					lx.errorf(t.pos, t.end, "%q is never closed", t.text)
+					lx.errorf(diag.UnbalancedBracket, t.pos, t.end, "%q is never closed", t.text)
 				}
 				lx.emit(tNewline, lx.cur)
 				lx.advance(n)
@@ -312,7 +320,7 @@ func (lx *lexer) line(key int) (blank bool) {
 			open = append(open, t)
 		case t.text == ")" || t.text == "]":
 			if len(open) == 0 || (open[len(open)-1].text == "(") != (t.text == ")") {
-				lx.errorf(t.pos, t.end, "%q has no matching opening bracket", t.text)
+				lx.errorf(diag.UnbalancedBracket, t.pos, t.end, "%q has no matching opening bracket", t.text)
 				t.kind = tIllegal
 				continue
 			}
@@ -321,11 +329,28 @@ func (lx *lexer) line(key int) (blank bool) {
 	}
 }
 
+// continued reports whether the next line with content is a pipeline stage
+// that belongs to this line: it starts with "|>" to the right of column key.
+func (lx *lexer) continued(key int) bool {
+	rest := lx.rest()
+	for {
+		i := strings.IndexByte(rest, '\n')
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+1:]
+		text := strings.TrimLeft(rest, " ")
+		if text != "" && !strings.ContainsRune("#\r\n", rune(text[0])) {
+			return strings.HasPrefix(text, "|>") && len(rest)-len(text) > key
+		}
+	}
+}
+
 func isLetter(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 func isDigit(c byte) bool  { return c >= '0' && c <= '9' }
 
 var operators = []string{
-	"==", "!=", "<=", ">=", "??",
+	"==", "!=", "<=", ">=", "??", "|>",
 	"=", "<", ">", "+", "-", "*", "/", "%", "(", ")", "[", "]", ".", ",", ":", "?",
 }
 
@@ -359,7 +384,7 @@ func (lx *lexer) token() *token {
 	case '&':
 		hint = `; write "and"`
 	case '|':
-		hint = `; write "or", or put a block marker at the end of the line`
+		hint = `; write "or" or "|>", or put a block marker at the end of the line`
 	case '!':
 		hint = `; write "not"`
 	case '{', '}':
@@ -367,7 +392,7 @@ func (lx *lexer) token() *token {
 	case ';':
 		hint = "; a statement ends at the end of the line"
 	}
-	lx.errorf(start, lx.cur, "unexpected character %q%s", r, hint)
+	lx.errorf(diag.InvalidCharacter, start, lx.cur, "unexpected character %q%s", r, hint)
 	return lx.emit(tIllegal, start)
 }
 
@@ -384,7 +409,7 @@ func (lx *lexer) number(start diag.Pos) *token {
 		for isLetter(lx.peek(0)) || isDigit(lx.peek(0)) {
 			lx.advance(1)
 		}
-		lx.errorf(start, lx.cur, format, args...)
+		lx.errorf(diag.InvalidNumber, start, lx.cur, format, args...)
 		return lx.emit(tIllegal, start)
 	}
 	if lx.peek(0) == '0' && lx.peek(1) == 'o' {
@@ -439,7 +464,7 @@ func (lx *lexer) raw(start diag.Pos) *token {
 	var b strings.Builder
 	for {
 		if lx.atEnd() || lx.eol() > 0 {
-			lx.errorf(start, lx.cur, "the string is not closed on this line; use a block literal for several lines")
+			lx.errorf(diag.InvalidString, start, lx.cur, "the string is not closed on this line; use a block literal for several lines")
 			return lx.emit(tIllegal, start)
 		}
 		if lx.peek(0) == '\'' {
@@ -476,7 +501,7 @@ func (lx *lexer) quoted(start diag.Pos) *token {
 	}
 	for lx.peek(0) != '"' {
 		if lx.atEnd() || lx.eol() > 0 {
-			lx.errorf(start, lx.cur, "the string is not closed on this line; use a block literal for several lines")
+			lx.errorf(diag.InvalidString, start, lx.cur, "the string is not closed on this line; use a block literal for several lines")
 			return lx.emit(tIllegal, start)
 		}
 		switch lx.peek(0) {
@@ -521,13 +546,13 @@ func (lx *lexer) escape(b *strings.Builder) {
 		if c == '$' {
 			hint = "; write $$ for a dollar sign"
 		}
-		lx.errorf(start, lx.cur, `unknown escape (valid: \\ \" \n \r \t \uXXXX)%s`, hint)
+		lx.errorf(diag.InvalidString, start, lx.cur, `unknown escape (valid: \\ \" \n \r \t \uXXXX)%s`, hint)
 		return
 	}
 	r, ok := lx.hex4(2)
 	if !ok {
 		lx.advance(2)
-		lx.errorf(start, lx.cur, `\u needs four hexadecimal digits`)
+		lx.errorf(diag.InvalidString, start, lx.cur, `\u needs four hexadecimal digits`)
 		return
 	}
 	lx.advance(6)
@@ -537,7 +562,7 @@ func (lx *lexer) escape(b *strings.Builder) {
 			low, _ = lx.hex4(2)
 		}
 		if r = utf16.DecodeRune(r, low); r == utf8.RuneError {
-			lx.errorf(start, lx.cur, "the Unicode escape is half of a surrogate pair")
+			lx.errorf(diag.InvalidString, start, lx.cur, "the Unicode escape is half of a surrogate pair")
 			return
 		}
 		lx.advance(6)
@@ -569,14 +594,14 @@ func (lx *lexer) interpolation() (part, bool) {
 		lx.emit(tEOF, lx.cur)
 		return part{toks: lx.toks, pos: start, end: lx.cur}, true
 	case closer == "":
-		lx.errorf(start, lx.cur, "write $$ for a dollar sign, $name or $(expression) for a value")
+		lx.errorf(diag.InvalidInsertion, start, lx.cur, "write $$ for a dollar sign, $name or $(expression) for a value")
 		return part{}, false
 	}
 
 	lx.depth++
 	defer func() { lx.depth-- }()
 	if lx.depth > maxDepth {
-		lx.errorf(start, lx.cur, "the interpolation is nested too deeply")
+		lx.errorf(diag.TooDeep, start, lx.cur, "the interpolation is nested too deeply")
 		lx.advance(lx.end)
 		return part{}, false
 	}
@@ -584,10 +609,9 @@ func (lx *lexer) interpolation() (part, bool) {
 	for depth := 1; ; {
 		lx.skipSpace()
 		if lx.atEnd() || lx.eol() > 0 {
-			lx.errorf(start, lx.cur, "the interpolation is not closed on this line")
+			lx.errorf(diag.InvalidInsertion, start, lx.cur, "the interpolation is not closed on this line")
 			return part{}, false
 		}
-		at := lx.cur
 		t := lx.token()
 		if t.isOp("(") || t.isOp("[") {
 			depth++
@@ -599,7 +623,7 @@ func (lx *lexer) interpolation() (part, bool) {
 			continue
 		}
 		if t.text != closer {
-			lx.errorf(at, lx.cur, "expected %q, found %q", closer, t.text)
+			lx.errorf(diag.InvalidInsertion, start, lx.cur, "expected %q at the end of the interpolation, found %q", closer, t.text)
 			return part{}, false
 		}
 		t.kind = tEOF
@@ -673,7 +697,7 @@ func (lx *lexer) block(marker string, key int) (blank bool) {
 		} else if spaces < margin {
 			if len(b.lines) == 0 && spaces > key {
 				at := lx.cur
-				lx.errorf(at, at, "the text of a block must be indented by %d spaces, found %d", margin, spaces)
+				lx.errorf(diag.InvalidBlockLiteral, at, at, "the text of a block must be indented by %d spaces, found %d", margin, spaces)
 				lx.advance(size)
 				continue
 			}
@@ -726,7 +750,7 @@ func (lx *lexer) blockLine(n int, interpolate bool) []part {
 		}
 		p.indent = indent
 		if lx.skipSpace(); !lx.atEnd() {
-			lx.errorf(lx.cur, lx.cur, "$[...] must be alone on its line; use $(join(...)) inside a line")
+			lx.errorf(diag.InvalidInsertion, lx.cur, lx.cur, "$[...] must be alone on its line; use $(join(...)) inside a line")
 		}
 		return []part{p}
 	}
@@ -756,7 +780,7 @@ func (lx *lexer) blockLine(n int, interpolate bool) []part {
 			return parts
 		}
 		if p.fragment {
-			lx.errorf(p.pos, p.end, "$[...] must be alone on its line; use $(join(...)) inside a line")
+			lx.errorf(diag.InvalidInsertion, p.pos, p.end, "$[...] must be alone on its line; use $(join(...)) inside a line")
 		}
 		parts = append(parts, p)
 		from = lx.cur

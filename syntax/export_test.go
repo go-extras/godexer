@@ -1,6 +1,41 @@
 package syntax
 
-import "github.com/go-extras/godexer/diag"
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/go-extras/godexer/diag"
+)
+
+// Example is a GDX example of the specification.
+type Example struct {
+	Line int
+	Src  string
+}
+
+// SpecExamples returns the GDX examples of the specification.
+func SpecExamples(t testing.TB) []Example {
+	t.Helper()
+	text, err := os.ReadFile("../spec/gdx.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []Example
+	var cur *Example
+	for i, line := range strings.Split(string(text), "\n") {
+		switch {
+		case line == "```gdx":
+			cur = &Example{Line: i + 2}
+		case line == "```" && cur != nil:
+			out = append(out, *cur)
+			cur = nil
+		case cur != nil:
+			cur.Src += line + "\n"
+		}
+	}
+	return out
+}
 
 // ParseProperties parses src as the properties of a command, a group, an
 // include, a slot or a template. The specification shows many of them

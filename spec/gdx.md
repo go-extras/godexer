@@ -5089,7 +5089,14 @@ Decimal
 
 NUM
     = "0o" OctDigit+
-    | Decimal
+    | Whole ("." Digit+)?
+
+Whole
+    = "0"
+    | NonZero Digit*
+
+NonZero
+    = "1"…"9"
 
 DUR
     = (Decimal DurationUnit)+
@@ -5167,6 +5174,8 @@ LF
 ## 33.12. Contextual token classes
 
 The following classes are subsets of `ID`. Exclusions apply in the indicated grammar position.
+
+`ROOT` and `TID` also exclude every word that `VAR` excludes.
 
 ### `ROOT`
 
@@ -5325,6 +5334,14 @@ values:
             enabled: true
 ```
 
+Further rules:
+
+- A pipeline stage continues a line when it is indented more than the property name or the statement that it continues. Blank lines and comment lines may stand between stages. A line that starts with `|>` in any other position is an error.
+- A decimal integer with a leading zero, such as `0644`, is an error. It means 420 in some languages and 644 in others. The octal form is `0o644`.
+- An interpolation must be closed on the line where it starts, also inside a block literal. A value that needs several lines belongs in `values`.
+- A comment on its own line belongs to the innermost block that it is indented for.
+- A source file cannot contain a NUL character, or a carriage return that is not followed by a line feed.
+
 ## 33.15. Semantic cardinality constraints
 
 | Construct | Constraint |
@@ -5339,9 +5356,12 @@ values:
 | Invocation | Every input is bound at most once explicitly |
 | Group | Exactly one `steps` block |
 | Repeated operation | Exactly one `each` |
+| Single operation | `concurrency` and `maxFailures` require `each` |
 | Collection | Exactly one `each` and one `item` |
 | Binding | At most one `forward` |
-| Include | No explicit fills |
+| Declared name | Not a word that `VAR` excludes |
+| Path | No interpolation, except in the name of a group |
+| Include and direct invocation | No explicit fills |
 | Embed | At least one explicit fill |
 | Slot | At most one default implementation |
 | Slot | Optional and default implementations are mutually exclusive |

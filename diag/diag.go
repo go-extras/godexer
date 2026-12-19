@@ -70,7 +70,7 @@ type Related struct {
 type Diagnostic struct {
 	Severity    Severity
 	Span        Span
-	Code        string // stable identifier, for example "undefined-name"
+	Code        string // one of the constants in this package
 	Message     string
 	Suggestions []Suggestion
 	Related     []Related

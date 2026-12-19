@@ -70,12 +70,12 @@ func (f *formatter) token(t *token) {
 		f.start(f.top())
 		f.key = f.top()
 	case f.prev.kind == tComment || t.pos.Line > f.prev.end.Line:
-		// A line break inside brackets.
+		// A line break inside brackets or before a pipeline stage.
 		f.b.WriteByte('\n')
 		if t.pos.Line > f.prev.end.Line+1 {
 			f.b.WriteByte('\n')
 		}
-		col := f.top()
+		col := f.key + indentWidth
 		if n := len(f.open); n > 0 {
 			col = f.open[n-1]
 			if !t.isOp(")") && !t.isOp("]") {

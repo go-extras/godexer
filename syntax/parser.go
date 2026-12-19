@@ -64,17 +64,19 @@ func parseFragment[T any](name, src string, base diag.Pos, fn func(*parser) T) (
 }
 
 type parser struct {
-	name  string
-	toks  []*token // without comments
-	pos   int
-	tok   *token
-	depth int // open tIndent
-	nest  int // recursion
-	diags diag.List
+	source string   // name of the file
+	toks   []*token // without comments
+	pos    int
+	tok    *token
+	depth  int // open tIndent
+	nest   int // recursion
+	diags  diag.List
+
+	hasPrimary bool
 }
 
-func newParser(name string, all []*token) *parser {
-	p := &parser{name: name}
+func newParser(source string, all []*token) *parser {
+	p := &parser{source: source}
 	for _, t := range all {
 		if t.kind != tComment {
 			p.toks = append(p.toks, t)
@@ -97,17 +99,20 @@ func (p *parser) result(lexical diag.List) diag.List {
 // bailout ends the current statement after an error.
 type bailout struct{}
 
-func (p *parser) reportf(r Range, format string, args ...any) {
+func (p *parser) reportf(code string, r Range, format string, args ...any) {
 	p.diags = append(p.diags, diag.Diagnostic{
-		Span:    diag.Span{File: p.name, Start: r.Start, End: r.End},
-		Code:    "syntax",
+		Span:    diag.Span{File: p.source, Start: r.Start, End: r.End},
+		Code:    code,
 		Message: fmt.Sprintf(format, args...),
 	})
 }
 
-func (p *parser) failf(format string, args ...any) {
+// failf reports that the current token does not fit the grammar.
+func (p *parser) failf(format string, args ...any) { p.failAsf(diag.UnexpectedToken, format, args...) }
+
+func (p *parser) failAsf(code, format string, args ...any) {
 	if p.tok.kind != tIllegal { // the lexer reported it
-		p.reportf(Range{p.tok.pos, p.tok.end}, format, args...)
+		p.reportf(code, Range{p.tok.pos, p.tok.end}, format, args...)
 	}
 	panic(bailout{})
 }
@@ -202,7 +207,7 @@ func (p *parser) try(fn func()) (ok bool) {
 
 func (p *parser) enter() {
 	if p.nest++; p.nest > maxDepth {
-		p.failf("the nesting is too deep")
+		p.failAsf(diag.TooDeep, "the nesting is too deep")
 	}
 }
 
@@ -236,20 +241,25 @@ func (p *parser) newline() {
 	}
 	p.next()
 	if p.tok.kind == tIndent {
-		p.failf("this line is indented, but the line above does not open a block")
+		p.failAsf(diag.InvalidIndentation, "this line is indented, but the line above does not open a block")
 	}
 }
 
-// ident parses a name that is declared or referenced as a value.
-func (p *parser) ident(what string) *Ident {
-	if p.tok.kind != tWord {
-		p.unexpected(what)
-	}
-	if reserved[p.tok.text] {
+// root parses the first word of an expression, a type or an invocation.
+func (p *parser) root(what string) *Ident {
+	if p.tok.kind == tWord && reserved[p.tok.text] {
 		p.failf("expected %s, found the reserved word %q", what, p.tok.text)
 	}
-	t := p.next()
-	return &Ident{Range{t.pos, t.end}, t.text}
+	return p.label(what)
+}
+
+// name parses a name that a declaration introduces, or a reference to it.
+func (p *parser) name(what string) *Ident {
+	id := p.label(what)
+	if reserved[id.Name] {
+		p.reportf(diag.ReservedName, id.Range, "%q is a reserved word and cannot be %s", id.Name, what)
+	}
+	return id
 }
 
 // label parses a name after "." or before ":". Reserved words are allowed.
@@ -261,14 +271,16 @@ func (p *parser) label(what string) *Ident {
 	return &Ident{Range{t.pos, t.end}, t.text}
 }
 
-func (p *parser) qname(what string) *QName {
-	start := p.tok
-	q := &QName{Parts: []string{p.ident(what).Name}}
+func (p *parser) qname(what string) *QName { return p.qualify(p.name(what)) }
+
+// qualify parses the rest of a name with a namespace.
+func (p *parser) qualify(first *Ident) *QName {
+	q := &QName{Parts: []string{first.Name}}
 	for p.tok.isOp(".") {
 		p.next()
 		q.Parts = append(q.Parts, p.label("a name").Name)
 	}
-	q.Range = p.since(start)
+	q.Range = Range{first.Start, p.toks[p.pos-1].end}
 	return q
 }
 
@@ -283,7 +295,7 @@ func (p *parser) path(what string) *String {
 func (p *parser) staticPath(what string) *String {
 	s := p.path(what)
 	if _, ok := s.Plain(); !ok {
-		p.reportf(s.Range, "%s must be a plain string without interpolation", what)
+		p.reportf(diag.NotStatic, s.Range, "%s must be a plain string without interpolation", what)
 	}
 	return s
 }
@@ -306,7 +318,7 @@ func (p *parser) block(what string, line func()) {
 		p.failf("expected %s on indented lines below, found %s", what, p.tok.describe())
 	}
 	if p.peek(1).kind != tIndent {
-		p.failf("expected an indented block with %s", what)
+		p.failAsf(diag.InvalidIndentation, "expected an indented block with %s", what)
 	}
 	p.next()
 	p.next()
@@ -335,7 +347,7 @@ func (p *parser) property(name string) *token {
 // once reports a property that occurs twice.
 func (p *parser) once(seen map[string]bool, key string, t *token) {
 	if seen[key] {
-		p.reportf(Range{t.pos, t.end}, "%q is given twice", key)
+		p.reportf(diag.Repeated, Range{t.pos, t.end}, "%q is given twice", key)
 	}
 	seen[key] = true
 }
@@ -356,7 +368,7 @@ func (p *parser) unknown(what string, known ...string) {
 
 // introducers are the words that start a declaration or a structural step.
 var introducers = map[string]bool{
-	"import": true, "param": true, "params": true, "secret": true, "session": true,
+	"import": true, "extension": true, "primary": true, "param": true, "params": true, "secret": true, "session": true,
 	"type": true, "values": true, "resources": true, "sessions": true,
 	"defaults": true, "handler": true, "trait": true, "template": true, "test": true,
 	"group": true, "include": true, "embed": true, "slot": true,
@@ -364,7 +376,7 @@ var introducers = map[string]bool{
 }
 
 func (p *parser) file() *File {
-	f := &File{Name: p.name}
+	f := &File{Name: p.source}
 	for p.tok.kind != tEOF {
 		if p.tok.kind == tDedent { // only after an error
 			p.next()
@@ -377,60 +389,74 @@ func (p *parser) file() *File {
 
 func (p *parser) item(f *File) {
 	if p.tok.kind == tIndent {
-		p.failf("this line is indented, but no block is open")
+		p.failAsf(diag.InvalidIndentation, "this line is indented, but no block is open")
 	}
 	start := Range{p.tok.pos, p.tok.end}
 	text := p.tok.text
 	intro := p.introducer()
 	if f.Output != nil {
-		p.reportf(start, "the output of a scenario must be its last declaration")
+		p.reportf(diag.UnexpectedToken, start, "the output of a scenario must be its last declaration")
 	}
 	switch intro {
-	case "import":
+	case "import", "extension":
 		if len(f.Decls)+len(f.Steps) > 0 {
-			p.reportf(start, "imports must come before declarations and steps")
+			p.reportf(diag.UnexpectedToken, start, "imports and extensions must come before declarations and steps")
 		}
-		f.Imports = append(f.Imports, p.importLine())
+		path, name, r := p.link(intro)
+		if intro == "import" {
+			f.Imports = append(f.Imports, &Import{r, path, name})
+		} else {
+			f.Extensions = append(f.Extensions, &Extension{r, path, name})
+		}
 	case "output", "outputs":
 		f.Output = p.output()
-	case "", "group", "include", "embed", "slot":
+	case "", "values", "group", "include", "embed", "slot":
 		f.Steps = append(f.Steps, p.step())
 	default:
 		if len(f.Steps) > 0 {
-			p.reportf(start, "%q must come before the first step", text)
+			p.reportf(diag.UnexpectedToken, start, "%q must come before the first step or values block", text)
 		}
 		f.Decls = append(f.Decls, p.decl(intro))
 	}
 }
 
-// introducer returns the structural word at the start of a line, or "" for
-// a command. "session.open" is a command.
+// introducer returns the structural word at the start of a statement, or ""
+// for an invocation.
 func (p *parser) introducer() string {
-	if p.tok.kind == tWord && introducers[p.tok.text] && !p.peek(1).isOp(".") {
+	if p.tok.kind == tWord && introducers[p.tok.text] {
 		return p.tok.text
 	}
 	return ""
 }
 
-func (p *parser) importLine() *Import {
-	start := p.word("import")
-	d := &Import{Path: p.staticPath("a module path")}
+// link parses import "path" as name, or the same with extension.
+func (p *parser) link(intro string) (path *String, name *Ident, r Range) {
+	start := p.next()
+	what := map[string]string{"import": "a module", "extension": "an extension"}[intro]
+	path = p.staticPath("the name of " + what)
 	p.word("as")
-	d.Name = p.ident("a module name")
-	d.Range = p.since(start)
+	name = p.name("a name for " + what)
+	r = p.since(start)
 	p.newline()
-	return d
+	return path, name, r
 }
 
 func (p *parser) decl(intro string) Decl {
 	switch intro {
+	case "primary":
+		start := p.next()
+		if p.tok.isWord("secret") || p.tok.isWord("session") {
+			p.failf("only a parameter can be primary")
+		}
+		p.word("param")
+		return p.primary(p.paramLine(start), start)
 	case "param":
 		return p.param()
 	case "params":
 		return p.params()
 	case "secret", "session":
 		start := p.next()
-		d := &Need{Doc: start.doc, Session: intro == "session", Name: p.ident("a name")}
+		d := &Need{Doc: start.doc, Session: intro == "session", Name: p.name("a name")}
 		p.op(":")
 		d.Type = p.typ()
 		d.Range = p.since(start)
@@ -438,8 +464,6 @@ func (p *parser) decl(intro string) Decl {
 		return d
 	case "type":
 		return p.typeDecl()
-	case "values":
-		return p.values()
 	case "resources":
 		return p.resources()
 	case "sessions":
@@ -462,7 +486,7 @@ func (p *parser) param() *Param {
 }
 
 func (p *parser) paramLine(start *token) *Param {
-	d := &Param{Doc: start.doc, Name: p.ident("a parameter name")}
+	d := &Param{Doc: start.doc, Name: p.name("a parameter name")}
 	if p.tok.isOp("?") {
 		p.failf("a parameter cannot be optional; give it a default, for example %s: string? = null", d.Name.Name)
 	}
@@ -476,12 +500,31 @@ func (p *parser) paramLine(start *token) *Param {
 	return d
 }
 
+// primary marks a parameter that the argument after the name of the scenario
+// binds. A scenario has at most one.
+func (p *parser) primary(d *Param, start *token) *Param {
+	d.Primary = true
+	if p.hasPrimary {
+		p.reportf(diag.Repeated, Range{start.pos, start.end}, "a scenario has at most one primary parameter")
+	}
+	p.hasPrimary = true
+	return d
+}
+
 func (p *parser) params() *Params {
 	start := p.word("params")
 	d := &Params{}
 	p.openBlock("parameters", func() {
 		if p.tok.isWord("embed") && !p.peek(1).isOp(":") {
-			d.Entries = append(d.Entries, p.embedLine())
+			start := p.next()
+			name := p.qname("a contract")
+			d.Entries = append(d.Entries, &Embed{p.since(start), &Type{Range: name.Range, Name: name}})
+			p.newline()
+			return
+		}
+		if start := p.tok; start.isWord("primary") && !p.peek(1).isOp(":") {
+			p.next()
+			d.Entries = append(d.Entries, p.primary(p.paramLine(start), start))
 			return
 		}
 		d.Entries = append(d.Entries, p.paramLine(p.tok))
@@ -500,13 +543,10 @@ func (p *parser) embedLine() *Embed {
 
 func (p *parser) typeDecl() *TypeDecl {
 	start := p.word("type")
-	d := &TypeDecl{Doc: start.doc, Name: p.ident("a type name")}
+	d := &TypeDecl{Doc: start.doc, Name: p.name("a type name")}
 	if p.tok.isOp("[") {
 		p.next().tight = true
-		p.list("]", func() { d.Formals = append(d.Formals, p.ident("a type parameter")) })
-		if len(d.Formals) == 0 {
-			p.failf("expected a type parameter between the brackets")
-		}
+		d.Formals = p.names("]", "a type parameter")
 	}
 	p.op(":")
 	d.Members = p.members()
@@ -534,7 +574,7 @@ func (p *parser) members() []Node {
 		}
 		m.Range = p.since(start)
 		if m.Optional && m.Default != nil {
-			p.reportf(m.Range, "the field %q is optional and has a default; use one of the two", m.Name.Name)
+			p.reportf(diag.ConflictingParts, m.Range, "the field %q is optional and has a default; use one of the two", m.Name.Name)
 		}
 		p.newline()
 		out = append(out, m)
@@ -546,7 +586,10 @@ func (p *parser) typ() *Type {
 	p.enter()
 	defer p.leave()
 	start := p.tok
-	t := &Type{Name: p.qname("a type")}
+	if p.tok.isWord("collect") {
+		p.unexpected("a type")
+	}
+	t := &Type{Name: p.qualify(p.root("a type"))}
 	if p.tok.isOp("[") {
 		t.Args = p.typeArgs()
 	}
@@ -561,10 +604,10 @@ func (p *parser) typ() *Type {
 func (p *parser) typeArgs() []*Type {
 	var out []*Type
 	open := p.op("[")
-	p.list("]", func() { out = append(out, p.typ()) })
-	if len(out) == 0 {
-		p.failf("expected a type between the brackets")
+	if p.tok.isOp("]") {
+		p.unexpected("a type")
 	}
+	p.list("]", func() { out = append(out, p.typ()) })
 	open.tight = true
 	return out
 }
@@ -581,7 +624,7 @@ func (p *parser) resources() *Resources {
 	d := &Resources{}
 	p.openBlock("resources", func() {
 		first := p.tok
-		a := &Asset{Name: p.ident("a resource name")}
+		a := &Asset{Name: p.name("a resource name")}
 		p.op(":")
 		switch {
 		case p.tok.isWord("bytes"):
@@ -604,7 +647,7 @@ func (p *parser) sessions() *Sessions {
 	d := &Sessions{}
 	p.openBlock("sessions", func() {
 		first := p.tok
-		s := &Session{Name: p.ident("a session name")}
+		s := &Session{Name: p.name("a session name")}
 		p.op(":")
 		s.Type = p.qname("a session type")
 		s.Fields = p.fieldLines("the settings of the session")
@@ -629,7 +672,7 @@ func (p *parser) defaults() *Defaults {
 
 func (p *parser) handler() *Handler {
 	start := p.word("handler")
-	d := &Handler{Doc: start.doc, Name: p.ident("a handler name")}
+	d := &Handler{Doc: start.doc, Name: p.name("a handler name")}
 	p.op(":")
 	d.Steps = p.steps()
 	d.Range = p.since(start)
@@ -638,7 +681,7 @@ func (p *parser) handler() *Handler {
 
 func (p *parser) trait() *Trait {
 	start := p.word("trait")
-	d := &Trait{Doc: start.doc, Name: p.ident("a trait name")}
+	d := &Trait{Doc: start.doc, Name: p.name("a trait name")}
 	if p.tok.isWord("for") {
 		for more := true; more; more = p.accept(",") {
 			if len(d.For) == 0 {
@@ -652,12 +695,12 @@ func (p *parser) trait() *Trait {
 		switch {
 		case p.tok.isWord("param") && !colon:
 			d.Params = append(d.Params, p.param())
-		case p.tok.isWord("use"):
+		case p.tok.isWord("use") && !colon:
 			d.Uses = append(d.Uses, p.use())
 		case p.tok.isWord("defaults"):
 			d.Defaults = append(d.Defaults, p.defaults())
 		default:
-			d.Fields = append(d.Fields, p.field())
+			d.Fields = append(d.Fields, p.argument())
 		}
 	})
 	d.Range = p.since(start)
@@ -679,14 +722,18 @@ func (p *parser) use() *Use {
 
 func (p *parser) template() *Template {
 	start := p.word("template")
-	d := &Template{Doc: start.doc, Name: p.ident("a template name")}
+	d := &Template{Doc: start.doc, Name: p.name("a template name")}
 	if p.tok.isWord("returns") {
 		p.next()
 		d.Returns = p.typ()
 	}
 	bodies := 0
 	p.openBlock("the template", func() {
-		switch first := p.tok; {
+		first := p.tok
+		if bodies > 0 && (first.isWord("param") || first.isWord("values") || first.isWord("section")) {
+			p.failf("%q must come before the body of the template", first.text)
+		}
+		switch {
 		case first.isWord("param"):
 			d.Params = append(d.Params, p.param())
 		case first.isWord("values"):
@@ -712,16 +759,23 @@ func (p *parser) template() *Template {
 	})
 	d.Range = p.since(start)
 	if bodies != 1 {
-		p.reportf(d.Name.Range, `the template %q must have exactly one of "text", "data" and "source"`, d.Name.Name)
+		code := diag.MissingPart
+		if bodies > 1 {
+			code = diag.ConflictingParts
+		}
+		p.reportf(code, d.Name.Range, `the template %q must have exactly one of "text", "data" and "source"`, d.Name.Name)
 	}
 	return d
 }
 
 func (p *parser) section() *Section {
 	start := p.word("section")
-	d := &Section{Name: p.ident("a section name")}
+	d := &Section{Name: p.name("a section name")}
 	seen := make(map[string]bool)
 	p.openBlock("the section", func() {
+		if seen["text"] {
+			p.failf(`"text" must be the last property of a section`)
+		}
 		p.once(seen, p.tok.text, p.tok)
 		switch {
 		case p.tok.isWord("each"):
@@ -739,7 +793,7 @@ func (p *parser) section() *Section {
 	})
 	d.Range = p.since(start)
 	if !seen["text"] {
-		p.reportf(d.Name.Range, `the section %q has no "text"`, d.Name.Name)
+		p.reportf(diag.MissingPart, d.Name.Range, `the section %q has no "text"`, d.Name.Name)
 	}
 	return d
 }
@@ -749,6 +803,9 @@ func (p *parser) test() *Test {
 	d := &Test{Name: p.staticPath("a test name")}
 	seen := make(map[string]bool)
 	p.openBlock("the test", func() {
+		if seen["expect"] || seen["input"] && p.tok.isWord("template") {
+			p.failf(`the order of the properties is "template", "input", "expect"`)
+		}
 		p.once(seen, p.tok.text, p.tok)
 		switch {
 		case p.tok.isWord("template"):
@@ -766,9 +823,9 @@ func (p *parser) test() *Test {
 		}
 	})
 	d.Range = p.since(start)
-	for _, key := range []string{"template", "expect"} {
+	for _, key := range []string{"template", "input", "expect"} {
 		if !seen[key] {
-			p.reportf(d.Name.Range, "the test has no %q", key)
+			p.reportf(diag.MissingPart, d.Name.Range, "the test has no %q", key)
 		}
 	}
 	return d
@@ -792,15 +849,16 @@ func (p *parser) steps() []Step {
 
 func (p *parser) step() Step {
 	switch intro := p.introducer(); intro {
+	case "values":
+		return p.values()
 	case "group":
 		return p.group()
 	case "include", "embed":
-		start := p.next()
-		return p.include(start, intro == "embed")
+		return p.include(intro == "embed")
 	case "slot":
 		return p.slot()
 	case "":
-		return p.command()
+		return p.direct()
 	default:
 		p.failf("%q is not allowed here; expected a step", intro)
 		return nil
@@ -812,32 +870,94 @@ func (p *parser) alias() *Ident {
 		return nil
 	}
 	p.next()
-	return p.ident("a name after \"as\"")
+	return p.name("a name after \"as\"")
 }
 
-func (p *parser) command() *Command {
+// direct parses an invocation that starts with the name of its target.
+func (p *parser) direct() *Invoke {
 	start := p.tok
 	if start.kind == tWord && p.peek(1).isOp("=") {
+		p.next()
 		p.failf("there is no assignment; name a result with \"command as %s\" or declare a value under \"values:\"", start.text)
 	}
-	s := &Command{Name: p.qname("a step")}
+	if start.isWord("if") {
+		p.failf(`there is no "if" statement; write "when: condition" in the block of a step or a group`)
+	}
+	s := &Invoke{Name: p.qualify(p.root("a step"))}
 	if p.tok.kind != tNewline && !p.tok.isOp(":") && !p.tok.isWord("as") {
+		if p.tok.pos == s.Name.End {
+			p.failf("a space must separate %q from its argument", s.Name)
+		}
 		s.Primary = p.expr()
 	}
 	s.As = p.alias()
-	if p.tok.isOp(":") {
-		seen := make(map[string]bool)
-		p.openBlock("the properties of the command", func() {
-			if !p.common(&s.Common, seen, "when", "use", "policy", "notify", "on", "always", "args", "output") {
-				s.Fields = append(s.Fields, p.field())
-			}
-		})
-		s.Range = p.since(start)
-		return s
-	}
-	s.Range = p.since(start)
-	p.newline()
+	p.tail(s, start)
 	return s
+}
+
+// include parses include target or embed target.
+func (p *parser) include(embed bool) *Invoke {
+	start := p.next()
+	s := &Invoke{Form: Include}
+	if embed {
+		s.Form = EmbedFill
+	}
+	target := p.tok
+	p.target(s)
+	s.As = p.alias()
+	p.tail(s, start)
+	if embed && len(s.Fills) == 0 {
+		p.reportf(diag.MissingPart, Range{target.pos, target.end},
+			`"embed" needs at least one "fill"; use "include" to run a scenario as it is`)
+	}
+	return s
+}
+
+// target parses the name or the path of a scenario.
+func (p *parser) target(s *Invoke) {
+	if p.tok.kind != tWord {
+		s.Path = p.staticPath("a scenario path")
+		return
+	}
+	name := p.name("a scenario")
+	s.Name = &QName{name.Range, []string{name.Name}}
+}
+
+// tail parses the properties of an invocation.
+func (p *parser) tail(s *Invoke, start *token) {
+	if !p.tok.isOp(":") {
+		s.Range = p.since(start)
+		p.newline()
+		return
+	}
+	seen := make(map[string]bool)
+	p.openBlock("arguments or properties", func() {
+		first := p.tok
+		clause := !p.peek(1).isOp(":")
+		switch {
+		case p.common(&s.Common, seen, "each", "concurrency", "maxFailures", "when", "use", "policy", "notify",
+			"using", "on", "always", "args", "output"):
+		case first.isWord("forward") && clause:
+			p.once(seen, "forward", first)
+			s.Forward = p.forward()
+		case first.isWord("fill") && clause:
+			if s.Form != EmbedFill {
+				p.reportf(diag.ConflictingParts, Range{first.pos, first.end}, `only "embed" can fill slots`)
+			}
+			s.Fills = append(s.Fills, p.fill())
+		default:
+			s.Fields = append(s.Fields, p.argument())
+		}
+	})
+	s.Range = p.since(start)
+	if s.Each == nil {
+		for _, x := range []Expr{s.Concurrency, s.MaxFailures} {
+			if x != nil {
+				r := x.Position()
+				p.reportf(diag.MissingPart, r, `a limit on repetitions needs "each"`)
+			}
+		}
+	}
 }
 
 // common parses a property that steps share, if the kind of step allows it.
@@ -852,29 +972,40 @@ func (p *parser) common(c *Common, seen map[string]bool, allowed ...string) bool
 	if !slices.Contains(allowed, key) {
 		return false
 	}
+	if key == "use" || key == "on" {
+		if p.peek(1).isOp(":") { // an argument with the same name
+			return false
+		}
+	}
 	if key != "use" {
 		p.once(seen, key, p.tok)
 	}
 	switch key {
+	case "each":
+		c.Each = p.each()
+	case "concurrency":
+		c.Concurrency = p.exprProperty(key)
+	case "maxFailures":
+		c.MaxFailures = p.exprProperty(key)
 	case "when":
-		c.When = p.exprProperty("when")
+		c.When = p.exprProperty(key)
 	case "use":
-		if p.peek(1).isOp(":") {
-			p.failf(`write "use name" to apply a trait; an argument named "use" belongs in "args"`)
-		}
 		c.Uses = append(c.Uses, p.use())
 	case "policy":
 		p.next()
 		c.Policy = p.fields("policies")
 	case "notify":
 		c.Notify = p.notify()
+	case "using":
+		p.next()
+		c.Using = p.fields("secrets and sessions")
 	case "on":
 		p.next()
 		p.word("failure")
 		p.op(":")
 		c.OnFailure = p.steps()
 	case "always":
-		p.property("always")
+		p.property(key)
 		c.Always = p.steps()
 	case "args":
 		p.next()
@@ -891,7 +1022,7 @@ func (p *parser) notify() []*Ident {
 	if p.accept("[") {
 		out = p.names("]", "a handler name")
 	} else {
-		out = append(out, p.ident("a handler name"))
+		out = append(out, p.name("a handler name"))
 	}
 	p.newline()
 	return out
@@ -899,10 +1030,10 @@ func (p *parser) notify() []*Ident {
 
 func (p *parser) names(closer, what string) []*Ident {
 	var out []*Ident
-	p.list(closer, func() { out = append(out, p.ident(what)) })
-	if len(out) == 0 {
-		p.failf("expected %s between the brackets", what)
+	if p.tok.isOp(closer) {
+		p.unexpected(what)
 	}
+	p.list(closer, func() { out = append(out, p.name(what)) })
 	return out
 }
 
@@ -926,9 +1057,9 @@ func (p *parser) output() *Output {
 
 func (p *parser) each() *Each {
 	start := p.property("each")
-	e := &Each{Value: p.ident("a name for the element")}
+	e := &Each{Value: p.name("a name for the element")}
 	if p.accept(",") {
-		e.Key, e.Value = e.Value, p.ident("a name for the element")
+		e.Key, e.Value = e.Value, p.name("a name for the element")
 	}
 	p.word("in")
 	e.In = p.expr()
@@ -944,24 +1075,15 @@ func (p *parser) group() *Group {
 	s.As = p.alias()
 	seen := make(map[string]bool)
 	p.openBlock("the group", func() {
-		if p.common(&s.Common, seen, "when", "use", "on", "always", "output") {
+		if p.common(&s.Common, seen, "each", "concurrency", "maxFailures", "when", "use", "on", "always", "output") {
 			return
 		}
 		first := p.tok
 		switch {
-		case first.isWord("each"):
-			p.once(seen, "each", first)
-			s.Each = p.each()
 		case first.isWord("steps"):
 			p.once(seen, "steps", first)
 			p.property("steps")
 			s.Steps = p.steps()
-		case first.isWord("concurrency"):
-			p.once(seen, "concurrency", first)
-			s.Concurrency = p.exprProperty("concurrency")
-		case first.isWord("maxFailures"):
-			p.once(seen, "maxFailures", first)
-			s.MaxFailures = p.exprProperty("maxFailures")
 		case first.isWord("defaults"):
 			s.Defaults = append(s.Defaults, p.defaults())
 		case first.isWord("values"):
@@ -977,63 +1099,9 @@ func (p *parser) group() *Group {
 	})
 	s.Range = p.since(start)
 	if !seen["steps"] {
-		p.reportf(s.Name.Range, `the group has no "steps"`)
+		p.reportf(diag.MissingPart, s.Name.Range, `the group has no "steps"`)
 	}
 	return s
-}
-
-func (p *parser) ref() *Ref {
-	start := p.tok
-	r := &Ref{}
-	if p.tok.kind == tWord {
-		r.Name = p.qname("a scenario")
-	} else {
-		r.Path = p.staticPath("a scenario path")
-	}
-	r.Range = p.since(start)
-	return r
-}
-
-// include parses an invocation after its first word.
-func (p *parser) include(start *token, embed bool) *Include {
-	s := &Include{Embed: embed, Target: p.ref()}
-	s.As = p.alias()
-	p.binding(s, start)
-	if embed && len(s.Fills) == 0 {
-		p.reportf(s.Target.Range, `"embed" needs at least one "fill"; use "include" to run a scenario as it is`)
-	}
-	return s
-}
-
-func (p *parser) binding(s *Include, start *token) {
-	if !p.tok.isOp(":") {
-		s.Range = p.since(start)
-		p.newline()
-		return
-	}
-	seen := make(map[string]bool)
-	p.openBlock("arguments", func() {
-		first := p.tok
-		colon := p.peek(1).isOp(":")
-		switch {
-		case p.common(&s.Common, seen, "when", "policy", "notify", "on", "always", "args"):
-		case first.isWord("forward") && !colon:
-			p.once(seen, "forward", first)
-			s.Forward = p.forward()
-		case first.isWord("using"):
-			p.once(seen, "using", first)
-			p.next()
-			s.Using = p.fields("secrets and sessions")
-		case first.isWord("fill") && !colon:
-			if !s.Embed {
-				p.reportf(Range{first.pos, first.end}, `only "embed" can fill slots`)
-			}
-			s.Fills = append(s.Fills, p.fill())
-		default:
-			s.Fields = append(s.Fields, p.field())
-		}
-	})
-	s.Range = p.since(start)
 }
 
 func (p *parser) forward() *Forward {
@@ -1056,11 +1124,12 @@ func (p *parser) forward() *Forward {
 
 func (p *parser) fill() *Fill {
 	start := p.word("fill")
-	f := &Fill{Slot: p.ident("a slot name")}
+	f := &Fill{Slot: p.name("a slot name")}
 	if p.tok.isWord("with") {
 		first := p.next()
-		f.With = &Include{Target: p.ref()}
-		p.binding(f.With, first)
+		f.With = &Invoke{Form: Include}
+		p.target(f.With)
+		p.tail(f.With, first)
 	} else {
 		f.As = p.alias()
 		p.op(":")
@@ -1087,7 +1156,7 @@ func (p *parser) implementation() (steps []Step, out *Output) {
 
 func (p *parser) slot() *Slot {
 	start := p.word("slot")
-	s := &Slot{Name: p.ident("a slot name")}
+	s := &Slot{Name: p.name("a slot name")}
 	s.As = p.alias()
 	if !p.tok.isOp(":") {
 		s.Range = p.since(start)
@@ -1098,11 +1167,7 @@ func (p *parser) slot() *Slot {
 	p.openBlock("the slot", func() {
 		first := p.tok
 		switch {
-		case p.common(&s.Common, seen, "when", "args"):
-		case first.isWord("using"):
-			p.once(seen, "using", first)
-			p.next()
-			s.Using = p.fields("secrets and sessions")
+		case p.common(&s.Common, seen, "when", "using", "args"):
 		case first.isWord("returns"):
 			p.once(seen, "returns", first)
 			p.property("returns")
@@ -1119,12 +1184,12 @@ func (p *parser) slot() *Slot {
 			s.Optional = true
 			p.newline()
 		default:
-			s.Fields = append(s.Fields, p.field())
+			s.Fields = append(s.Fields, p.argument())
 		}
 	})
 	s.Range = p.since(start)
 	if s.Optional && s.HasDefault {
-		p.reportf(s.Name.Range, "the slot %q is optional and has a default; use one of the two", s.Name.Name)
+		p.reportf(diag.ConflictingParts, s.Name.Range, "the slot %q is optional and has a default; use one of the two", s.Name.Name)
 	}
 	return s
 }
@@ -1144,6 +1209,14 @@ func (p *parser) fieldLines(what string) []*Field {
 	return out
 }
 
+// argument parses a property of a step or a trait. Its name is not quoted.
+func (p *parser) argument() *Field {
+	if p.tok.kind != tWord {
+		p.unexpected("the name of a property")
+	}
+	return p.field()
+}
+
 func (p *parser) field() *Field {
 	start := p.tok
 	f := &Field{}
@@ -1153,7 +1226,7 @@ func (p *parser) field() *Field {
 	case tString, tRaw:
 		key, ok := p.str().Plain()
 		if !ok {
-			p.reportf(Range{start.pos, start.end}, "a key cannot contain an interpolation")
+			p.reportf(diag.NotStatic, Range{start.pos, start.end}, "a key cannot contain an interpolation")
 		}
 		f.Key = key
 	default:
@@ -1175,6 +1248,10 @@ func (p *parser) value() Value {
 	switch {
 	case p.tok.kind == tNewline:
 		return p.nested()
+	case p.tok.kind == tBlock:
+		s := p.str()
+		p.newline()
+		return s
 	case p.tok.isWord("collect") && p.peek(1).kind == tNewline && p.peek(2).kind == tIndent:
 		return p.collect()
 	}
@@ -1188,7 +1265,7 @@ func (p *parser) value() Value {
 
 func (p *parser) nested() Value {
 	if p.peek(1).kind != tIndent {
-		p.failf("expected a value")
+		p.failAsf(diag.InvalidIndentation, "expected a value")
 	}
 	start := p.peek(2)
 	if start.kind != tDash {
@@ -1227,7 +1304,7 @@ func (p *parser) construct() Value {
 	p.block("fields", func() {
 		if p.tok.isWord("forward") && !p.peek(1).isOp(":") {
 			if c.Forward != nil {
-				p.failf(`"forward" is given twice`)
+				p.failAsf(diag.Repeated, `"forward" is given twice`)
 			}
 			c.Forward = p.forward()
 			return
@@ -1261,7 +1338,7 @@ func (p *parser) collect() *Collect {
 	c.Range = p.since(start)
 	for _, key := range []string{"each", "item"} {
 		if !seen[key] {
-			p.reportf(Range{start.pos, start.end}, `"collect" has no %q`, key)
+			p.reportf(diag.MissingPart, Range{start.pos, start.end}, `"collect" has no %q`, key)
 		}
 	}
 	return c
@@ -1270,7 +1347,34 @@ func (p *parser) collect() *Collect {
 // ---------------------------------------------------------------------------
 // Expressions
 
+// expr parses a whole expression: a conditional and the pipeline after it.
 func (p *parser) expr() Expr {
+	start := p.tok
+	x := p.conditional()
+	for p.accept("|>") {
+		pipe := &Pipe{X: x, Call: p.stage()}
+		pipe.Range = p.since(start)
+		x = pipe
+	}
+	return x
+}
+
+// stage parses a function with optional arguments.
+func (p *parser) stage() *Call {
+	start := p.tok
+	c := &Call{Func: p.qualify(p.root("a function"))}
+	if p.tok.isOp("[") {
+		c.Types = p.typeArgs()
+	}
+	if p.tok.isOp("(") {
+		p.next().tight = true
+		p.arguments(c)
+	}
+	c.Range = p.since(start)
+	return c
+}
+
+func (p *parser) conditional() Expr {
 	p.enter()
 	defer p.leave()
 	start := p.tok
@@ -1281,7 +1385,7 @@ func (p *parser) expr() Expr {
 	p.next()
 	c := &Cond{Then: x, If: p.coalesce()}
 	p.word("else")
-	c.Else = p.expr()
+	c.Else = p.conditional()
 	c.Range = p.since(start)
 	return c
 }
@@ -1333,8 +1437,12 @@ func (p *parser) compareOp() string {
 	if p.tok.isWord("in") {
 		return "in"
 	}
-	if p.tok.isWord("not") && p.peek(1).isWord("in") {
-		return "not in"
+	if p.tok.isWord("not") {
+		if p.peek(1).isWord("in") {
+			return "not in"
+		}
+		p.next()
+		p.unexpected(`"in" after "not"`)
 	}
 	return ""
 }
@@ -1448,7 +1556,7 @@ func (p *parser) atom() Expr {
 	case tDuration:
 		p.next()
 		return &Lit{r, DurationLit, t.text}
-	case tString, tRaw, tBlock:
+	case tString, tRaw:
 		return p.str()
 	case tWord:
 		switch t.text {
@@ -1462,7 +1570,7 @@ func (p *parser) atom() Expr {
 		if c := p.call(); c != nil {
 			return c
 		}
-		return p.ident("a value")
+		return p.root("a value")
 	}
 	switch {
 	case t.isOp("("):
@@ -1490,7 +1598,7 @@ func (p *parser) call() Expr {
 	start := p.tok
 	c := &Call{}
 	ok := p.try(func() {
-		c.Func = p.qname("a function")
+		c.Func = p.qualify(p.root("a function"))
 		if p.tok.isOp("[") {
 			c.Types = p.typeArgs()
 		}
@@ -1499,6 +1607,13 @@ func (p *parser) call() Expr {
 	if !ok {
 		return nil
 	}
+	p.arguments(c)
+	c.Range = p.since(start)
+	return c
+}
+
+// arguments parses the arguments of a call after the opening parenthesis.
+func (p *parser) arguments(c *Call) {
 	named := false
 	p.list(")", func() {
 		first := p.tok
@@ -1508,14 +1623,12 @@ func (p *parser) call() Expr {
 			p.next()
 			named = true
 		} else if named {
-			p.failf("a positional argument cannot follow a named argument")
+			p.reportf(diag.ConflictingParts, Range{first.pos, first.end}, "a positional argument cannot follow a named argument")
 		}
 		a.Value = p.expr()
 		a.Range = p.since(first)
 		c.Args = append(c.Args, a)
 	})
-	c.Range = p.since(start)
-	return c
 }
 
 // str converts a string token. The expressions inside were scanned by the
@@ -1529,7 +1642,7 @@ func (p *parser) str() *String {
 			continue
 		}
 		p.enter()
-		sub := newParser(p.name, part.toks)
+		sub := newParser(p.source, part.toks)
 		sub.nest = p.nest
 		var x Expr
 		sub.guard(func() {
