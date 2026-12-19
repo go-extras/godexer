@@ -44,6 +44,7 @@ func TestTestCmd(t *testing.T) {
 		out    string
 		errOut string
 		code   int
+		noFile bool
 	}{
 		{
 			name: "pass", source: template + passing,
@@ -69,6 +70,14 @@ func TestTestCmd(t *testing.T) {
 		},
 		{name: "scenario with errors", source: "message text\n", code: shared.ExitScenario},
 		{name: "other file", file: "t.yaml", source: "commands: []\n", code: shared.ExitArguments},
+		{name: "unknown flag", source: template + passing, args: []string{"--nope"}, code: shared.ExitArguments},
+		{name: "no file", noFile: true, code: shared.ExitArguments},
+		{
+			name: "line break at the end", code: shared.ExitFailed,
+			source: template + "test \"Wrong\":\n    template: greeting\n    input:\n        name: \"Ben\\nX\"\n    expect: f|\n        Hello, Ben\n        X!\n",
+			errOut: "FAIL t.gdx:12:6: Wrong\n  got:\n    \"Hello, Ben\\nX!\"\n  want:\n    \"Hello, Ben\\nX!\\n\"\n",
+			out:    "0 passed, 1 failed\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,13 +86,17 @@ func TestTestCmd(t *testing.T) {
 			if tt.file == "" {
 				tt.file = "t.gdx"
 			}
-			c.Assert(os.WriteFile(filepath.Clean(tt.file), []byte(tt.source), 0o600), qt.IsNil)
+			args := tt.args
+			if !tt.noFile {
+				c.Assert(os.WriteFile(filepath.Clean(tt.file), []byte(tt.source), 0o600), qt.IsNil)
+				args = append(args, tt.file)
+			}
 			cmd := testcmd.New(&shared.Context{}).Cmd()
 			var out, errOut bytes.Buffer
 			cmd.SetOut(&out)
 			cmd.SetErr(&errOut)
 			cmd.SilenceErrors, cmd.SilenceUsage = true, true // as the root command does
-			cmd.SetArgs(append(tt.args, tt.file))
+			cmd.SetArgs(args)
 			err := cmd.Execute()
 			code := 0
 			if exit, ok := errors.AsType[*shared.ExitError](err); ok {

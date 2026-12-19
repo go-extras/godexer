@@ -4199,7 +4199,7 @@ test "Basic greeting":
 
 Template tests compare exact text or typed data.
 
-`input` is a block with the parameters of the template by name. Another value is the error `GDX2301`, at the value. A parameter with a default can be left out. `expect` has the type of the result as its expected type. Both can use `resources`, and like a template they do not see the names of the module.
+`input` is a block with the parameters of the template by name. Another value is the error `GDX2301`, at the value. A parameter with a default can be left out, and so can `input` if every parameter has a default. A required parameter that is not given is the error `GDX2203`, at the name of the template. `expect` has the type of the result as its expected type. Both can use `resources`, and like a template they do not see the names of the module.
 
 The result and the expected value are compared as `==` compares them. A test whose template or expected value cannot be evaluated has failed.
 
@@ -6131,7 +6131,7 @@ Separator
 TestDecl
     = "test" Path ":" NL IN
       "template" ":" QName NL
-      "input" ":" Value
+      ( "input" ":" Value )?
       "expect" ":" Value
       OUT
 ```

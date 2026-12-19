@@ -202,7 +202,7 @@ The scenario of an evaluation case uses no operation. It declares parameters and
 | `name`, `source`, `files` | As above |
 | `args` | The arguments, a record in the notation of portability.md, section 16 |
 | `output` | The expected output, in the same notation; or |
-| `error` | `code` and `at` of the evaluation error |
+| `error` | `code` and `at` of the evaluation error, and `file` if it is not `main.gdx` |
 
 A case can have several files: modules, external templates and resources.
 

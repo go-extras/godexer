@@ -552,6 +552,7 @@ cases:
   - name: expected value of a test that needs the type of the result
     source: |
       template none returns list[int]:
+          param unused: int
           data: []
 
       test "a":
@@ -561,7 +562,42 @@ cases:
               unused: 1
 
           expect: []
-    error: {code: GDX2202, at: "8:9"}
+    ok: true
+  - name: test without input
+    source: |
+      template greeting:
+          param name: string = "you"
+          text: "Hello, $name"
+
+      test "default":
+          template: greeting
+          expect: "Hello, you"
+    ok: true
+  - name: test without input of a required parameter
+    source: |
+      template greeting:
+          param name: string
+          text: "Hello, $name"
+
+      test "default":
+          template: greeting
+          expect: "Hello"
+    error: {code: GDX2203, at: "6:15"}
+  - name: name of a template with three parts
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        template greeting:
+            text: "Hello"
+
+        test "a":
+            template: lib.greeting.extra
+            expect: "Hello"
+      lib.gdx: |
+        template greeting:
+            text: "Hi"
+    error: {code: GDX2001, at: "7:28"}
   - name: byte order mark in a template file
     files:
       main.gdx: |

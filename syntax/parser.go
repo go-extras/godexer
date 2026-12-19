@@ -907,7 +907,7 @@ func (p *parser) test() *Test {
 		}
 	})
 	d.Range = p.since(start)
-	for _, key := range []string{"template", "input", "expect"} {
+	for _, key := range []string{"template", "expect"} {
 		if !seen[key] {
 			p.reportf(diag.MissingPart, d.Name.Range, "the test has no %q", key)
 		}

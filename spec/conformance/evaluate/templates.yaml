@@ -159,6 +159,25 @@ cases:
 
       output: render(hosts, ["a", "b"])
     output: "# hosts\nHost a\n    User deploy\n\nHost b\n    User deploy\n"
+  - name: separator that reads a later value
+    source: |
+      template hosts:
+          param names: list[string]
+
+          section hosts:
+              each: n in names
+              separator: joiner + "!"
+              text: n
+
+          values:
+              joiner: "-"
+
+          text: f|
+              $[hosts]
+              $joiner
+
+      output: render(hosts, ["a", "b"])
+    output: "a-!b\n-\n"
   - name: values and sections of a template in any order
     source: |
       template config:

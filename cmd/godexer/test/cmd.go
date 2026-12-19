@@ -31,9 +31,17 @@ func New(*shared.Context) *Command {
 and compares the result with the expected one. No operation is performed.
 
 The exit code is 1 if a test fails, and 3 if a file has errors.`,
-		Args: cobra.MinimumNArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
+				return shared.NewExitError(shared.ExitArguments, err)
+			}
+			return nil
+		},
 		RunE: c.run,
 	}
+	c.cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return shared.NewExitError(shared.ExitArguments, err)
+	})
 	f := c.cmd.Flags()
 	shared.AddProjectRoot(f, &c.projectRoot)
 	f.BoolVarP(&c.verbose, "verbose", "v", false, "Also list the tests that pass")
@@ -91,7 +99,11 @@ func check(s *shared.Scenario, t *ir.Test) string {
 		return ""
 	}
 	typ := t.Got.Base().Type
-	return "  got:\n" + indent(show(values[0], typ)) + "  want:\n" + indent(show(values[1], typ))
+	got, want := indent(show(values[0], typ)), indent(show(values[1], typ))
+	if got == want { // texts that differ in a line break at the end
+		got, want = indent(rt.JSON(values[0], typ)), indent(rt.JSON(values[1], typ))
+	}
+	return "  got:\n" + got + "  want:\n" + want
 }
 
 func show(v any, typ types.Type) string {

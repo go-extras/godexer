@@ -184,7 +184,9 @@ func (c *checker) section(s *syntax.Section, b *binding, let *ir.Let) {
 		return
 	}
 	b.separator = &ir.Var{Name: s.Name.Name, Type: stringType, Span: c.span(s.Separator.Position())}
-	let.Vars, let.Values = append(let.Vars, b.separator), append(let.Values, c.property(s.Separator, stringType))
+	// The separator is checked first: a value that it reads joins let.
+	separator := c.property(s.Separator, stringType)
+	let.Vars, let.Values = append(let.Vars, b.separator), append(let.Values, separator)
 }
 
 // optionalText is the value of a section without "each": a list with one
@@ -235,7 +237,7 @@ func (c *checker) fragment(p *syntax.StringPart) (ir.Expr, bool) {
 // of the parts of the name.
 func (c *checker) findTemplate(parts []string, at []syntax.Range) *template {
 	owner, name := c, parts[len(parts)-1]
-	if len(parts) == 2 {
+	if len(parts) > 1 {
 		if c.foreign[parts[0]] {
 			return nil
 		}
@@ -245,6 +247,10 @@ func (c *checker) findTemplate(parts []string, at []syntax.Range) *template {
 			return nil
 		}
 		owner = m.checker
+		if len(parts) > 2 {
+			c.reportf(diag.UnknownName, at[2], "a template has no parts")
+			return nil
+		}
 	}
 	t := owner.templates[name]
 	if t == nil {
@@ -369,7 +375,10 @@ func (c *checker) checkTests(f *syntax.File) {
 
 func (c *checker) test(node *syntax.Test, t *template) {
 	input, ok := node.Input.(*syntax.Record)
-	if !ok {
+	switch {
+	case node.Input == nil: // every parameter takes its default
+		input = &syntax.Record{}
+	case !ok:
 		c.reportf(diag.TypeMismatch, node.Input.Position(), "the input of a test is a block with the parameters of the template")
 		return
 	}
