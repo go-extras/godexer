@@ -625,3 +625,67 @@ func (m *machine) info(v any) host.Info {
 	out.Modified, _ = fields["modified"].(time.Time)
 	return out
 }
+
+// Request answers a network operation by its name (conformance/README.md).
+func (m *machine) Request(ctx context.Context, r host.Request) (host.Response, error) {
+	args := transferArgs(r.Transfer, "url")
+	switch r.Operation {
+	case "http.upload":
+		args = transferArgs(r.Transfer, "to")
+		args["path"], args["method"] = r.Upload, r.Method
+	case "http.check":
+	default:
+		args["maxBody"] = r.MaxBody
+		if r.Body != nil {
+			args["body"] = *r.Body
+		}
+	}
+	a, err := m.answer(ctx, r.Operation, args)
+	if a == nil || a.Result == nil {
+		return host.Response{}, err
+	}
+	var out host.Response
+	if code, ok := a.Result["statusCode"].(int); ok {
+		out.Status = &code
+	}
+	if headers, ok := value(m.t, a.Result["headers"]).(map[string]any); ok {
+		out.Headers = make(map[string]string)
+		for name, v := range headers {
+			out.Headers[name], _ = v.(string)
+		}
+	}
+	out.Body, _ = a.Result["body"].(string)
+	return out, err
+}
+
+// Download answers http.download.
+func (m *machine) Download(ctx context.Context, d host.Download) (bool, error) {
+	args := transferArgs(d.Transfer, "url")
+	args["to"], args["sha256"], args["permissions"] = d.To, d.SHA256, nil
+	if d.Permissions != nil {
+		args["permissions"] = int64(*d.Permissions)
+	}
+	a, err := m.answer(ctx, "http.download", args)
+	if err != nil {
+		return false, err
+	}
+	changed, _ := a.Result["changed"].(bool)
+	return changed, nil
+}
+
+// transferArgs returns the arguments of a network operation that reach the
+// machine. at is the name of the URL.
+func transferArgs(t host.Transfer, at string) map[string]any {
+	headers := make(map[string]any, len(t.Headers))
+	for name, v := range t.Headers {
+		headers[name] = v
+	}
+	out := map[string]any{
+		at: t.URL, "headers": headers, "user": t.User, "ca": t.CA, "connectTimeout": t.ConnectTimeout,
+		"redirects": int64(t.Redirects), "password": nil,
+	}
+	if t.Password != nil {
+		out["password"] = *t.Password
+	}
+	return out
+}

@@ -1,0 +1,772 @@
+# The operations of the extension godexer/http (network.md). The script
+# answers a network operation by its name, as it answers an operation of
+# host (README.md of the specification, "Conformance").
+cases:
+  # Requests (network.md, section 5)
+  - name: get returns the status, the headers and the body
+    source: |
+      http.get "https://api.example.com/v1/status" as status:
+          headers:
+              Accept: "application/json"
+
+      output:
+          code: status.statusCode
+          type: status.headers["content-type"]
+          state: json.decode[map[string]](status.body)["state"]
+          changed: status.changed
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/status", headers: {"$map": {Accept: "application/json"}}, maxBody: 1048576, redirects: 10}
+        result: {statusCode: 200, headers: {"$map": {"content-type": "application/json"}}, body: "{\"state\": \"ok\"}"}
+    status: success
+    output: {code: 200, type: "application/json", state: "ok", changed: false}
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/status"}
+  - name: post sends a body and does not know what changed
+    source: |
+      values:
+          deployment:
+              version: "1.2.0"
+
+      http.post "https://api.example.com/v1/deployments" as created:
+          body: json(deployment)
+
+          headers:
+              "Content-Type": "application/json"
+
+      output:
+          code: created.statusCode
+          changed: created.changed
+    world:
+      - machine: local
+        operation: http.post
+        args:
+          url: "https://api.example.com/v1/deployments"
+          body: "{\"version\":\"1.2.0\"}"
+          headers: {"$map": {"Content-Type": "application/json"}}
+          redirects: 0
+        result: {statusCode: 201, headers: {"$map": {}}, body: ""}
+    status: success
+    output: {code: 201, changed: null}
+    calls:
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/deployments", body: "{\"version\":\"1.2.0\"}"}
+  - name: a request that changes nothing by the word of the author
+    source: |
+      http.post "https://api.example.com/v1/search" as found:
+          body: "{\"q\": \"app\"}"
+          readOnly: true
+
+      output: found.changed
+    world:
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/search"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: "[]"}
+    status: success
+    output: false
+    calls:
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/search"}
+  - name: put and delete
+    source: |
+      http.put "https://api.example.com/v1/items/1" as put:
+          body: "one"
+
+      http.delete "https://api.example.com/v1/items/2" as deleted
+
+      http.patch "https://api.example.com/v1/items/3" as patched:
+          body: "three"
+
+      output: [put.statusCode, deleted.statusCode, patched.statusCode]
+    world:
+      - machine: local
+        operation: http.put
+        args: {url: "https://api.example.com/v1/items/1", body: "one"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+      - machine: local
+        operation: http.delete
+        args: {url: "https://api.example.com/v1/items/2"}
+        result: {statusCode: 204, headers: {"$map": {}}, body: ""}
+      - machine: local
+        operation: http.patch
+        args: {url: "https://api.example.com/v1/items/3", body: "three"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+    status: success
+    output: [200, 204, 200]
+    calls:
+      - machine: local
+        operation: http.put
+        args: {url: "https://api.example.com/v1/items/1"}
+      - machine: local
+        operation: http.delete
+        args: {url: "https://api.example.com/v1/items/2"}
+      - machine: local
+        operation: http.patch
+        args: {url: "https://api.example.com/v1/items/3"}
+  - name: a status outside 200 to 299 fails the request
+    source: |
+      http.get "https://api.example.com/v1/missing"
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/missing"}
+        result: {statusCode: 404, headers: {"$map": {}}, body: "not found"}
+    status: failed
+    error: {code: GDX5503, at: "1:1"}
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/missing"}
+  - name: the result of an unaccepted status has the answer
+    source: |
+      http.get "https://api.example.com/v1/missing" as r:
+          policy:
+              allowFail: true
+
+      output:
+          status: r.status
+          outcome: r.outcome
+          code: r.error.code if r.error != null else ""
+          statusCode: r.statusCode ?? 0
+          body: r.body ?? ""
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/missing"}
+        result: {statusCode: 404, headers: {"$map": {}}, body: "not found"}
+    status: success
+    output: {status: "failed", outcome: "completed", code: "GDX5503", statusCode: 404, body: "not found"}
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/missing"}
+  - name: expect accepts one status
+    source: |
+      http.post "https://api.example.com/v1/items" as created:
+          body: "x"
+          expect: 201
+
+      http.post "https://api.example.com/v1/items":
+          body: "y"
+          expect: 201
+    world:
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/items", body: "x"}
+        result: {statusCode: 201, headers: {"$map": {}}, body: ""}
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/items", body: "y"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+    status: failed
+    error: {code: GDX5503, at: "5:1"}
+    calls:
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/items"}
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/items"}
+  - name: failedWhen replaces the judgment of the status
+    source: |
+      http.get "https://api.example.com/v1/items/7" as item:
+          policy:
+              failedWhen: result.statusCode not in [200, 404]
+
+      output: item.statusCode == 404
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/items/7"}
+        result: {statusCode: 404, headers: {"$map": {}}, body: ""}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/items/7"}
+  - name: an answer larger than maxBody
+    source: |
+      http.get "https://api.example.com/v1/dump" as dump:
+          maxBody: 4
+
+          policy:
+              attempts: 3
+              allowFail: true
+
+      output:
+          code: dump.error.code if dump.error != null else ""
+          statusCode: dump.statusCode ?? 0
+          type: dump.headers["content-type"] if dump.headers is present else ""
+          body: dump.body is present
+          attempts: dump.attempts
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/dump", maxBody: 4}
+        result: {statusCode: 200, headers: {"$map": {"content-type": "text/plain"}}, body: "12345"}
+    status: success
+    output: {code: "GDX5008", statusCode: 200, type: "text/plain", body: false, attempts: 1}
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/dump"}
+  - name: a server that cannot be reached is tried again
+    source: |
+      http.get "http://localhost:8080/ready" as ready:
+          policy:
+              attempts: 3
+              delay: 2s
+
+      output: ready.attempts
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "http://localhost:8080/ready"}
+        failure: {code: GDX5501}
+      - machine: local
+        operation: http.get
+        args: {url: "http://localhost:8080/ready"}
+        failure: {code: GDX5501}
+      - machine: local
+        operation: http.get
+        args: {url: "http://localhost:8080/ready"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+    status: success
+    output: 3
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "http://localhost:8080/ready"}
+      - wait: {"$duration": "2s"}
+      - machine: local
+        operation: http.get
+        args: {url: "http://localhost:8080/ready"}
+      - wait: {"$duration": "2s"}
+      - machine: local
+        operation: http.get
+        args: {url: "http://localhost:8080/ready"}
+  - name: a server that cannot be reached did not start the request
+    source: |
+      http.post "http://localhost:8080/jobs" as job:
+          body: "run"
+
+          policy:
+              allowFail: true
+
+      output:
+          outcome: job.outcome
+          changed: job.changed
+          answered: job.statusCode is present
+    world:
+      - machine: local
+        operation: http.post
+        args: {url: "http://localhost:8080/jobs"}
+        failure: {code: GDX5501}
+    status: success
+    output: {outcome: "notStarted", changed: false, answered: false}
+    calls:
+      - machine: local
+        operation: http.post
+        args: {url: "http://localhost:8080/jobs"}
+  - name: a server that is not trusted is not tried again
+    source: |
+      http.get "https://self-signed.example.com/" as r:
+          policy:
+              attempts: 3
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://self-signed.example.com/"}
+        failure: {code: GDX5502}
+    status: failed
+    error: {code: GDX5502, at: "1:1"}
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://self-signed.example.com/"}
+  - name: ca gives the certificates that the machine trusts for the request
+    source: |
+      param pem: string
+
+      http.get "https://internal.example.com/" as r:
+          ca: pem
+
+      output: r.statusCode
+    args: {pem: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"}
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://internal.example.com/", ca: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+    status: success
+    output: 200
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://internal.example.com/"}
+  - name: an interrupted post has an unknown outcome and is not sent again
+    source: |
+      http.post "https://api.example.com/v1/orders" as order:
+          body: "one"
+
+          policy:
+              attempts: 3
+              allowFail: true
+
+      output:
+          outcome: order.outcome
+          attempts: order.attempts
+    world:
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/orders"}
+        failure: {code: GDX5505}
+    status: success
+    output: {outcome: "unknown", attempts: 1}
+    calls:
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/orders"}
+  - name: recovery reconcile sends an interrupted put again
+    source: |
+      http.put "https://api.example.com/v1/items/1" as put:
+          body: "one"
+
+          policy:
+              attempts: 2
+              recovery: "reconcile"
+
+      output: [put.statusCode, put.attempts]
+    world:
+      - machine: local
+        operation: http.put
+        args: {url: "https://api.example.com/v1/items/1"}
+        failure: {code: GDX5505}
+      - machine: local
+        operation: http.put
+        args: {url: "https://api.example.com/v1/items/1"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+    status: success
+    output: [200, 2]
+    calls:
+      - machine: local
+        operation: http.put
+        args: {url: "https://api.example.com/v1/items/1"}
+      - machine: local
+        operation: http.put
+        args: {url: "https://api.example.com/v1/items/1"}
+  - name: another scheme is an invalid argument
+    source: |
+      param url: string
+
+      http.get url
+    args: {url: "file:///etc/passwd"}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "3:10"}
+  - name: a header value with a line break is an invalid argument
+    source: |
+      param value: string
+
+      http.get "https://example.com/":
+          headers:
+              "X-Test": value
+    args: {value: "a\r\nInjected: b"}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "5:9"}
+  - name: credentials and headers reach the machine and are not reported
+    source: |
+      secret token: string
+      secret password: string
+
+      http.get "https://api.example.com/v1/me" as me:
+          user: "deploy"
+          password: password
+
+          headers:
+              Authorization: "Bearer $token"
+
+      output: me.statusCode
+    secrets: {token: "t0k3n", password: "pa55"}
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/me", user: "deploy", password: "pa55", headers: {"$map": {Authorization: "Bearer t0k3n"}}}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+    status: success
+    output: 200
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/me", user: "deploy", password: {"$redacted": true}, headers: {"$map": {Authorization: {"$redacted": true}}}}
+  - name: a request runs on the machine of its session
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.http.get "http://localhost:8080/health" as health
+
+      output: health.statusCode
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world:
+      - machine: web01
+        operation: http.get
+        args: {url: "http://localhost:8080/health"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: "ok"}
+    status: success
+    output: 200
+    calls:
+      - open: web01
+      - machine: web01
+        operation: http.get
+        args: {url: "http://localhost:8080/health"}
+      - close: web01
+
+  # http.check (network.md, section 6)
+  - name: check waits for a service with attempts and delay
+    source: |
+      http.check "http://localhost:8080/health" as health:
+          expect: 200
+
+          policy:
+              attempts: 30
+              delay: 2s
+
+      output:
+          code: health.statusCode
+          attempts: health.attempts
+          changed: health.changed
+    world:
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health", redirects: 0}
+        failure: {code: GDX5501}
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        result: {statusCode: 503}
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        result: {statusCode: 200}
+    status: success
+    output: {code: 200, attempts: 3, changed: false}
+    calls:
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+      - wait: {"$duration": "2s"}
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+      - wait: {"$duration": "2s"}
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+  - name: check fails when the tries are used up
+    source: |
+      http.check "http://localhost:8080/health":
+          policy:
+              attempts: 2
+    world:
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        result: {statusCode: 500}
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        result: {statusCode: 302}
+    status: failed
+    error: {code: GDX5503, at: "1:1"}
+    calls:
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+  - name: check on the machine of a session
+    source: |
+      session target: host
+
+      target.http.check "http://localhost:8080/health"
+    sessions: {target: web01}
+    world:
+      - machine: web01
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        result: {statusCode: 204}
+    status: success
+    calls:
+      - machine: web01
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+
+  # http.download (network.md, section 7)
+  - name: download with a digest
+    source: |
+      param version: string
+      param digest: string
+
+      http.download "https://releases.example.com/app-$version.tar.gz" as artifact:
+          to: "/opt/app/app-$version.tar.gz"
+          sha256: digest
+          permissions: 0o640
+
+      output: artifact.changed
+    args: {version: "1.2.0", digest: "66FA3700056B3EA50A0EB669BA2AC557B1F8ED83697780C599E1D9E6E0E4F448"}
+    world:
+      - machine: local
+        operation: http.download
+        args:
+          url: "https://releases.example.com/app-1.2.0.tar.gz"
+          to: "/opt/app/app-1.2.0.tar.gz"
+          sha256: "66fa3700056b3ea50a0eb669ba2ac557b1f8ed83697780c599e1d9e6e0e4f448"
+          permissions: 416
+          redirects: 10
+        result: {changed: true}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app-1.2.0.tar.gz", to: "/opt/app/app-1.2.0.tar.gz"}
+  - name: download of a file that is current changes nothing
+    source: |
+      http.download "https://releases.example.com/app.tar.gz" as artifact:
+          to: "/opt/app/app.tar.gz"
+
+      output: artifact.changed
+    world:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz", permissions: null, sha256: ""}
+        result: {changed: false}
+    status: success
+    output: false
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+  - name: a digest that does not match is not tried again
+    source: |
+      http.download "https://releases.example.com/app.tar.gz":
+          to: "/opt/app/app.tar.gz"
+          sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+
+          policy:
+              attempts: 3
+    world:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+        failure: {code: GDX5506}
+    status: failed
+    error: {code: GDX5506, at: "1:1"}
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+  - name: an interrupted download leaves the file as it was and is tried again
+    source: |
+      http.download "https://releases.example.com/app.tar.gz" as artifact:
+          to: "/opt/app/app.tar.gz"
+
+          policy:
+              attempts: 2
+
+      output:
+          changed: artifact.changed
+          attempts: artifact.attempts
+    world:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+        failure: {code: GDX5505}
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+        result: {changed: true}
+    status: success
+    output: {changed: true, attempts: 2}
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+  - name: download over sftp with a login that is refused
+    source: |
+      secret password: string
+
+      http.download "sftp://files.example.com/pub/app.tar.gz" as artifact:
+          to: "/opt/app/app.tar.gz"
+          user: "deploy"
+          password: password
+
+          policy:
+              allowFail: true
+
+      output:
+          code: artifact.error.code if artifact.error != null else ""
+          outcome: artifact.outcome
+          changed: artifact.changed
+    secrets: {password: "pa55"}
+    world:
+      - machine: local
+        operation: http.download
+        args: {url: "sftp://files.example.com/pub/app.tar.gz", user: "deploy", password: "pa55"}
+        failure: {code: GDX5504}
+    status: success
+    output: {code: "GDX5504", outcome: "completed", changed: false}
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "sftp://files.example.com/pub/app.tar.gz", password: {"$redacted": true}}
+  - name: a digest that is not 64 hexadecimal digits
+    source: |
+      param digest: string
+
+      http.download "https://releases.example.com/app.tar.gz":
+          to: "/opt/app/app.tar.gz"
+          sha256: digest
+    args: {digest: "abc"}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "5:13"}
+
+  # http.upload (network.md, section 8)
+  - name: upload to ftp has no status
+    source: |
+      secret password: string
+
+      http.upload "/var/backups/db.sql.gz" as sent:
+          to: "ftp://backup.example.com/incoming/"
+          user: "backup"
+          password: password
+
+      output:
+          status: sent.statusCode
+          changed: sent.changed
+    secrets: {password: "pa55"}
+    world:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz", to: "ftp://backup.example.com/incoming/", method: "PUT", user: "backup", password: "pa55"}
+        result: {}
+    status: success
+    output: {status: null, changed: null}
+    calls:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz", to: "ftp://backup.example.com/incoming/"}
+  - name: upload to https judges the status
+    source: |
+      http.upload "/var/backups/db.sql.gz" as sent:
+          to: "https://backup.example.com/incoming/db.sql.gz"
+          method: "POST"
+          expect: 201
+
+      output: sent.statusCode
+    world:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz", to: "https://backup.example.com/incoming/db.sql.gz", method: "POST"}
+        result: {statusCode: 201}
+    status: success
+    output: 201
+    calls:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+  - name: an upload with an unknown outcome is sent again only with retry
+    source: |
+      http.upload "/var/backups/db.sql.gz" as sent:
+          to: "https://backup.example.com/incoming/db.sql.gz"
+
+          policy:
+              attempts: 2
+              recovery: "retry"
+
+      output: sent.attempts
+    world:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+        failure: {code: GDX5505}
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+        result: {statusCode: 200}
+    status: success
+    output: 2
+    calls:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+  - name: the file of an upload does not exist
+    source: |
+      http.upload "/var/backups/db.sql.gz" as sent:
+          to: "https://backup.example.com/incoming/"
+
+          policy:
+              allowFail: true
+
+      output: sent.outcome
+    world:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+        failure: {code: GDX5201}
+    status: success
+    output: "notStarted"
+    calls:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+
+  # Dry runs (network.md, section 9.3, is not normative yet: until it is, a
+  # dry run leaves every network operation out)
+  - name: a dry run leaves the network operations out
+    dryRun: true
+    source: |
+      http.get "https://api.example.com/v1/status" as status
+
+      http.check "http://localhost:8080/health"
+
+      http.download "https://releases.example.com/app.tar.gz":
+          to: "/opt/app/app.tar.gz"
+
+      output: status.statusCode
+    world: []
+    status: success
+    output: {"$unknown": true}
+    calls:
+      - operation: http.get
+        args: {url: "https://api.example.com/v1/status"}
+        state: planned
+      - operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        state: planned
+      - operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+        state: planned

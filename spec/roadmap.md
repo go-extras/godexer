@@ -37,7 +37,7 @@ The largest risk is a specification that runs ahead of the implementation. The n
 | Secrets at rest | `secret` declarations only | | Secret providers | Encrypted text in scenarios |
 | Sharing modules | `extension`, `import` | Extensions made of GDX modules | Fetching, vendoring, lock file | Fetching during a run |
 | Requirements on the target | | Session types | | An agent, an interpreter |
-| Calling services, moving files | The type `stream` (proposed) | Extension `godexer/http` (proposed) | | Protocols written in GDX |
+| Calling services, moving files | The type `stream` (proposed) | Extension `godexer/http` | | Protocols written in GDX |
 
 ### Inventory
 
@@ -184,7 +184,7 @@ The requirement stays the same when parts of a scenario are compiled and run on 
 
 ### Network operations and byte streams
 
-[network.md](network.md) is the design, and nothing of it is implemented. It has two parts:
+[network.md](network.md) is the design. The extension `godexer/http` is implemented; the type `stream` is not. It has two parts:
 
 - The extension `godexer/http`: requests with a typed answer, a check of a service, and the transfer of a file from or to a URL. An operation runs on the machine of its session.
 - The type `stream`: a reference to bytes, such as a file on a machine, that operations pass on without holding them. It makes it possible to copy a large or a binary file from one machine to another.

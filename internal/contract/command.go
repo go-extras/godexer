@@ -178,12 +178,13 @@ type Library struct {
 }
 
 // builtin has the contracts that every profile of this engine contains: the
-// core operations and the extension godexer/ssh.
+// core operations and the extensions godexer/ssh and godexer/http. The
+// operations of an extension have its name before their own, as http.get.
 var builtin = sync.OnceValue(func() *Library {
 	out := &Library{
 		Commands: make(map[string]*Command), Types: make(map[string]types.Type), Sessions: make(map[string]*Session),
 	}
-	for _, name := range []string{"core", "ssh"} {
+	for _, name := range []string{"core", "ssh", "http"} {
 		text, err := spec.Contracts.ReadFile("contracts/" + name + ".yaml")
 		if err != nil {
 			panic(err)
@@ -196,7 +197,12 @@ var builtin = sync.OnceValue(func() *Library {
 		if err != nil {
 			panic(fmt.Sprintf("%s: %v", name, err))
 		}
-		maps.Copy(out.Commands, lib.Commands)
+		for key, cmd := range lib.Commands {
+			if name != "core" {
+				cmd.Name = name + "." + key
+			}
+			out.Commands[cmd.Name] = cmd
+		}
 		maps.Copy(out.Sessions, lib.Sessions)
 		for key, t := range lib.Types {
 			if name != "core" {
@@ -205,7 +211,9 @@ var builtin = sync.OnceValue(func() *Library {
 			out.Types[key] = t
 		}
 	}
-	for name, rule := range rules {
+	all := networkRules()
+	maps.Copy(all, rules)
+	for name, rule := range all {
 		command, arg, _ := strings.Cut(name, " ")
 		out.Commands[command].Arg(arg).rule = rule
 	}
@@ -400,11 +408,7 @@ func (c commandText) command(name string, named map[string]types.Type) (*Command
 		out.Planning = "conditional"
 	}
 	for _, a := range c.Arguments {
-		f, err := a.value.field(a.key, named)
-		if err != nil {
-			return nil, err
-		}
-		arg, err := a.value.argument(a.key, f.Type)
+		arg, err := a.value.setting(a.key, named) // an argument can be a secret, as a setting can
 		if err != nil {
 			return nil, err
 		}

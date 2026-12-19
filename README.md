@@ -343,9 +343,45 @@ exec ["systemctl", "restart", "app"]:
 
 A backup is made only when an existing file changes, so the hooks restore the copy only if the file was there before, and remove a file that the run created.
 
+The extension `godexer/http` talks to web services and moves files. Each operation runs on the machine of its session, so `target.http.check "http://localhost:8080/health"` asks the server from that machine:
+
+```gdx
+param version: string
+param digest: string
+secret apiToken: string
+session target: host
+
+target.http.download "https://releases.example.com/app-$version.tar.gz" as artifact:
+    to: "/opt/app/app-$version.tar.gz"
+    sha256: digest
+
+target.sh "tar -xzf /opt/app/app-$version.tar.gz --directory /opt/app/current":
+    when: artifact.changed ?? true
+
+target.http.check "http://localhost:8080/health":
+    expect: 200
+
+    policy:
+        attempts: 30
+        delay: 2s
+
+values:
+    deployment:
+        version: version
+
+http.post "https://api.example.com/v1/deployments" as created:
+    body: json(deployment)
+
+    headers:
+        Authorization: "Bearer $apiToken"
+        "Content-Type": "application/json"
+```
+
+`http.download` fetches nothing if the file already has the digest, and replaces the file in one step only if the content differs. `http.check` tries once; the policy makes it wait. `http.get`, `http.post`, `http.put`, `http.patch` and `http.delete` return `statusCode`, `headers` and `body`, and `http.upload` sends a file over `http`, `https`, `ftp`, `ftps` or `sftp`. The machine needs `curl` 7.32.0 or later. The URL, the headers, the body and the password reach `curl` on its standard input, never on a command line. [spec/network.md](spec/network.md) has the details.
+
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
-What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec` (with a list or a command line), `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).
+What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec` (with a list or a command line), `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, and the network operations `http.get`, `http.post`, `http.put`, `http.patch`, `http.delete`, `http.check`, `http.download` and `http.upload`, on the local machine and through sessions. A dry run does not perform the network operations yet. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ### Debugging in an editor
 

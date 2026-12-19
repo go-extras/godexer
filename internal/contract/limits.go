@@ -3,6 +3,7 @@ package contract
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -89,6 +90,82 @@ func checkPath(v any) error {
 func checkText(v any) error {
 	if s, _ := v.(string); strings.Contains(s, "\x00") {
 		return errors.New("the text contains the character U+0000")
+	}
+	return nil
+}
+
+// networkRules has the rules of the operations of godexer/http
+// (network.md, sections 4 and 7).
+func networkRules() map[string]func(v any) error {
+	web := checkURL("http", "https")
+	files := checkURL("http", "https", "ftp", "ftps", "sftp")
+	out := map[string]func(v any) error{
+		"http.download url":    files,
+		"http.upload to":       files,
+		"http.download sha256": checkDigest,
+		"http.download to":     checkPath,
+	}
+	for _, name := range []string{"get", "post", "put", "patch", "delete", "check", "download", "upload"} {
+		name = "http." + name
+		if out[name+" url"] == nil && name != "http.upload" {
+			out[name+" url"] = web
+		}
+		out[name+" headers"] = checkHeaders
+		out[name+" user"] = checkUser
+		out[name+" ca"] = checkText
+	}
+	return out
+}
+
+// checkURL accepts an absolute URL with a server and one of the schemes.
+func checkURL(schemes ...string) func(v any) error {
+	return func(v any) error {
+		s, _ := v.(string)
+		u, err := url.Parse(s)
+		switch {
+		case err != nil || strings.ContainsAny(s, "\x00\r\n"):
+			return errors.New("the URL is not valid")
+		case !slices.Contains(schemes, strings.ToLower(u.Scheme)):
+			return fmt.Errorf("the URL needs one of the schemes %s", strings.Join(schemes, ", "))
+		case u.Host == "":
+			return errors.New("the URL names no server")
+		}
+		return nil
+	}
+}
+
+// checkHeaders accepts names that HTTP allows and values without a line
+// break.
+func checkHeaders(v any) error {
+	headers, _ := v.(map[string]any)
+	for name, value := range headers {
+		if name == "" || strings.IndexFunc(name, func(r rune) bool { return !tokenChar(r) }) >= 0 {
+			return fmt.Errorf("%q is no name of a header", name)
+		}
+		if s, _ := value.(string); strings.ContainsAny(s, "\x00\r\n") {
+			return fmt.Errorf("the value of the header %s has a line break or U+0000", name)
+		}
+	}
+	return nil
+}
+
+// tokenChar reports whether a character can be part of a token of HTTP.
+func tokenChar(r rune) bool {
+	return r < 0x7f && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+		strings.ContainsRune("!#$%&'*+-.^_`|~", r))
+}
+
+func checkUser(v any) error {
+	if s, _ := v.(string); strings.Contains(s, ":") {
+		return errors.New("the user name contains a colon")
+	}
+	return checkText(v)
+}
+
+func checkDigest(v any) error {
+	s, _ := v.(string)
+	if len(s) != 64 || strings.IndexFunc(s, func(r rune) bool { return !strings.ContainsRune("0123456789abcdefABCDEF", r) }) >= 0 {
+		return errors.New("a SHA-256 digest has 64 hexadecimal digits")
 	}
 	return nil
 }

@@ -21,11 +21,12 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
 | [contracts/core.yaml](contracts/core.yaml) | Contracts of the core operations and of the interface `host` | Normative in part; the file says where |
 | [contracts/ssh.yaml](contracts/ssh.yaml) | Contract of the session type `ssh` | Normative |
+| [contracts/http.yaml](contracts/http.yaml) | Contracts of the extension `godexer/http` | Normative |
 | [diagnostics.yaml](diagnostics.yaml) | Codes of diagnostics and their positions | Normative |
 | [command-line.md](command-line.md) | How a tool turns the parameters of a scenario into options | Normative for tools |
 | [conformance/](conformance/) | Test cases as data | Tests, not law |
 | [roadmap.md](roadmap.md) | What is planned and what is left out, with reasons | Not normative |
-| [network.md](network.md), [contracts/http.yaml](contracts/http.yaml) | Network operations and byte streams: a design that is not implemented yet | Proposed, not normative |
+| [network.md](network.md) | Network operations, and the proposed byte streams | Normative in part; the file says where |
 
 Not written yet: the format of the checked plan, and the protocol for extensions in a separate process. This document says what they must contain.
 
@@ -103,6 +104,8 @@ The implementation of a contract can be:
 A profile lists what an engine or a target provides: extensions with their versions, session types, operations, and optional capabilities. The checker takes a profile as input and reports `GDX2104` for anything outside it. A scenario therefore fails at the check, not during the run, when it is moved to a place that lacks something.
 
 The format of a profile is not fixed yet. It is a YAML document with the same names that contracts use.
+
+The profile of the Go engine has the core library, the session types `local` and `sudo`, and the extensions `godexer/ssh` and `godexer/http`. A profile that has an extension binds it to its short name without a declaration: `ssh`, `http`.
 
 ## Two ways to use GDX
 
@@ -235,9 +238,9 @@ An entry of `world`:
 | Key | Meaning |
 |---|---|
 | `machine` | `local` for the machine that runs the engine, or the name of a machine of `machines` |
-| `operation` | An operation of `host`: `exec`, `readfile`, `writefile`, `fs.stat` or `fs.list` |
+| `operation` | An operation of `host`: `exec`, `readfile`, `writefile`, `fs.stat` or `fs.list`; or a network operation by its name, such as `http.get` (network.md) |
 | `args` | Arguments that the operation must have, in the notation of portability.md, section 16. An argument that is not listed is not compared |
-| `result` | The result fields that the machine returns: `exitCode`, `stdout` and `stderr` for `exec`; `output` for `readfile`, `fs.stat` and `fs.list`; `changed` for `writefile` |
+| `result` | The result fields that the machine returns: `exitCode`, `stdout` and `stderr` for `exec`; `output` for `readfile`, `fs.stat` and `fs.list`; `changed` for `writefile`; for a network operation, see [conformance/README.md](conformance/README.md) |
 | `failure` | The failure that the machine reports: `code`, and optionally `message`. It can stand next to `result`, for a process that was ended by a signal |
 | `duration` | How long the operation takes on the clock of the case. Without it, no time |
 
