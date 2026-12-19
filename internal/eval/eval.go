@@ -1,0 +1,264 @@
+// Package eval evaluates the expressions of checked scenarios.
+package eval
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/go-extras/godexer/diag"
+	"github.com/go-extras/godexer/internal/ir"
+	"github.com/go-extras/godexer/internal/rt"
+	"github.com/go-extras/godexer/internal/types"
+)
+
+// Env holds the values of variables. A nested Env sees the values of the
+// enclosing one.
+type Env struct {
+	parent *Env
+	vars   map[*ir.Var]any
+}
+
+// NewEnv returns an Env inside parent, which can be nil.
+func NewEnv(parent *Env) *Env {
+	return &Env{parent: parent, vars: make(map[*ir.Var]any)}
+}
+
+// Set binds a variable.
+func (e *Env) Set(v *ir.Var, value any) { e.vars[v] = value }
+
+// Get returns the value of a variable.
+func (e *Env) Get(v *ir.Var) any {
+	for ; e != nil; e = e.parent {
+		if value, ok := e.vars[v]; ok {
+			return value
+		}
+	}
+	panic("the variable " + v.Name + " has no value") // a bug in the checker
+}
+
+// Eval evaluates an expression. The result is rt.Missing if the expression
+// has no value. An error is a *diag.Diagnostic.
+func Eval(x ir.Expr, env *Env) (any, error) {
+	v, err := eval(x, env)
+	if fault, ok := errors.AsType[*rt.Fault](err); ok {
+		at := x.Base().Span
+		at.Start = x.Base().At
+		return nil, &Error{diag.Diagnostic{Span: at, Code: fault.Code, Message: fault.Error()}}
+	}
+	return v, err
+}
+
+// Error is an error of an evaluation.
+type Error struct{ diag.Diagnostic }
+
+func (e *Error) Error() string { return e.String() }
+
+func isTrue(v any) bool { b, _ := v.(bool); return b }
+
+func evalAll(xs []ir.Expr, env *Env) ([]any, error) {
+	out := make([]any, len(xs))
+	for i, x := range xs {
+		v, err := Eval(x, env)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+func eval(x ir.Expr, env *Env) (any, error) {
+	switch x := x.(type) {
+	case *ir.Lit:
+		return x.Value, nil
+	case *ir.Ref:
+		return env.Get(x.Var), nil
+	case *ir.Default:
+		v, err := Eval(x.X, env)
+		if err != nil || v != rt.Missing && (v != nil || !x.Null) {
+			return v, err
+		}
+		return Eval(x.Y, env)
+	case *ir.Cond:
+		v, err := Eval(x.If, env)
+		if err != nil {
+			return nil, err
+		}
+		if isTrue(v) {
+			return Eval(x.Then, env)
+		}
+		return Eval(x.Else, env)
+	case *ir.Call:
+		return call(x, env)
+	case *ir.Record:
+		return record(x, env)
+	case *ir.Collect:
+		return collect(x, env)
+	case *ir.Match:
+		return match(x, env)
+	case *ir.Binary:
+		if x.Op == "and" || x.Op == "or" {
+			v, err := Eval(x.X, env)
+			if err != nil || v == (x.Op == "or") {
+				return v, err
+			}
+			return Eval(x.Y, env)
+		}
+	}
+	parts, err := evalAll(ir.Children(x), env)
+	if err != nil {
+		return nil, err
+	}
+	return apply(x, parts)
+}
+
+// apply computes an expression that always evaluates all its parts.
+func apply(x ir.Expr, v []any) (any, error) {
+	switch x := x.(type) {
+	case *ir.Select:
+		if x.X.Base().Type.Kind == types.Any {
+			return rt.Navigate(v[0], x.Name)
+		}
+		return rt.Index(v[0], x.Name)
+	case *ir.Index:
+		if x.X.Base().Type.Kind == types.Any {
+			return rt.Navigate(v[0], v[1])
+		}
+		return rt.Index(v[0], v[1])
+	case *ir.Unary:
+		if b, ok := v[0].(bool); ok {
+			return !b, nil
+		}
+		return rt.Negate(v[0])
+	case *ir.Binary:
+		return binary(x.Op, v[0], v[1])
+	case *ir.Is:
+		switch x.Test {
+		case "missing":
+			return v[0] == rt.Missing, nil
+		case "present":
+			return v[0] != rt.Missing, nil
+		case "null":
+			return v[0] == nil, nil
+		case "value":
+			return v[0] != nil && v[0] != rt.Missing, nil
+		}
+		return rt.Is(v[0], x.Target), nil
+	case *ir.Interp:
+		var b strings.Builder
+		for _, part := range v {
+			b.WriteString(rt.Format(part))
+		}
+		return b.String(), nil
+	}
+	return v, nil // *ir.List
+}
+
+func binary(op string, l, r any) (any, error) {
+	switch op {
+	case "==":
+		return rt.Equal(l, r), nil
+	case "!=":
+		return !rt.Equal(l, r), nil
+	case "in":
+		return rt.In(l, r), nil
+	case "not in":
+		return !rt.In(l, r), nil
+	case "<", "<=", ">", ">=":
+		return rt.Less(op, l, r), nil
+	}
+	return rt.Arith(op, l, r)
+}
+
+func call(x *ir.Call, env *Env) (any, error) {
+	if x.Order == nil {
+		args, err := evalAll(x.Args, env)
+		if err != nil {
+			return nil, err
+		}
+		return rt.Call(x.Func, args, x.Types)
+	}
+	args := make([]any, len(x.Args))
+	for _, i := range x.Order {
+		v, err := Eval(x.Args[i], env)
+		if err != nil {
+			return nil, err
+		}
+		args[i] = v
+	}
+	return rt.Call(x.Func, args, x.Types)
+}
+
+func record(x *ir.Record, env *Env) (any, error) {
+	out := make(map[string]any, len(x.Fields))
+	for _, f := range x.Fields {
+		v, err := Eval(f.Value, env)
+		if err != nil {
+			return nil, err
+		}
+		if v != rt.Missing {
+			out[f.Name] = v
+		}
+	}
+	return out, nil
+}
+
+func match(x *ir.Match, env *Env) (any, error) {
+	v, err := Eval(x.X, env)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range x.Cases {
+		if c.Patterns == nil || slices.Contains(c.Patterns, v) {
+			return Eval(c.Value, env)
+		}
+	}
+	return nil, &rt.Fault{Code: diag.NoMatchingCase, Msg: "no case for " + rt.Describe(v)}
+}
+
+func collect(x *ir.Collect, env *Env) (any, error) {
+	in, err := Eval(x.In, env)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]any, 0)
+	dict := make(map[string]any)
+	for _, e := range rt.Elements(in) {
+		inner := NewEnv(env)
+		inner.Set(x.Value, e.Value)
+		if x.Index != nil {
+			inner.Set(x.Index, e.Key)
+		}
+		if x.When != nil {
+			ok, err := Eval(x.When, inner)
+			if err != nil {
+				return nil, err
+			}
+			if !isTrue(ok) {
+				continue
+			}
+		}
+		key := ""
+		if x.Key != nil {
+			v, err := Eval(x.Key, inner)
+			if err != nil {
+				return nil, err
+			}
+			key, _ = v.(string)
+			if _, dup := dict[key]; dup {
+				return nil, &rt.Fault{Code: diag.DuplicateKey, Msg: "two elements have the key " + key}
+			}
+		}
+		item, err := Eval(x.Item, inner)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, item)
+		dict[key] = item
+	}
+	if x.Key != nil {
+		return dict, nil
+	}
+	return list, nil
+}

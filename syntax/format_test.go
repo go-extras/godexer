@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/syntax"
 )
 
@@ -29,7 +30,7 @@ func dumpValue(b *strings.Builder, v reflect.Value, depth int) {
 		b.WriteString(v.Type().Name() + "\n")
 		for i := range v.NumField() {
 			f := v.Type().Field(i)
-			if f.Type == reflect.TypeFor[syntax.Range]() || v.Field(i).IsZero() {
+			if f.Type == reflect.TypeFor[syntax.Range]() || f.Type == reflect.TypeFor[diag.Pos]() || v.Field(i).IsZero() {
 				continue
 			}
 			b.WriteString(pad + " " + f.Name + ": ")

@@ -1,0 +1,231 @@
+# Operators: gdx.md, sections 8.4, 8.5 and 8.8; portability.md, sections 3 to 6.
+cases:
+  - name: integer arithmetic
+    args: {a: -7, b: 2}
+    source: |
+      param a: int
+      param b: int
+
+      output: [a + b, a - b, a * b, a / b, a % b, -a, 7 / 2, 7 % -2]
+    output: [-5, -9, -14, -3, -1, 7, 3, 1]
+  - name: precedence
+    args: {a: 2}
+    source: |
+      param a: int
+
+      output: [1 + a * 3, (1 + a) * 3, -a * a, 10 - a - 3, 100 / a / 5]
+    output: [7, 9, -4, 5, 10]
+  - name: limits of integers
+    source: |
+      output: [9223372036854775807, -9223372036854775808, 0o17, 0o0]
+    output: [{$int: "9223372036854775807"}, {$int: "-9223372036854775808"}, 15, 0]
+  - name: the smallest integer modulo -1
+    args: {a: {$int: "-9223372036854775808"}, b: -1}
+    source: |
+      param a: int
+      param b: int
+      output: a % b
+    output: 0
+  - name: overflow of a sum
+    args: {a: {$int: "9223372036854775807"}}
+    source: |
+      param a: int
+      output: 1 + a
+    error: {code: GDX4001, at: "2:11"}
+  - name: overflow of a difference
+    args: {a: {$int: "-9223372036854775808"}}
+    source: |
+      param a: int
+      output: a - 1
+    error: {code: GDX4001, at: "2:11"}
+  - name: overflow of a product
+    args: {a: {$int: "-9223372036854775808"}, b: -1}
+    source: |
+      param a: int
+      param b: int
+      output: b * a
+    error: {code: GDX4001, at: "3:11"}
+  - name: overflow of a quotient
+    args: {a: {$int: "-9223372036854775808"}, b: -1}
+    source: |
+      param a: int
+      param b: int
+      output: a / b
+    error: {code: GDX4001, at: "3:11"}
+  - name: overflow of a negation
+    args: {a: {$int: "-9223372036854775808"}}
+    source: |
+      param a: int
+      output: -a
+    error: {code: GDX4001, at: "2:9"}
+  - name: division by zero
+    args: {a: 0}
+    source: |
+      param a: int
+      output: 1 / a
+    error: {code: GDX4002, at: "2:11"}
+  - name: remainder of a division by zero
+    args: {a: 0}
+    source: |
+      param a: int
+      output: 1 % a
+    error: {code: GDX4002, at: "2:11"}
+  - name: the first error on the left ends the evaluation
+    args: {a: 0}
+    source: |
+      param a: int
+      output: [1 / a, parse[int]("$a!")]
+    error: {code: GDX4002, at: "2:12"}
+  - name: float arithmetic
+    args: {a: {$float: "0.1"}, b: {$float: "0.2"}}
+    source: |
+      param a: float
+      param b: float
+      output: [a + b, a - b, a * b, a / b, -a]
+    output: [{$float: "0.30000000000000004"}, {$float: "-0.1"}, {$float: "0.020000000000000004"}, {$float: "0.5"}, {$float: "-0.1"}]
+  - name: integer literals next to floats
+    args: {ratio: {$float: "1.5"}}
+    source: |
+      param ratio: float
+      output: [ratio * 2, 1 / 2.0, -1 + ratio, max(1, ratio)]
+    output: [{$float: "3.0"}, {$float: "0.5"}, {$float: "0.5"}, {$float: "1.5"}]
+  - name: there is no negative zero
+    args: {zero: {$float: "0.0"}}
+    source: |
+      param zero: float
+      output: [-zero, zero * -1.0, -0.0]
+    output: [{$float: "0.0"}, {$float: "0.0"}, {$float: "0.0"}]
+  - name: float overflow
+    args: {a: {$float: "1e308"}}
+    source: |
+      param a: float
+      output: a * 10.0
+    error: {code: GDX4003, at: "2:11"}
+  - name: float division by zero
+    args: {a: {$float: "0.0"}}
+    source: |
+      param a: float
+      output: a / a
+    error: {code: GDX4002, at: "2:11"}
+  - name: concatenation
+    args: {a: x}
+    source: |
+      param a: string
+      output: a + "-" + a
+    output: x-x
+  - name: durations
+    args: {d: {$duration: "1m30s"}}
+    source: |
+      param d: duration
+      output: [d + 30s, d - 2m, d * 2, 2 * d, d / 7, -d]
+    output:
+      [{$duration: "2m"}, {$duration: "-30s"}, {$duration: "3m"}, {$duration: "3m"},
+       {$duration: "12s857ms142us857ns"}, {$duration: "-1m30s"}]
+  - name: duration divided by duration
+    args: {d: {$duration: "1m30s500ms"}}
+    source: |
+      param d: duration
+      output: [d / 1s, -d / 1m]
+    output: [90, -1]
+  - name: duration overflow
+    args: {d: {$duration: "2562047h"}}
+    source: |
+      param d: duration
+      output: d + 1h
+    error: {code: GDX4001, at: "2:11"}
+  - name: datetimes
+    args: {t: {$datetime: "2026-03-01T12:00:00Z"}, u: {$datetime: "2024-02-28T23:59:59.5Z"}}
+    source: |
+      param t: datetime
+      param u: datetime
+      output:
+          - t + 24h
+          - 1ns + u
+          - t - 60h
+    output:
+      [{$datetime: "2026-03-02T12:00:00Z"}, {$datetime: "2024-02-28T23:59:59.500000001Z"}, {$datetime: "2026-02-27T00:00:00Z"}]
+  - name: difference of datetimes
+    args: {t: {$datetime: "2026-03-01T12:00:00Z"}, u: {$datetime: "2026-03-01T13:00:00.25Z"}}
+    source: |
+      param t: datetime
+      param u: datetime
+      output: [t - u, u - t, t - t]
+    output: [{$duration: "-1h250ms"}, {$duration: "1h250ms"}, {$duration: "0s"}]
+  - name: difference of datetimes outside the range
+    args: {t: {$datetime: "2026-03-01T12:00:00Z"}, u: {$datetime: "1600-01-01T00:00:00Z"}}
+    source: |
+      param t: datetime
+      param u: datetime
+      output: t - u
+    error: {code: GDX4001, at: "3:11"}
+  - name: datetime outside the range
+    args: {t: {$datetime: "9999-12-31T23:59:59Z"}}
+    source: |
+      param t: datetime
+      output: t + 1s
+    error: {code: GDX4001, at: "2:11"}
+  - name: comparison
+    args: {a: 2, s: b}
+    source: |
+      param a: int
+      param s: string
+      output: [a < 3, a <= 2, a > 2, a >= 3, s > "a", s < "B", 1m == 60s, a != 2]
+    output: [true, true, false, false, true, false, true, false]
+  - name: strings are ordered by code point
+    source: |
+      output: ["\uFFFD" < "\uD83D\uDE00", "Z" < "a", "a" < "aa"]
+    output: [true, true, true]
+  - name: strings are not normalized
+    source: |
+      output: "\u00E9" == "e\u0301"
+    output: false
+  - name: equality of collections
+    args: {a: [1, 2], m: {$map: {x: 1}}}
+    source: |
+      param a: list[int]
+      param m: map[int]
+      param n: map[int] = m
+      output: [a == [1, 2], a == [2, 1], a == [], m == n, a != [1]]
+    output: [true, false, false, true, true]
+  - name: equality with null
+    args: {a: null}
+    source: |
+      param a: string?
+      param b: string? = "x"
+      output: [a == null, b == null, a == b, b == "x", a == "x"]
+    output: [true, false, false, true, false]
+  - name: values of the type any
+    args: {a: 1, b: {$float: "1.0"}, c: [1, {$map: {k: null}}]}
+    source: |
+      param a: any
+      param b: any
+      param c: list[any]
+      output: [a == b, a == 1, b == 1.0, a == "1", c == c, a == a]
+    output: [false, true, true, false, true, true]
+  - name: membership
+    args: {a: [1, 2], m: {$map: {x: 1}}, n: [null, b]}
+    source: |
+      param a: list[int]
+      param m: map[int]
+      param n: list[string?]
+      output: [1 in a, 3 in a, 3 not in a, "x" in m, "y" in m, null in n, "a" in n]
+    output: [true, false, true, true, false, true, false]
+  - name: logical operators
+    args: {a: true, b: false}
+    source: |
+      param a: bool
+      param b: bool
+      output: [a and b, a or b, not a, not a or not b, a and not b]
+    output: [false, true, false, true, true]
+  - name: logical operators evaluate only what they need
+    args: {n: 0}
+    source: |
+      param n: int
+      output: [n != 0 and 1 / n > 0, n == 0 or 1 / n > 0]
+    output: [false, true]
+  - name: conditional expression
+    args: {n: 0}
+    source: |
+      param n: int
+      output: "$(0 if n == 0 else 1 / n) $("a" if n > 0 else "b" if n == 0 else "c")"
+    output: 0 b

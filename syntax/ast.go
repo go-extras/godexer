@@ -487,6 +487,7 @@ type (
 	Binary struct {
 		Range
 		Op   string
+		At   diag.Pos // the operator
 		X, Y Expr
 	}
 
@@ -494,6 +495,7 @@ type (
 	// "x has value".
 	Is struct {
 		Range
+		At   diag.Pos // the word "is" or "has"
 		X    Expr
 		Test string // missing, present, null, value, or "" for a type
 		Type *Type
@@ -508,6 +510,7 @@ type (
 	// Select is x.name.
 	Select struct {
 		Range
+		At   diag.Pos // the dot
 		X    Expr
 		Name *Ident
 	}
@@ -515,6 +518,7 @@ type (
 	// Index is x[i].
 	Index struct {
 		Range
+		At   diag.Pos // the opening bracket
 		X, I Expr
 	}
 

@@ -1,0 +1,493 @@
+# Text forms, parsing and conversion: portability.md, sections 2, 5, 6, 9 and 10.
+cases:
+  - name: text of floats
+    source: |
+      output:
+          - "$(1.0)"
+          - "$(0.1)"
+          - "$(1.0 / 3)"
+          - "$(123456789.125)"
+          - "$(parse[float]("1e20"))"
+          - "$(parse[float]("1e21"))"
+          - "$(parse[float]("123456789012345678901234"))"
+          - "$(0.000001)"
+          - "$(0.00000015)"
+          - "$(parse[float]("1.7976931348623157e308"))"
+          - "$(parse[float]("5e-324"))"
+          - "$(-2.5)"
+          - "$(-0.0)"
+          - "$(100.0)"
+    output:
+      - "1.0"
+      - "0.1"
+      - "0.3333333333333333"
+      - "123456789.125"
+      - "100000000000000000000.0"
+      - "1e+21"
+      - "1.2345678901234569e+23"
+      - "0.000001"
+      - "1.5e-7"
+      - "1.7976931348623157e+308"
+      - "5e-324"
+      - "-2.5"
+      - "0.0"
+      - "100.0"
+  - name: text of durations
+    source: |
+      output: ["$(90m)", "$(1500ms)", "$(0.25s)", "$(100h)", "$(-30s)", "$(1h0m5s)", "$(0s)", "$(1us1ns)", "$(30m1h)"]
+    output: [1h30m, 1s500ms, 250ms, 100h, -30s, 1h5s, 0s, 1us1ns, 1h30m]
+  - name: text of the smallest duration
+    args: {d: {$duration: "-2562047h47m16s854ms775us808ns"}}
+    source: |
+      param d: duration
+      output: "$d"
+    output: -2562047h47m16s854ms775us808ns
+  - name: text of datetimes
+    source: |
+      values:
+          a: parse[datetime]("2026-03-01T13:00:00+01:00")
+          b: parse[datetime]("2026-03-01T12:00:00.500000000Z")
+          c: parse[datetime]("0001-01-01T00:00:00Z")
+          d: parse[datetime]("2026-03-01T12:00:00-00:00")
+
+      output: ["$a", "$b", "$c", "$d"]
+    output: ["2026-03-01T12:00:00Z", "2026-03-01T12:00:00.5Z", "0001-01-01T00:00:00Z", "2026-03-01T12:00:00Z"]
+  - name: text of other scalars
+    args: {b: true, i: -5, s: "x $y"}
+    source: |
+      param b: bool
+      param i: int
+      param s: string
+      output: "$b $i $s $$s"
+    output: "true -5 x $y $s"
+  - name: accepted numbers
+    source: |
+      outputs:
+          ints: [parse[int]("8080"), parse[int]("-1"), parse[int]("007"), parse[int]("-0")]
+          floats: [parse[float]("3"), parse[float]("0.75"), parse[float]("1e-3"), parse[float]("2E+2"), parse[float]("-0"), parse[float]("1e-999")]
+    output:
+      ints: [8080, -1, 7, 0]
+      floats: [{$float: "3.0"}, {$float: "0.75"}, {$float: "0.001"}, {$float: "200.0"}, {$float: "0.0"}, {$float: "0.0"}]
+  - name: accepted durations
+    source: |
+      output: [parse[duration]("30s"), parse[duration]("1h30m"), parse[duration]("-1.5s"), parse[duration]("0.5us")]
+    output: [{$duration: "30s"}, {$duration: "1h30m"}, {$duration: "-1s500ms"}, {$duration: "500ns"}]
+  - name: accepted truth values and strings
+    source: |
+      output: [parse[bool]("true"), parse[bool]("false"), parse[string](" a ") == " a "]
+    output: [true, false, true]
+  - name: conversions
+    args: {i: 42, f: {$float: "42.0"}}
+    source: |
+      param i: int
+      param f: float
+      values:
+          bytes: convert[bytes]("h\u00E9")
+
+      outputs:
+          float: convert[float](i)
+          int: convert[int](f)
+          text: convert[string](i) + convert[string](f) + convert[string](5s) + convert[string](true)
+          bytes: bytes
+          back: convert[string](bytes)
+          size: len(bytes)
+          list: convert[list[float]]([i, 2])
+          map: convert[map[string]](merge(emptyMap[int](), emptyMap()))
+          same: convert[int](i)
+    output:
+      float: {$float: "42.0"}
+      int: 42
+      text: 4242.05strue
+      bytes: {$bytes: "aMOp"}
+      back: "hé"
+      size: 3
+      list: [{$float: "42.0"}, {$float: "2.0"}]
+      map: {$map: {}}
+      same: 42
+  - name: conversion of a value of the type any
+    args: {a: 5, b: [1, {$float: "2.0"}], c: null}
+    source: |
+      param a: any
+      param b: any
+      param c: any
+      outputs:
+          int: convert[int](a)
+          float: convert[float](a)
+          text: convert[string](a)
+          list: convert[list[int]](b)
+          none: convert[string?](c)
+    output: {int: 5, float: {$float: "5.0"}, text: "5", list: [1, 2], none: null}
+  - name: code points
+    source: |
+      output: [len("\u00E9"), len("e\u0301"), len("\uD83D\uDE00"), len("")]
+    output: [1, 2, 1, 0]
+  - name: trim
+    source: |
+      output: [trim("\u0009\u000A\u000C\u000D a \n"), trim("\u00A0a\u000B"), trim("")]
+    output: [a, "\u00A0a\v", ""]
+  - name: case
+    source: |
+      output: [lower("ABZ\u00C9z"), upper("abz\u00E9Z\u00DF")]
+    output: ["abz\u00C9z", "ABZ\u00E9Z\u00DF"]
+  - name: lines
+    source: |
+      output: [lines("a\nb\n"), lines("a\r\n\r\nb"), lines("a\rb"), lines(""), lines("\n"), lines("a\r")]
+    output: [[a, b], [a, "", b], ["a\rb"], [], [""], ["a\r"]]
+  - name: split and join
+    source: |
+      output: [split("a,,b", ","), split(",a,", ","), split("", ","), split("aaa", "aa"), [join(["a", "b"], "-"), join([], ",")]]
+    output: [[a, "", b], ["", a, ""], [""], ["", a], [a-b, ""]]
+  - name: replace and tests of text
+    source: |
+      output: [replace("aaa", "aa", "b") == "ba", contains("abc", ""), contains("abc", "bc"), startsWith("abc", "b"), endsWith("abc", "bc")]
+    output: [true, true, true, false, true]
+  - name: escaping
+    args: {s: "a'b \"<&>\" $x \\ é/?"}
+    source: |
+      param s: string
+      output: [quote.sh(s), quote.sh(""), quote.gdx(s), escape.html(s), escape.xml(s), escape.url(s)]
+    output:
+      - "'a'\\''b \"<&>\" $x \\ é/?'"
+      - "''"
+      - "\"a'b \\\"<&>\\\" $$x \\\\ é/?\""
+      - "a&#39;b &quot;&lt;&amp;&gt;&quot; $x \\ é/?"
+      - "a&apos;b &quot;&lt;&amp;&gt;&quot; $x \\ é/?"
+      - "a%27b%20%22%3C%26%3E%22%20%24x%20%5C%20%C3%A9%2F%3F"
+  - name: quote.gdx of control characters
+    source: |
+      output: quote.gdx("\n\r\t\u0001\u007F")
+    output: "\"\\n\\r\\t\\u0001\\u007f\""
+  - name: versions
+    source: |
+      output:
+          - version.lt("1.9", "1.10")
+          - version.eq("10.4", "10.4.0")
+          - version.eq("22.04", "22.4")
+          - version.le("2", "1.9.9")
+          - version.ge("100000000000000000000.1", "99999999999999999999")
+          - version.gt("1.0.0", "1")
+    output: [true, true, true, false, true, false]
+  - name: " is no int"
+    args: {s: ""}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: " 1 is no int"
+    args: {s: " 1"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1  is no int"
+    args: {s: "1 "}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "+1 is no int"
+    args: {s: "+1"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1.0 is no int"
+    args: {s: "1.0"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1e3 is no int"
+    args: {s: "1e3"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "0x1 is no int"
+    args: {s: "0x1"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "0o7 is no int"
+    args: {s: "0o7"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1_000 is no int"
+    args: {s: "1_000"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "9223372036854775808 is no int"
+    args: {s: "9223372036854775808"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "a is no int"
+    args: {s: "a"}
+    source: |
+      param s: string
+      output: parse[int](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: " is no float"
+    args: {s: ""}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: ".5 is no float"
+    args: {s: ".5"}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "5. is no float"
+    args: {s: "5."}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "+1.0 is no float"
+    args: {s: "+1.0"}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "inf is no float"
+    args: {s: "inf"}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "NaN is no float"
+    args: {s: "NaN"}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "0x1p3 is no float"
+    args: {s: "0x1p3"}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1e999 is no float"
+    args: {s: "1e999"}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1_0.0 is no float"
+    args: {s: "1_0.0"}
+    source: |
+      param s: string
+      output: parse[float](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "True is no bool"
+    args: {s: "True"}
+    source: |
+      param s: string
+      output: parse[bool](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "yes is no bool"
+    args: {s: "yes"}
+    source: |
+      param s: string
+      output: parse[bool](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1 is no bool"
+    args: {s: "1"}
+    source: |
+      param s: string
+      output: parse[bool](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: " is no bool"
+    args: {s: ""}
+    source: |
+      param s: string
+      output: parse[bool](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: " is no duration"
+    args: {s: ""}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "5 is no duration"
+    args: {s: "5"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "- is no duration"
+    args: {s: "-"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "5 s is no duration"
+    args: {s: "5 s"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1d is no duration"
+    args: {s: "1d"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "1.5ns is no duration"
+    args: {s: "1.5ns"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "s is no duration"
+    args: {s: "s"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "+5s is no duration"
+    args: {s: "+5s"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2562048h is no duration"
+    args: {s: "2562048h"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "5S is no duration"
+    args: {s: "5S"}
+    source: |
+      param s: string
+      output: parse[duration](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-03-01 12:00:00Z is no datetime"
+    args: {s: "2026-03-01 12:00:00Z"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-03-01T12:00:00z is no datetime"
+    args: {s: "2026-03-01T12:00:00z"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-03-01T12:00:00 is no datetime"
+    args: {s: "2026-03-01T12:00:00"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-02-30T12:00:00Z is no datetime"
+    args: {s: "2026-02-30T12:00:00Z"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-03-01T24:00:00Z is no datetime"
+    args: {s: "2026-03-01T24:00:00Z"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-03-01T12:00:60Z is no datetime"
+    args: {s: "2026-03-01T12:00:60Z"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-03-01T12:00:00+24:00 is no datetime"
+    args: {s: "2026-03-01T12:00:00+24:00"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-03-01T12:00:00.1234567890Z is no datetime"
+    args: {s: "2026-03-01T12:00:00.1234567890Z"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "0000-12-31T23:59:59Z is no datetime"
+    args: {s: "0000-12-31T23:59:59Z"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "2026-3-1T12:00:00Z is no datetime"
+    args: {s: "2026-3-1T12:00:00Z"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "9999-12-31T23:59:59-00:01 is no datetime"
+    args: {s: "9999-12-31T23:59:59-00:01"}
+    source: |
+      param s: string
+      output: parse[datetime](s)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "a float with a fraction is not converted to int"
+    args: {x: {$float: "42.7"}}
+    source: |
+      param x: float
+      output: convert[int](x)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "a float outside the range is not converted to int"
+    args: {x: {$float: "9223372036854775808.0"}}
+    source: |
+      param x: float
+      output: convert[int](x)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "an int without an exact float is not converted"
+    args: {x: 9007199254740993}
+    source: |
+      param x: int
+      output: convert[float](x)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "null is not converted to a type without null"
+    args: {x: null}
+    source: |
+      param x: string?
+      output: convert[string](x)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "a value of the type any that has another type is not converted"
+    args: {x: a}
+    source: |
+      param x: any
+      output: convert[int](x)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "bytes that are not UTF-8 are not converted to text"
+    args: {x: {$bytes: "/w=="}}
+    source: |
+      param x: bytes
+      output: convert[string](x)
+    error: {code: GDX4006, at: "2:9"}
+  - name: "split with an empty separator"
+    args: {x: ""}
+    source: |
+      param x: string
+      output: split("a", x)
+    error: {code: GDX4005, at: "2:9"}
+  - name: "replace of an empty text"
+    args: {x: ""}
+    source: |
+      param x: string
+      output: replace("a", x, "b")
+    error: {code: GDX4005, at: "2:9"}
+  - name: "text that is no version"
+    args: {x: "1.0-rc1"}
+    source: |
+      param x: string
+      output: version.lt(x, "1")
+    error: {code: GDX4005, at: "2:9"}

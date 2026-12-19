@@ -1,0 +1,109 @@
+# Sources without errors.
+cases:
+  - name: output that can be missing
+    source: |
+      type T:
+          d?: string?
+
+      param t: T
+
+      output: t.d ?? null
+    ok: true
+  - name: integer literals become floats
+    source: |
+      param ratio: float
+      param c: bool
+
+      values:
+          a: [1, 2.5]
+          b: 1 if c else 2.5
+          d: max(1, ratio)
+          e: ratio > 0
+          f: 1 + 2.5
+    ok: true
+  - name: null gives a nullable element
+    source: |
+      values:
+          a: [1, null]
+          b: len(a)
+    ok: true
+  - name: and narrows its right side
+    source: |
+      param d: string? = null
+
+      values:
+          n: len(d) if d != null and len(d) > 0 else 0
+    ok: true
+  - name: present and not null
+    source: |
+      type T:
+          d?: string?
+
+      param t: T
+
+      values:
+          n: len(t.d) if t.d is present and not (t.d is null) else 0
+    ok: true
+  - name: navigation in any
+    source: |
+      param v: any
+
+      values:
+          b: v is list[string]
+          c: v.a.b is int
+          d: convert[string](v.a.b ?? "")
+          e: v.a[0].b if v.a[0].b is int else 22
+    ok: true
+  - name: a value named like a function
+    source: |
+      values:
+          len: 1
+          n: len("ab") + len
+    ok: true
+  - name: optional output field
+    source: |
+      type T:
+          d?: string
+
+      param t: T
+
+      outputs:
+          d: t.d
+    ok: true
+  - name: default reads another parameter
+    source: |
+      param a: int = params.b + 1
+      param b: int = 1
+      param c: string = args.d ?? "x"
+      param d: string = "y"
+    ok: true
+  - name: short circuit in a constant
+    source: |
+      values:
+          a: false and 1 / 0 == 0
+    ok: true
+  - name: construction with a default
+    source: |
+      type Server:
+          name: string
+          port: int = 22
+
+      values:
+          a: Server
+              name: "x"
+          b: json(a)
+    ok: true
+  - name: all type arguments
+    source: |
+      values:
+          a: convert[float, int](1)
+          b: emptyMap[string]()
+          c: parse[int]("1")
+    ok: true
+  - name: empty list with an expected type
+    source: |
+      param xs: list[string] = []
+
+      values:
+          a: join([], ",")
+    ok: true

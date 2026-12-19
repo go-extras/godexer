@@ -1,0 +1,632 @@
+# Documents: portability.md, sections 10.3, 12 and 13.
+cases:
+  - name: json
+    source: |
+      type Check:
+          path: string
+          interval: duration = 30s
+
+      type Server:
+          name: string
+          port: int = 22
+          weight?: float
+          labels: map[string]
+          checks: list[Check]
+          note: string? = null
+
+      values:
+          web: Server
+              name: "web\u0001\"<é>\u007F"
+              weight: 2
+              labels:
+                  b: "2"
+                  a: "1"
+              checks:
+                  - path: "/health"
+                    interval: 90s
+                  - path: "/"
+
+      output: json(web)
+    output: "{\"name\":\"web\\u0001\\\"<é>\x7f\",\"port\":22,\"weight\":2.0,\"labels\":{\"a\":\"1\",\"b\":\"2\"},\"checks\":[{\"path\":\"/health\",\"interval\":\"1m30s\"},{\"path\":\"/\",\"interval\":\"30s\"}],\"note\":null}"
+  - name: json with an indentation
+    source: |
+      type Check:
+          path: string
+          interval: duration = 30s
+
+      type Server:
+          name: string
+          port: int = 22
+          weight?: float
+          labels: map[string]
+          checks: list[Check]
+          note: string? = null
+
+      values:
+          web: Server
+              name: "web\u0001\"<é>\u007F"
+              weight: 2
+              labels:
+                  b: "2"
+                  a: "1"
+              checks:
+                  - path: "/health"
+                    interval: 90s
+                  - path: "/"
+
+      output: json(web, indent: 2)
+    output: "{\n  \"name\": \"web\\u0001\\\"<é>\x7f\",\n  \"port\": 22,\n  \"weight\": 2.0,\n  \"labels\": {\n    \"a\": \"1\",\n    \"b\": \"2\"\n  },\n  \"checks\": [\n    {\n      \"path\": \"/health\",\n      \"interval\": \"1m30s\"\n    },\n    {\n      \"path\": \"/\",\n      \"interval\": \"30s\"\n    }\n  ],\n  \"note\": null\n}"
+  - name: yaml
+    source: |
+      type Check:
+          path: string
+          interval: duration = 30s
+
+      type Server:
+          name: string
+          port: int = 22
+          weight?: float
+          labels: map[string]
+          checks: list[Check]
+          note: string? = null
+
+      values:
+          web: Server
+              name: "web\u0001\"<é>\u007F"
+              weight: 2
+              labels:
+                  b: "2"
+                  a: "1"
+              checks:
+                  - path: "/health"
+                    interval: 90s
+                  - path: "/"
+
+      output: yaml(web)
+    output: "name: \"web\\u0001\\\"<é>\\u007f\"\nport: 22\nweight: 2.0\nlabels:\n  a: \"1\"\n  b: \"2\"\nchecks:\n  - path: \"/health\"\n    interval: \"1m30s\"\n  - path: \"/\"\n    interval: \"30s\"\nnote: null\n"
+  - name: scalars in documents
+    args: {"b": {"$bytes": "AQI="}, "t": {"$datetime": "2026-03-01T12:00:00Z"}, "v": {"$map": {"b": [1, {"$float": "1.0"}, null], "a": {"$duration": "1m"}}}, "s": "\b\f\r\t\\/"}
+    source: |
+      param b: bytes
+      param t: datetime
+      param v: any
+      param s: string
+      output: [json(b), json(t), json(v), yaml(v), json(null), yaml("x"), json(1.0), json([1s]), json(parse[string](s))]
+    output: ["\"AQI=\"", "\"2026-03-01T12:00:00Z\"", "{\"a\":\"1m\",\"b\":[1,1.0,null]}", "a: \"1m\"\nb:\n  - 1\n  - 1.0\n  - null\n", "null", "x\n", "1.0", "[\"1s\"]", "\"\\b\\f\\r\\t\\\\/\""]
+  - name: strings in yaml
+    args: {"words": ["true", "No", "web-1.2_a", "1a", "", "a b", "null", "~", "-a", "é", "nan", "y", "a:b", "line\nline", "\u2028\ufeff\ufffe", "x"]}
+    source: |
+      param words: list[string]
+      output: yaml(words)
+    output: "- \"true\"\n- \"No\"\n- web-1.2_a\n- \"1a\"\n- \"\"\n- \"a b\"\n- \"null\"\n- \"~\"\n- \"-a\"\n- \"é\"\n- \"nan\"\n- \"y\"\n- \"a:b\"\n- \"line\\nline\"\n- \"\\u2028\\ufeff\\ufffe\"\n- x\n"
+  - name: nested collections in yaml
+    args: {"v": [[1, [2, []]], {"$map": {"x": {"$map": {}}, "y": [{"$map": {"a": 1, "b": [3]}}]}}, []]}
+    source: |
+      param v: any
+      output: yaml(v)
+    output: "- - 1\n  - - 2\n    - []\n- x: {}\n  \"y\":\n    - a: 1\n      b:\n        - 3\n- []\n"
+  - name: empty collections
+    source: |
+      param a: list[int] = []
+      output: [json(a), yaml(a), json(a, indent: 4), json(emptyMap[int](), indent: 1), yaml([a]), json([a], indent: 1)]
+    output: ["[]", "[]\n", "[]", "{}", "- []\n", "[\n []\n]"]
+  - name: json.decode
+    args: {"text": " {\"name\": \"\\u00e9\\ud83d\\ude00\", \"labels\": {\"k\": \"v\"}, \"weight\": 1, \"checks\": [{\"path\": \"/\", \"interval\": \"1m\"}]}\n"}
+    source: |
+      type Check:
+          path: string
+          interval: duration = 30s
+
+      type Server:
+          name: string
+          port: int = 22
+          weight?: float
+          labels: map[string]
+          checks: list[Check]
+          note: string? = null
+
+      param text: string
+
+      output: json.decode[Server](text)
+    output: {"name": "é😀", "port": 22, "weight": {"$float": "1.0"}, "labels": {"$map": {"k": "v"}}, "checks": [{"path": "/", "interval": {"$duration": "1m"}}], "note": null}
+  - name: json.decode to any
+    args: {"text": "[1, -0, 1.0, 1e3, \"a\", true, null, {\"b\": [], \"a\": {}}]"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    output: [1, 0, {"$float": "1.0"}, {"$float": "1000.0"}, "a", true, null, {"$map": {"a": {"$map": {}}, "b": []}}]
+  - name: json.decode with a pointer
+    args: {"text": "{\"a/b\": [0, {\"m~n\": 7}], \"\": \"empty\"}"}
+    source: |
+      param text: string
+      output: "$(json.decode[int](text, at: "/a~1b/1/m~0n")) $(json.decode[string](text, at: "/"))"
+    output: "7 empty"
+  - name: json.decode of other types
+    args: {"text": "{\"b\":\"AQI=\",\"t\":\"2026-03-01T13:00:00+01:00\",\"n\":null,\"f\":1e2}"}
+    source: |
+      param text: string
+      type All:
+          b: bytes
+          t: datetime
+          n: int?
+          f: float
+
+      output: json.decode[All](text)
+    output: {"b": {"$bytes": "AQI="}, "t": {"$datetime": "2026-03-01T12:00:00Z"}, "n": null, "f": {"$float": "100.0"}}
+  - name: json with a comment
+    args: {"text": "[1] // x"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with a comma at the end
+    args: {"text": "[1,]"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with a leading zero
+    args: {"text": "[01]"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with a leading plus
+    args: {"text": "+1"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with two values
+    args: {"text": "1 2"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json without a value
+    args: {"text": " "}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with a byte order mark
+    args: {"text": "\ufeff1"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with half of a surrogate pair
+    args: {"text": "\"\\ud83d\""}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with a control character in a string
+    args: {"text": "\"a\tb\""}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with an unknown escape
+    args: {"text": "\"\\x41\""}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with NaN
+    args: {"text": "NaN"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with a fraction without digits
+    args: {"text": "1."}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with the same key twice
+    args: {"text": "{\"a\": 1, \"a\": 1}"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6102, at: "2:9"}
+  - name: json with white space that JSON does not know
+    args: {"text": "\u00a01"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: json with an integer outside the range
+    args: {"text": "9223372036854775808"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6103, at: "2:9"}
+  - name: json with a float outside the range
+    args: {"text": "1e999"}
+    source: |
+      param text: string
+      output: json.decode[any](text)
+    error: {code: GDX6103, at: "2:9"}
+  - name: "in json, a float is no int"
+    args: {"text": "1.0"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[int](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, an exponent is no int"
+    args: {"text": "1e3"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[int](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, a string is no int"
+    args: {"text": "\"1\""}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[int](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, null is no string"
+    args: {"text": "null"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[string](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, a number is no string"
+    args: {"text": "1"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[string](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, text that is no duration"
+    args: {"text": "\"5\""}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[duration](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, text that is no base64"
+    args: {"text": "\"AQI\""}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[bytes](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, an unknown field"
+    args: {"text": "{\"a\":1,\"b\":2,\"c\":3}"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[Pair](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, a field that is not there"
+    args: {"text": "{\"a\":1}"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[Pair](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, null for a field with a default"
+    args: {"text": "{\"a\":1,\"b\":2,\"d\":null}"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[Pair](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, a list is no map"
+    args: {"text": "[]"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[map[int]](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: "in json, an element of another type"
+    args: {"text": "[1,\"2\"]"}
+    source: |
+      param text: string
+      type Pair:
+          a: int
+          b: int
+          d: int = 1
+
+      output: json.decode[list[int]](text)
+    error: {code: GDX6103, at: "7:9"}
+  - name: a pointer with an index outside
+    args: {"p": "/a/2"}
+    source: |
+      param p: string
+      output: json.decode[any]("{\"a\":[1,2]}", at: p)
+    error: {code: GDX6104, at: "2:9"}
+  - name: a pointer with the index -
+    args: {"p": "/a/-"}
+    source: |
+      param p: string
+      output: json.decode[any]("{\"a\":[1,2]}", at: p)
+    error: {code: GDX6104, at: "2:9"}
+  - name: a pointer with an index with a zero
+    args: {"p": "/a/01"}
+    source: |
+      param p: string
+      output: json.decode[any]("{\"a\":[1,2]}", at: p)
+    error: {code: GDX6104, at: "2:9"}
+  - name: a pointer with an unknown key
+    args: {"p": "/b"}
+    source: |
+      param p: string
+      output: json.decode[any]("{\"a\":[1,2]}", at: p)
+    error: {code: GDX6104, at: "2:9"}
+  - name: a pointer with a step into a scalar
+    args: {"p": "/a/0/x"}
+    source: |
+      param p: string
+      output: json.decode[any]("{\"a\":[1,2]}", at: p)
+    error: {code: GDX6104, at: "2:9"}
+  - name: a pointer with text that is no pointer
+    args: {"p": "a"}
+    source: |
+      param p: string
+      output: json.decode[any]("{\"a\":[1,2]}", at: p)
+    error: {code: GDX4005, at: "2:9"}
+  - name: a pointer with a wrong escape
+    args: {"p": "/~2"}
+    source: |
+      param p: string
+      output: json.decode[any]("{\"a\":[1,2]}", at: p)
+    error: {code: GDX4005, at: "2:9"}
+  - name: the pointer of a duplicate key does not matter
+    args: {"text": "{\"a\": 1, \"b\": {\"c\": 1, \"c\": 2}}"}
+    source: |
+      param text: string
+      output: json.decode[int](text, at: "/a")
+    error: {code: GDX6102, at: "2:9"}
+  - name: yaml.decode
+    args: {"text": "# comment\nname: 1.20\nport: 0x50\nweight: 3\nlabels: {a: yes, b: 010, c: true}\nchecks:\n- path: \"/\"\n  interval: 1m\nnote: ~\n"}
+    source: |
+      type Check:
+          path: string
+          interval: duration = 30s
+
+      type Server:
+          name: string
+          port: int = 22
+          weight?: float
+          labels: map[string]
+          checks: list[Check]
+          note: string? = null
+
+      param text: string
+
+      output: yaml.decode[Server](text)
+    output: {"name": "1.20", "port": 80, "weight": {"$float": "3.0"}, "labels": {"$map": {"a": "yes", "b": "010", "c": "true"}}, "checks": [{"path": "/", "interval": {"$duration": "1m"}}], "note": null}
+  - name: plain scalars of yaml
+    args: {"text": "[null, ~, Null, true, FALSE, yes, off, 10, 010, +5, -3, 0o17, 0xfF, 1.5, .5, 5., 1e3, +1.5E-1, 1_000, 0b1, 2026-03-01, 12:30, \"1\", 'true', tRue]"}
+    source: |
+      param text: string
+      output: yaml.decode[any](text)
+    output: [null, null, null, true, false, "yes", "off", 10, 10, 5, -3, 15, 255, {"$float": "1.5"}, {"$float": "0.5"}, {"$float": "5.0"}, {"$float": "1000.0"}, {"$float": "0.15"}, "1_000", "0b1", "2026-03-01", "12:30", "1", "true", "tRue"]
+  - name: "block scalars, anchors and keys of yaml"
+    args: {"text": "a: |\n  x\n  y\nb: >-\n  x\n  y\nc: &c [1]\nd: *c\n<<: {e: 1}\n80: p\ntrue: q\n"}
+    source: |
+      param text: string
+      output: yaml.decode[any](text)
+    output: {"$map": {"a": "x\ny\n", "b": "x y", "c": [1], "d": [1], "<<": {"$map": {"e": 1}}, "80": "p", "true": "q"}}
+  - name: tags of yaml
+    args: {"text": "- !!str 5\n- ! 6\n- !!int 7\n- &a ! 8\n"}
+    source: |
+      param text: string
+      output: yaml.decode[list[any]](text)
+    output: ["5", "6", 7, "8"]
+  - name: an empty yaml stream is null
+    args: {"text": "# nothing\n"}
+    source: |
+      param text: string
+      output: [yaml.decode[any](text) == null, yaml.decode[string?](text) == null]
+    output: [true, true]
+  - name: yaml.decode with a pointer
+    args: {"text": "a:\n  - 1\n  - 80: 1.0\n"}
+    source: |
+      param text: string
+      output: yaml.decode[string](text, at: "/a/1/80")
+    output: "1.0"
+  - name: yaml with several documents
+    args: {"text": "a: 1\n---\nb: 1\n"}
+    source: |
+      param text: string
+      output: yaml.decode[any](text)
+    error: {code: GDX6105, at: "2:9"}
+  - name: yaml with a key that is a list
+    args: {"text": "[a]: 1\n"}
+    source: |
+      param text: string
+      output: yaml.decode[any](text)
+    error: {code: GDX6105, at: "2:9"}
+  - name: yaml with an unknown tag
+    args: {"text": "!x a\n"}
+    source: |
+      param text: string
+      output: yaml.decode[any](text)
+    error: {code: GDX6105, at: "2:9"}
+  - name: yaml with the same key twice
+    args: {"text": "a: 1\na: 2\n"}
+    source: |
+      param text: string
+      output: yaml.decode[any](text)
+    error: {code: GDX6102, at: "2:9"}
+  - name: yaml with a syntax error
+    args: {"text": "a: [1\n"}
+    source: |
+      param text: string
+      output: yaml.decode[any](text)
+    error: {code: GDX6101, at: "2:9"}
+  - name: yaml with infinity
+    args: {"text": ".inf\n"}
+    source: |
+      param text: string
+      output: yaml.decode[any](text)
+    error: {code: GDX6103, at: "2:9"}
+  - name: yaml with null for a string
+    args: {"text": "~\n"}
+    source: |
+      param text: string
+      output: yaml.decode[string](text)
+    error: {code: GDX6103, at: "2:9"}
+  - name: yaml with a float for an int
+    args: {"text": "1.0\n"}
+    source: |
+      param text: string
+      output: yaml.decode[int](text)
+    error: {code: GDX6103, at: "2:9"}
+  - name: yaml with a quoted number
+    args: {"text": "\"1\"\n"}
+    source: |
+      param text: string
+      output: yaml.decode[int](text)
+    error: {code: GDX6103, at: "2:9"}
+  - name: yaml with a string for a bool
+    args: {"text": "yes\n"}
+    source: |
+      param text: string
+      output: yaml.decode[bool](text)
+    error: {code: GDX6103, at: "2:9"}
+  - name: documents that were written can be read
+    source: |
+      type Check:
+          path: string
+          interval: duration = 30s
+
+      type Server:
+          name: string
+          port: int = 22
+          weight?: float
+          labels: map[string]
+          checks: list[Check]
+          note: string? = null
+
+      values:
+          web: Server
+              name: "web\u0001\"<é>\u007F"
+              weight: 2
+              labels:
+                  b: "2"
+                  a: "1"
+              checks:
+                  - path: "/health"
+                    interval: 90s
+                  - path: "/"
+
+      output: json.decode[Server](json(web)) == web and yaml.decode[Server](yaml(web)) == web
+    output: true
+  - name: bind
+    args: {"v": {"$map": {"name": "a", "weight": 2, "labels": {"$map": {}}, "checks": [{"$map": {"path": "/"}}]}}}
+    source: |
+      type Check:
+          path: string
+          interval: duration = 30s
+
+      type Server:
+          name: string
+          port: int = 22
+          weight?: float
+          labels: map[string]
+          checks: list[Check]
+          note: string? = null
+
+      param v: any
+
+      output: bind[Server](v)
+    output: {"name": "a", "port": 22, "weight": {"$float": "2.0"}, "labels": {"$map": {}}, "checks": [{"path": "/", "interval": {"$duration": "30s"}}], "note": null}
+  - name: bind with an unknown field
+    args: {"v": {"$map": {"a": 1, "b": 1}}}
+    source: |
+      type P:
+          a: int
+
+      param v: any
+      output: bind[P](v)
+    error: {code: GDX6103, at: "5:9"}
+  - name: bind with a missing field
+    args: {"v": {"$map": {}}}
+    source: |
+      type P:
+          a: int
+
+      param v: any
+      output: bind[P](v)
+    error: {code: GDX6103, at: "5:9"}
+  - name: bind with null
+    args: {"v": {"$map": {"a": null}}}
+    source: |
+      type P:
+          a: int
+
+      param v: any
+      output: bind[P](v)
+    error: {code: GDX6103, at: "5:9"}
+  - name: bind with another type
+    args: {"v": {"$map": {"a": "1"}}}
+    source: |
+      type P:
+          a: int
+
+      param v: any
+      output: bind[P](v)
+    error: {code: GDX6103, at: "5:9"}
+  - name: bind with a float
+    args: {"v": {"$map": {"a": {"$float": "1.0"}}}}
+    source: |
+      type P:
+          a: int
+
+      param v: any
+      output: bind[P](v)
+    error: {code: GDX6103, at: "5:9"}

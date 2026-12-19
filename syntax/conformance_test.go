@@ -15,9 +15,7 @@ func TestConformance(t *testing.T) {
 			if len(diags) == 0 {
 				t.Fatalf("accepted, want %s at %s", c.Error.Code, c.Error.At)
 			}
-			if d := diags[0]; d.Code != c.Error.Code || d.Span.Start.String() != c.Error.At {
-				t.Errorf("got %s %s, want %s at %s", d.Code, d, c.Error.Code, c.Error.At)
-			}
+			c.Error.Expect(t, diags[0])
 			return
 		}
 		if len(diags) > 0 {

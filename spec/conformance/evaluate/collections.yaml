@@ -1,0 +1,534 @@
+# Lists, maps, records and their functions: gdx.md, sections 5, 8.9 and 11; portability.md, section 8.
+cases:
+  - name: functions on lists
+    args: {a: [3, 1, 2, 1], e: []}
+    source: |
+      param a: list[int]
+      param e: list[int]
+      outputs:
+          len: len(a)
+          unique: unique(a)
+          reverse: reverse(a)
+          sort: sort(a)
+          take: [take(a, 2), take(a, 9), take(a, 0)]
+          drop: [drop(a, 2), drop(a, 9), drop(a, 0)]
+          flatten: flatten([a, e, [5]])
+          chunk: [chunk(a, 3), chunk(e, 3), chunk(a, 100)]
+          min: [min(a), max(a), min(4, 3, 5), max(4, 3, 5)]
+    output:
+      len: 4
+      unique: [3, 1, 2]
+      reverse: [1, 2, 1, 3]
+      sort: [1, 1, 2, 3]
+      take: [[3, 1], [3, 1, 2, 1], []]
+      drop: [[2, 1], [], [3, 1, 2, 1]]
+      flatten: [3, 1, 2, 1, 5]
+      chunk: [[[3, 1, 2], [1]], [], [[3, 1, 2, 1]]]
+      min: [1, 3, 3, 5]
+  - name: optional access to a list
+    args: {a: [3, 1]}
+    source: |
+      param a: list[int]
+      outputs:
+          first: first(a)
+          last: last(a)
+          at: at(a, 1)
+          negative: at(a, -1) ?? 0
+          after: at(a, 2)
+          none: first(drop(a, 2))
+    output: {first: 3, last: 1, at: 1, negative: 0}
+  - name: functions on maps
+    args: {m: {$map: {b: 2, a: 1, "Z": 3}}}
+    source: |
+      param m: map[int]
+      outputs:
+          len: len(m)
+          keys: keys(m)
+          values: values(m)
+          merge: merge(m, pick(m, ["a", "x"]), emptyMap())
+          pick: pick(m, ["a", "x"])
+          omit: omit(m, ["a", "x"])
+          at: at(m, "a") ?? 0
+          index: [m["a"] ?? 0, m["x"] ?? 0]
+    output:
+      len: 3
+      keys: [Z, a, b]
+      values: [3, 1, 2]
+      merge: {$map: {Z: 3, a: 1, b: 2}}
+      pick: {$map: {a: 1}}
+      omit: {$map: {Z: 3, b: 2}}
+      at: 1
+      index: [1, 0]
+  - name: merge takes the last entry
+    source: |
+      values:
+          a: map[int]
+              x: 1
+              y: 2
+          b: map[int]
+              y: 3
+
+      output: merge(a, b)
+    output: {$map: {x: 1, y: 3}}
+  - name: keys are in the order of code points
+    source: |
+      values:
+          m: map[int]
+              "\uFFFD": 1
+              "\uD83D\uDE00": 2
+              "a": 3
+
+      output: values(m)
+    output: [3, 1, 2]
+  - name: sortBy is stable
+    source: |
+      type Item:
+          name: string
+          size: int
+
+      values:
+          items: match true
+              true:
+                  - name: "b"
+                    size: 1
+                  - name: "a"
+                    size: 2
+                  - name: "c"
+                    size: 1
+
+      output: collect
+          each: item in sortBy(items, "size")
+          item: item.name
+    output: [b, c, a]
+  - name: sortBy with a computed field
+    args: {field: other}
+    source: |
+      param field: string
+
+      values:
+          items:
+              - name: "b"
+              - name: "a"
+
+      output: sortBy(items, field)
+    error: {code: GDX4005, at: "8:9"}
+  - name: index outside a list
+    args: {a: [1], i: 1}
+    source: |
+      param a: list[int]
+      param i: int
+      output: a[i]
+    error: {code: GDX4004, at: "3:10"}
+  - name: negative index
+    args: {a: [1]}
+    source: |
+      param a: list[int]
+      output: a[-1]
+    error: {code: GDX4004, at: "2:10"}
+  - name: arguments outside the domain of a function
+    args: {a: [1], i: 0}
+    source: |
+      param a: list[int]
+      param i: int
+      output: chunk(a, i)
+    error: {code: GDX4005, at: "3:9"}
+  - name: minimum of an empty list
+    args: {a: []}
+    source: |
+      param a: list[int]
+      output: a |> sort |> min
+    error: {code: GDX4005, at: "2:22"}
+  - name: rounding
+    args: {a: [{$float: "2.5"}, {$float: "-2.5"}, {$float: "1.2"}, {$float: "-1.2"}]}
+    source: |
+      param a: list[float]
+      output: collect
+          each: x in a
+          item: [floor(x), ceil(x), round(x)]
+    output: [[2, 3, 3], [-3, -2, -3], [1, 2, 1], [-2, -1, -1]]
+  - name: rounding outside the range
+    args: {a: {$float: "1e19"}}
+    source: |
+      param a: float
+      output: round(a)
+    error: {code: GDX4001, at: "2:9"}
+  - name: records with defaults
+    source: |
+      type Server:
+          name: string
+          port: int = 22
+          region?: string
+          note: string? = null
+
+      values:
+          a: Server
+              name: "web01"
+
+          b: Server
+              port: 80
+              name: "web02"
+              region: "eu"
+
+      outputs:
+          servers: [a, b]
+          region: a.region ?? "none"
+          port: a.port
+    output:
+      servers:
+        - {name: web01, port: 22, note: null}
+        - {name: web02, port: 80, region: eu, note: null}
+      region: none
+      port: 22
+  - name: a missing value leaves out an optional field or takes a default
+    source: |
+      type Config:
+          a?: string
+          b: string = "default"
+
+      values:
+          empty: Config
+              a: "x"
+
+          source: omit(values, [])
+          values: map[string]
+              other: "y"
+
+          c: Config
+              a: source["a"]
+              b: source["b"]
+
+      output: c
+    output: {b: default}
+  - name: forwarding
+    source: |
+      type Source:
+          a: int
+          b?: int
+          c: int = 3
+
+      type Target:
+          a: int
+          b: int = 5
+          c: int = 6
+
+      values:
+          s: Source
+              a: 1
+
+          t: Target
+              forward s except [c]
+
+          u: Target
+              forward s only [a, b]
+              a: 9
+
+      output: [t, u]
+    output: [{a: 1, b: 5, c: 6}, {a: 9, b: 5, c: 6}]
+  - name: generic and partial types
+    source: |
+      type Page[T]:
+          items: list[T]
+          next?: string?
+
+      type Settings:
+          host: string
+          port: int = 1
+
+      values:
+          page: Page[int]
+              items: [1]
+              next: null
+
+          patch: partial[Settings]
+              port: 2
+
+      output: "$(len(page.items)) $(page.next is null) $(patch.host is missing) $(patch.port ?? 0)"
+    output: 1 true true 2
+  - name: embedding
+    source: |
+      type Target:
+          host: string
+          port: int = 22
+
+      type Server:
+          embed Target
+          name: string
+
+      output: Server
+          name: "a"
+          host: "b"
+    output: {host: b, port: 22, name: a}
+  - name: collect a list
+    args: {a: [1, 2, 3]}
+    source: |
+      param a: list[int]
+      output: collect
+          each: i, x in a
+          when: x != 2
+          item: "$i=$x"
+    output: ["0=1", "2=3"]
+  - name: collect a map
+    args: {m: {$map: {b: 1, a: 2}}}
+    source: |
+      param m: map[int]
+      outputs:
+          order: collect
+              each: k, v in m
+              item: "$k$v"
+          map: collect
+              each: k, v in m
+              key: upper(k)
+              item:
+                  value: v
+    output:
+      order: [a2, b1]
+      map: {$map: {A: {value: 2}, B: {value: 1}}}
+  - name: collect with a key that occurs twice
+    args: {a: [x, x]}
+    source: |
+      param a: list[string]
+      output: collect
+          each: x in a
+          key: x
+          item: 1
+    error: {code: GDX4007, at: "2:9"}
+  - name: match with a string
+    args: {system: rocky}
+    source: |
+      param system: string
+
+      values:
+          family: match system
+              "debian", "ubuntu": "debian"
+              "rhel", "rocky": "redhat"
+
+          packages: match family
+              "debian": ["apache2"]
+              else:
+                  - "httpd"
+                  - "mod_ssl"
+
+      output: packages
+    output: [httpd, mod_ssl]
+  - name: match with an int and a bool
+    args: {code: -1}
+    source: |
+      param code: int
+      outputs:
+          a: match code
+              0, 1: "ok"
+              -1: "not started"
+          b: match code < 0
+              true: "negative"
+              false: "positive"
+    output: {a: not started, b: negative}
+  - name: match without a fitting case
+    args: {x: c}
+    source: |
+      param x: string
+      output: match lower(x)
+          "a": 1
+          "b": 2
+    error: {code: GDX4010, at: "2:15"}
+  - name: match evaluates the chosen value only
+    args: {n: 0}
+    source: |
+      param n: int
+      output: match n
+          0: "none"
+          else: "$(1 / n)"
+    output: none
+  - name: missing and null
+    args: {given: x}
+    source: |
+      type Args:
+          none: int
+
+      param given: string? = null
+      param nothing: string? = null
+      param other: string = "o"
+
+      outputs:
+          args: [args.given is present, args.nothing is missing, args.other is missing]
+          tests: [given has value, nothing is null, nothing has value, args.other is null]
+          fallback: [given ?? "d", nothing ?? "d", args.other ?? "d"]
+          default: [default(args.nothing, "d"), default(args.given, "d")]
+          params: params
+    output:
+      args: [true, true, true]
+      tests: [true, true, false, false]
+      fallback: [x, d, d]
+      default: [d, x]
+      params: {given: x, nothing: null, other: o}
+  - name: computed defaults
+    args: {application: app}
+    source: |
+      param configFile: string = "$configDir/app.yaml"
+      param configDir: string = "$(params.root)/config"
+      param root: string = "/opt/$application"
+      param application: string
+
+      output: configFile
+    output: /opt/app/config/app.yaml
+  - name: values in any order
+    source: |
+      values:
+          c: "$b!"
+          b: "$a$a"
+          a: "x"
+
+      output: c
+    output: xx!
+  - name: dynamic values
+    args: {v: {$map: {a: [1, {$map: {b: x}}]}}}
+    source: |
+      param v: any
+      values:
+          list: v.a ?? null
+          second: match list is list[any]
+              true: "yes"
+              false: "no"
+
+      outputs:
+          list: second
+          missing: v["x"] is missing
+          is: [v is map[any], v is list[any], v is map[int]]
+    output: {list: yes, missing: true, is: [true, false, false]}
+  - name: field of a dynamic value that is no map
+    args: {v: 1}
+    source: |
+      param v: any
+      output: v.a is present
+    error: {code: GDX4009, at: "2:10"}
+  - name: output with a declared type
+    source: |
+      output: list[float] = [1, 2]
+    output: [{$float: "1.0"}, {$float: "2.0"}]
+  - name: no output
+    source: |
+      param a: int = 1
+    output: {$missing: true}
+  - name: navigation in a value of the type any
+    args:
+      v: {$map: {list: [{$map: {name: a}}], none: null, n: 1}}
+    source: |
+      param v: any
+
+      outputs:
+          found: v.list[0].name ?? "-"
+          outside: v.list[1].name ?? "-"
+          negative: v.list[-1] ?? "-"
+          absent: v.x.y[0]["z"] ?? "-"
+          none: v.none.x ?? "-"
+          gone: v.none is missing
+          index: (v["list"][0]["name"] ?? "") == "a"
+          narrowed: v.n + 1 if v.n is int else 0
+          test: v.x is int
+    output: {found: a, outside: "-", negative: "-", absent: "-", none: "-", gone: false, index: true, narrowed: 2, test: false}
+  - name: index into a dynamic map with a number
+    args: {v: {$map: {a: 1}}}
+    source: |
+      param v: any
+      output: v[0] is present
+    error: {code: GDX4009, at: "2:10"}
+  - name: values that become any
+    source: |
+      type R:
+          z: duration
+          a?: string
+          n: string? = null
+
+      values:
+          r: R
+              z: 1m
+          box: match true
+              true: r
+              false: r
+
+      output: list[any] = [r, 1, "a", [1.5, "b"], 2s, r.z]
+    output: [{$map: {z: {$duration: "1m"}, n: null}}, 1, a, [{$float: "1.5"}, b], {$duration: "2s"}, {$duration: "1m"}]
+  - name: type tests of dynamic values
+    args:
+      v: {$map: {a: 1, b: [x, null]}}
+      d: {$duration: "1s"}
+    source: |
+      type Exact:
+          a: int
+          b: list[string?]
+          c?: int
+
+      type Defaults:
+          a: int
+          b: list[string?]
+          d: int = 1
+
+      type Less:
+          a: int
+
+      param v: any
+      param d: any
+
+      output: [v is Exact, v is Defaults, v is Less, v is map[any], v.b is list[string], v.b is list[string?], d is duration, d is int, v.x is any]
+    output: [true, false, false, true, false, true, true, false, false]
+  - name: equality of dynamic values
+    args:
+      a: {$map: {x: [1, {$float: "1.0"}, null], y: {$bytes: "AQ=="}, t: {$datetime: "2026-01-01T00:00:00Z"}}}
+      b: {$map: {x: [1, {$float: "1.0"}, null], y: {$bytes: "AQ=="}, t: {$datetime: "2026-01-01T00:00:00Z"}}}
+      c: {$map: {x: [{$float: "1.0"}, 1, null], y: {$bytes: "AQ=="}, t: {$datetime: "2026-01-01T00:00:00Z"}}}
+    source: |
+      param a: any
+      param b: any
+      param c: any
+      output: [a == b, a == c, a != b, a == 1, (a.x ?? null) == null, (a.y ?? 1) == (b.y ?? 2)]
+    output: [true, false, false, false, false, true]
+  - name: conversion of maps and nested lists
+    args: {m: {$map: {a: [1, 2]}}, n: null}
+    source: |
+      param m: map[list[int]]
+      param n: int?
+      outputs:
+          floats: convert[map[list[float]]](m)
+          text: convert[list[list[string]]](values(m))
+          none: convert[float?](n)
+    output: {floats: {$map: {a: [{$float: "1.0"}, {$float: "2.0"}]}}, text: [["1", "2"]], none: null}
+  - name: common types
+    args: {flag: true, ratio: {$float: "0.5"}}
+    source: |
+      param flag: bool
+      param ratio: float
+      type P:
+          x: float
+          y: list[float]
+
+      values:
+          p: P
+              x: 1 if flag else 2
+              y: [1, 2.5]
+
+      outputs:
+          nullable: [1, null, 2]
+          nested: [[], [1.5], []]
+          maps: [emptyMap(), merge(emptyMap[int](), emptyMap())]
+          cond: 1 if flag else 2.5
+          record: p
+          default: 1 ?? ratio
+          in: [ratio in [ratio, 2], ratio in [1, 0.5], 1 in []]
+    output:
+      nullable: [1, null, 2]
+      nested: [[], [{$float: "1.5"}], []]
+      maps: [{$map: {}}, {$map: {}}]
+      cond: {$float: "1.0"}
+      record: {x: {$float: "1.0"}, y: [{$float: "1.0"}, {$float: "2.5"}]}
+      default: {$float: "1.0"}
+      in: [true, true, false]
+  - name: the types of records in a list
+    source: |
+      values:
+          list:
+              - x: 1.5
+                y: null
+              - y: 2
+                x: 2.0
+
+      output: json(list)
+    output: '[{"x":1.5,"y":null},{"x":2.0,"y":2}]'
