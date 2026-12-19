@@ -164,7 +164,7 @@ More rules:
 - Other attributes of the old file, such as extended attributes and hard links, are not kept.
 - After a failure the target is as it was before, and no temporary file is left.
 
-Replacing a file needs the right to write its directory. The permissions of the old file do not protect it.
+Replacing a file needs the right to write its directory. The permissions of the old file do not protect it from being replaced. The engine reads the old file to compare it, whatever its size is; if it may not read the file, the operation fails with `GDX5202`.
 
 ## 4.3. fs.stat
 

@@ -216,7 +216,11 @@ func (ps *paramsOf) embed(d *syntax.Embed) {
 		in := &ir.Param{Var: &ir.Var{Type: f.Type}}
 		switch {
 		case f.Default != nil:
-			ps.add(name, in, func(t types.Type) ir.Expr { return ps.literal(d.Type.Range, f.Default.Value, t) })
+			ps.add(name, in, func(t types.Type) ir.Expr {
+				x := ps.literal(d.Type.Range, f.Default.Value, t)
+				x.Base().Span = f.Default.Span
+				return x
+			})
 		case f.Optional:
 			ps.reportf(diag.TypeMismatch, d.Type.Range, "the optional field %q has no default, so it cannot be a parameter", f.Name)
 		default:

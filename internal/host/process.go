@@ -3,6 +3,7 @@ package host
 import (
 	"cmp"
 	"context"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -35,17 +36,14 @@ func (Local) Exec(ctx context.Context, p Process) (Exit, error) {
 	if !ok {
 		return Exit{}, &Error{Code: diag.ProgramNotFound, Msg: "no program " + p.Args[0]}
 	}
-	var stdout, stderr buffer
-	cmd := &exec.Cmd{
-		Path: program, Args: p.Args, Env: env, Dir: p.Dir,
-		Stdin: strings.NewReader(p.Stdin), Stdout: &stdout, Stderr: &stderr,
-	}
-	if err := cmd.Start(); err != nil {
+	cmd := &exec.Cmd{Path: program, Args: p.Args, Env: env, Dir: p.Dir}
+	s, err := start(cmd, p.Stdin)
+	if err != nil {
 		return Exit{}, &Error{Code: diag.StartFailed, Msg: err.Error()}
 	}
-	ended, canceled := wait(ctx, cmd)
+	ended, canceled := s.wait(ctx)
 
-	out := Exit{Started: true, Stdout: stdout.text(), Stderr: stderr.text()}
+	out := Exit{Started: true, Stdout: s.stdout.text(), Stderr: s.stderr.text()}
 	if ended && cmd.ProcessState.Exited() {
 		out.Code = new(cmd.ProcessState.ExitCode())
 	}
@@ -64,8 +62,8 @@ func findProgram(p Process, env []string) (string, bool) {
 	name := p.Args[0]
 	if filepath.Base(name) != name {
 		path := name
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(p.Dir, path)
+		if !filepath.IsAbs(path) && p.Dir != "" {
+			path = within(p.Dir, path)
 		}
 		_, err := os.Stat(path)
 		return name, err == nil
@@ -80,34 +78,77 @@ func findProgram(p Process, env []string) (string, bool) {
 		if !filepath.IsAbs(dir) {
 			continue
 		}
-		if found, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+		found, err := exec.LookPath(within(dir, name))
+		if err != nil {
+			continue
+		}
+		if info, err := os.Stat(found); err == nil && info.Mode().IsRegular() {
 			return found, true
 		}
 	}
 	return "", false
 }
 
-// wait waits until the process has ended and its output was read. If ctx is
-// done before that, the operation is canceled: wait asks the process to end,
-// and then kills it. ended is false if its output is still open after that.
-func wait(ctx context.Context, cmd *exec.Cmd) (ended, canceled bool) {
-	done := make(chan struct{})
+// within joins paths like the system does. filepath.Join would remove a ".."
+// that can follow a symbolic link.
+func within(dir, path string) string { return dir + string(filepath.Separator) + path }
+
+// process is a program that runs.
+type process struct {
+	cmd            *exec.Cmd
+	stdout, stderr buffer
+	pipes          []io.Closer
+	done           chan struct{} // closed when it ended and its output was read
+}
+
+// start starts a program.
+func start(cmd *exec.Cmd, stdin string) (*process, error) {
+	p := &process{cmd: cmd, done: make(chan struct{})}
+	in, errIn := cmd.StdinPipe()
+	stdout, errOut := cmd.StdoutPipe()
+	stderr, errErr := cmd.StderrPipe()
+	if err := cmp.Or(errIn, errOut, errErr); err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	p.pipes = []io.Closer{in, stdout, stderr}
 	go func() {
-		defer close(done)
+		_, _ = io.WriteString(in, stdin) // the program can end without reading it
+		_ = in.Close()
+	}()
+	var reading sync.WaitGroup
+	reading.Go(func() { _, _ = io.Copy(&p.stdout, stdout) })
+	reading.Go(func() { _, _ = io.Copy(&p.stderr, stderr) })
+	go func() {
+		defer close(p.done)
+		reading.Wait()
 		_ = cmd.Wait() // ProcessState says how the process ended
 	}()
+	return p, nil
+}
+
+// wait waits until the process has ended and its output was read. If ctx is
+// done before that, the operation is canceled: wait asks the process to end,
+// and then kills it. ended is false if its output is still open after that;
+// wait then closes it.
+func (p *process) wait(ctx context.Context) (ended, canceled bool) {
 	select {
-	case <-done:
-		return true, false
+	case <-p.done:
+		return true, ctx.Err() != nil
 	case <-ctx.Done():
 	}
 	for _, stop := range []func(*os.Process) error{interrupt, (*os.Process).Kill} {
-		_ = stop(cmd.Process)
+		_ = stop(p.cmd.Process)
 		select {
-		case <-done:
+		case <-p.done:
 			return true, true
 		case <-time.After(stopGrace):
 		}
+	}
+	for _, pipe := range p.pipes {
+		_ = pipe.Close()
 	}
 	return false, true
 }

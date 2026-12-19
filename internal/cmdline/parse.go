@@ -33,7 +33,7 @@ type parser struct {
 	// from has the way in which a parameter was given: "option" or
 	// "positional".
 	from map[string]string
-	file string // the argument file, or ""
+	file *string // the argument file
 	errs []error
 }
 
@@ -55,8 +55,8 @@ func Parse(p *ir.Program, argv []string, read func(path string) ([]byte, error))
 	if err := r.parse(argv); err != nil {
 		return nil, err
 	}
-	if r.file != "" {
-		r.readFile()
+	if r.file != nil {
+		r.readFile(*r.file)
 	}
 	for _, in := range p.Inputs {
 		if _, ok := r.args[in.Var.Name]; !ok && in.Default == nil && r.from[in.Var.Name] == "" {
@@ -117,10 +117,10 @@ func (r *parser) parse(argv []string) error {
 			value = "true"
 		}
 		if name == argsFile {
-			if r.file != "" {
+			if r.file != nil {
 				r.failf("the option --%s is given twice", name)
 			}
-			r.file = value
+			r.file = &value
 			continue
 		}
 		r.option(in, value)
@@ -187,7 +187,10 @@ func (r *parser) positional(text string) {
 // add reads the text of a value, an element or an entry.
 func (r *parser) add(in *ir.Param, text string) error {
 	name, t := in.Var.Name, in.Var.Type
-	if !OnCommandLine(t) {
+	if name == help {
+		return fmt.Errorf("this parameter can only be given with --%s", argsFile)
+	}
+	if fileOnly(in) {
 		return fmt.Errorf("a value of the type %s can only be given with --%s", t, argsFile)
 	}
 	switch t.Kind {
@@ -237,13 +240,17 @@ func scalar(text string, t types.Type) (any, error) {
 	return v, nil
 }
 
-// OnCommandLine reports whether an option can give a value of this type.
-// Others are given in the argument file.
-func OnCommandLine(t types.Type) bool {
-	if t.Kind == types.List || t.Kind == types.Map {
-		return t.Elem != nil && isScalar(*t.Elem)
+// fileOnly reports whether only the argument file can give a parameter: the
+// text of an option cannot have its type, or its option is --help.
+func fileOnly(in *ir.Param) bool {
+	t := in.Var.Type
+	if in.Var.Name == help {
+		return true
 	}
-	return isScalar(t)
+	if t.Kind == types.List || t.Kind == types.Map {
+		return t.Elem == nil || !isScalar(*t.Elem)
+	}
+	return !isScalar(t)
 }
 
 func isScalar(t types.Type) bool {
@@ -256,19 +263,19 @@ func isScalar(t types.Type) bool {
 
 // readFile takes the values of the argument file for the parameters that the
 // command line does not give.
-func (r *parser) readFile() {
-	data, err := r.read(r.file)
+func (r *parser) readFile(path string) {
+	data, err := r.read(path)
 	if err != nil {
 		r.failf("--%s: %w", argsFile, err)
 		return
 	}
 	format := "yaml"
-	if filepath.Ext(r.file) == ".json" {
+	if filepath.Ext(path) == ".json" {
 		format = "json"
 	}
 	doc, err := rt.Document(string(data), format)
 	if err != nil {
-		r.failf("%s: %w", r.file, err)
+		r.failf("%s: %w", path, err)
 		return
 	}
 	for _, name := range rt.SortedKeys(doc) {
@@ -278,12 +285,12 @@ func (r *parser) readFile() {
 			if s := diag.Suggest(name, r.names); s != "" {
 				hint = fmt.Sprintf("; did you mean %q?", s)
 			}
-			r.failf("%s: /%s: the scenario has no such parameter%s", r.file, name, hint)
+			r.failf("%s: /%s: the scenario has no such parameter%s", path, name, hint)
 			continue
 		}
 		v, err := rt.Bind(doc[name], in.Var.Type, "/"+name)
 		if err != nil {
-			r.failf("%s: %w", r.file, err)
+			r.failf("%s: %w", path, err)
 			continue
 		}
 		if r.from[name] == "" {

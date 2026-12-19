@@ -95,6 +95,10 @@ func (e *Engine) operation(ctx context.Context, op *ir.Op, env *eval.Env) error 
 		r, err = e.perform(ctx, op, ev.Args)
 		if err == nil && op.Output != nil {
 			err = publish(op, env, r)
+			if err == nil && ctx.Err() != nil { // the deadline covers the output
+				r.output = rt.Missing
+				err = canceled(ctx, op)
+			}
 		}
 		r.duration = time.Since(start)
 	}
@@ -158,6 +162,9 @@ func (e *Engine) perform(ctx context.Context, op *ir.Op, args map[string]any) (*
 		return r, failure(op, known.Code, known)
 	}
 	r.outcome = unknown
+	if ctx.Err() == nil { // the host broke its contract
+		return r, failure(op, "", err)
+	}
 	return r, canceled(ctx, op)
 }
 

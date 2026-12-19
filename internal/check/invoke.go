@@ -78,6 +78,9 @@ func (op *operation) check(c *checker) ir.Step {
 			out.Description = c.property(x.Description, stringType)
 		}
 		if cmd == nil {
+			if x.Primary != nil {
+				c.finish(c.expr(x.Primary))
+			}
 			for _, f := range slices.Concat(x.Args, x.Fields) {
 				c.finish(c.value(f.Value, nil))
 			}
@@ -151,13 +154,13 @@ func (c *checker) arguments(x *syntax.Invoke, cmd *contract.Command) *ir.Record 
 	args := c.build(&construction{
 		Node: x, typ: t, forward: x.Forward, fields: fields, at: x.Name.Range, unknown: diag.UnknownArgument,
 	})
-	if c.finish(args) {
-		c.argumentLimits(args, cmd)
-	}
+	c.finish(args)
+	c.argumentLimits(args, cmd)
 	return args
 }
 
-// argumentLimits checks the constant arguments against their limits.
+// argumentLimits checks the constant arguments against their limits. An
+// argument with an error of its own is skipped.
 func (c *checker) argumentLimits(args *ir.Record, cmd *contract.Command) {
 	for _, f := range args.Fields {
 		if f.Value == nil || isInvalid(f.Value) || firstVariable(f.Value) != nil {

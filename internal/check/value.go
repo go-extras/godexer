@@ -143,10 +143,12 @@ func (c *checker) build(x *construction) *ir.Record {
 			ok = false
 			continue
 		}
-		if given[f.Key] == nil {
-			given[f.Key] = c.value(f.Value, &field.Type)
-			order[f.Key] = i
+		v := c.value(f.Value, &field.Type)
+		if given[f.Key] != nil { // reported as a duplicate
+			c.finish(v)
+			continue
 		}
+		given[f.Key], order[f.Key] = v, i
 	}
 	known := true // which fields the record gets
 	if x.forward != nil {
@@ -172,7 +174,9 @@ func (c *checker) build(x *construction) *ir.Record {
 			continue
 		}
 		v, valid := c.fieldValue(v, field, at)
-		ok = ok && valid
+		if !valid {
+			v, ok = c.invalid(x.Node), false
+		}
 		out.Fields = append(out.Fields, &ir.Field{Name: field.Name, Value: v})
 	}
 	if !ok {

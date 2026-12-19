@@ -5,8 +5,10 @@ package host_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -32,6 +34,15 @@ func TestLocal_Exec(t *testing.T) {
 	write(t, dir+"/tool", "#!/bin/sh\necho \"tool $*\"\n", 0o755)
 	write(t, dir+"/data", "text", 0o644)
 	write(t, dir+"/broken", "#!/no/such/interpreter\n", 0o755)
+	for _, err := range []error{
+		os.MkdirAll(dir+"/pipes", 0o755), syscall.Mkfifo(dir+"/pipes/tool", 0o755), os.Chmod(dir+"/pipes/tool", 0o755),
+		os.MkdirAll(dir+"/a/b", 0o755), os.MkdirAll(dir+"/links", 0o755), os.Symlink(dir+"/a/b", dir+"/links/b"),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, dir+"/a/linked", "#!/bin/sh\necho linked\n", 0o755)
 
 	tests := []struct {
 		name   string
@@ -51,6 +62,15 @@ func TestLocal_Exec(t *testing.T) {
 		{name: "path of the new environment", p: host.Process{
 			Args: []string{"tool", "x"}, Env: map[string]string{"PATH": "relative:" + dir + ":/bin"},
 		}, stdout: "tool x\n"},
+		{name: "a pipe is no program", p: host.Process{
+			Args: []string{"tool"}, Env: map[string]string{"PATH": dir + "/pipes:" + dir},
+		}, stdout: "tool \n"},
+		{name: "two dots after a link in the path", p: host.Process{
+			Args: []string{"linked"}, Env: map[string]string{"PATH": dir + "/links/b/.."},
+		}, stdout: "linked\n"},
+		{name: "two dots after a link in the directory", p: host.Process{
+			Args: []string{"../linked"}, Dir: dir + "/links/b",
+		}, stdout: "linked\n"},
 		{name: "path relative to the directory", p: host.Process{Args: []string{"./tool"}, Dir: dir}, stdout: "tool \n"},
 		{name: "output that is not text", p: host.Process{Args: []string{"printf", `a\377\376b\342\202c`}}, stdout: "a\uFFFD\uFFFDb\uFFFDc"},
 		{name: "signal", p: host.Process{Args: []string{"sh", "-c", "echo a; kill -9 $$"}}, stdout: "a\n", exit: -1, code: diag.EndedBySignal},
@@ -98,6 +118,56 @@ func TestLocal_Exec_Canceled(t *testing.T) {
 			c.Assert(got.Stdout, qt.Equals, "a\n")
 			c.Assert(time.Since(start) < 10*time.Second, qt.IsTrue)
 		})
+	}
+}
+
+// A child that keeps the output open does not keep the program busy after the
+// operation was canceled.
+func TestLocal_Exec_OutputStaysOpen(t *testing.T) {
+	c := qt.New(t)
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	script := "trap '' TERM; echo a; (sleep 30; sleep 1) & sleep 30"
+	got, err := host.Local{}.Exec(ctx, host.Process{Args: []string{"sh", "-c", script}})
+	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+	c.Assert(got.Stdout, qt.Equals, "a\n")
+	c.Assert(got.Code, qt.IsNil)
+	for end := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	c.Assert(runtime.NumGoroutine() <= before, qt.IsTrue)
+}
+
+func TestLocal_ReadFile_Canceled(t *testing.T) {
+	c := qt.New(t)
+	path := t.TempDir() + "/pipe"
+	c.Assert(syscall.Mkfifo(path, 0o600), qt.IsNil)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err := host.Local{}.ReadFile(ctx, path)
+	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+	// Let the read end.
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(f.Close(), qt.IsNil)
+}
+
+func TestLocal_WriteFile_Links(t *testing.T) {
+	for links, want := range map[int]string{40: "", 41: diag.FileError} {
+		dir := t.TempDir()
+		last := "file"
+		for i := range links {
+			next := fmt.Sprintf("link%d", i)
+			if err := os.Symlink(last, filepath.Join(dir, next)); err != nil {
+				t.Fatal(err)
+			}
+			last = next
+		}
+		_, err := host.Local{}.WriteFile(t.Context(), host.File{Path: filepath.Join(dir, last), Content: "a"})
+		if got := code(err); got != want {
+			t.Errorf("%d links: got %q, want %q", links, got, want)
+		}
 	}
 }
 
@@ -203,6 +273,7 @@ func TestLocal_FileFailures(t *testing.T) {
 		{"write a pipe", save, "pipe", diag.WrongFileKind, false},
 		{"write a loop of links", save, "loop", diag.FileError, false},
 		{"write without permission", save, "locked/x", diag.PermissionDenied, true},
+		{"write what cannot be compared", save, "secret", diag.PermissionDenied, true},
 		{"list nothing", list, "nope", diag.FileNotFound, false},
 		{"list a file", list, "binary", diag.WrongFileKind, false},
 	}

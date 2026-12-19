@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,8 +20,21 @@ import (
 type Local struct{}
 
 // ReadFile implements Host.
-func (Local) ReadFile(_ context.Context, path string) (string, error) {
-	data, err := os.ReadFile(path)
+func (Local) ReadFile(ctx context.Context, path string) (string, error) {
+	var data []byte
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		data, err = os.ReadFile(path)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		// A named pipe that nobody writes to can block the system call for
+		// any time. Nothing can end it, so it is left behind.
+		return "", context.Cause(ctx)
+	}
 	if err != nil {
 		return "", fileError(err)
 	}
@@ -51,7 +65,13 @@ func (Local) WriteFile(_ context.Context, f File) (bool, error) {
 	if f.Permissions != nil {
 		mode = fileMode(*f.Permissions)
 	}
-	if old != nil && sameContent(path, old, f.Content) {
+	same := false
+	if old != nil {
+		if same, err = sameContent(path, f.Content); err != nil {
+			return false, fileError(err)
+		}
+	}
+	if same {
 		if old.Mode()&permissionBits == mode {
 			return false, nil
 		}
@@ -66,12 +86,20 @@ func (Local) WriteFile(_ context.Context, f File) (bool, error) {
 	return true, nil
 }
 
-func sameContent(path string, info fs.FileInfo, content string) bool {
-	if info.Size() != int64(len(content)) {
-		return false
+// sameContent opens the file also if its size differs: whether the operation
+// can look at the file must not depend on the content.
+func sameContent(path, content string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
 	}
-	data, err := os.ReadFile(path)
-	return err == nil && string(data) == content
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() != int64(len(content)) {
+		return false, err
+	}
+	data, err := io.ReadAll(f)
+	return string(data) == content, err
 }
 
 // maxLinks is the number of symbolic links that a path can have at its end.
@@ -80,10 +108,13 @@ const maxLinks = 40
 // followLinks returns the path that a symbolic link points to, also if
 // nothing is there. The directories in the path are left to the system.
 func followLinks(path string) (string, error) {
-	for range maxLinks {
+	for links := 0; ; links++ {
 		target, err := os.Readlink(path)
 		if err != nil { // not a link, or nothing
 			return path, nil //nolint:nilerr // the caller looks at the path
+		}
+		if links == maxLinks {
+			return "", &fs.PathError{Op: "open", Path: path, Err: syscall.ELOOP}
 		}
 		if !filepath.IsAbs(target) {
 			dir, _ := filepath.Split(path)
@@ -91,7 +122,6 @@ func followLinks(path string) (string, error) {
 		}
 		path = target
 	}
-	return "", &fs.PathError{Op: "open", Path: path, Err: syscall.ELOOP}
 }
 
 // replace writes a file next to the target and renames it, so that nobody

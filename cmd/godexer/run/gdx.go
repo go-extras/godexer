@@ -59,7 +59,9 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 		return shared.NewExitError(shared.ExitFailed, withSource(err, s.Source))
 	}
 	if out != rt.Missing {
-		fmt.Fprintln(cmd.OutOrStdout(), rt.JSON(out, s.Program.Output.Base().Type))
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), rt.JSON(out, s.Program.Output.Base().Type)); err != nil {
+			return shared.NewExitErrorf(shared.ExitFailed, "the scenario succeeded, but its output cannot be written: %w", err)
+		}
 	}
 	return nil
 }

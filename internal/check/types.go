@@ -105,7 +105,7 @@ func (c *checker) members(members []syntax.Node, formals map[string]types.Type) 
 		case *syntax.Member:
 			f := types.Field{Name: m.Name.Name, Optional: m.Optional, Type: c.resolveType(m.Type, formals)}
 			if m.Default != nil {
-				f.Default = &types.Constant{}
+				f.Default = &types.Constant{Span: c.span(m.Default.Position())}
 				c.defaults = append(c.defaults, func() { f.Default.Value = c.constantOf(m.Default, f.Type) })
 			}
 			add(f, m.Name.Range)

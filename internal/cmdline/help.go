@@ -3,6 +3,7 @@ package cmdline
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -55,15 +56,18 @@ func Help(w io.Writer, p *ir.Program, command, source string) {
 	fmt.Fprintf(w, "  -h, --%s\n      Print this text.\n", help)
 }
 
+// lineBreak is a line break between the parts of an expression.
+var lineBreak = regexp.MustCompile(`\s*\n\s*`)
+
 func describe(w io.Writer, name string, in *ir.Param, source string) {
 	notes := []string{in.Var.Type.String()}
 	if in.Default == nil {
 		notes = append(notes, "required")
 	} else {
 		at := in.Default.Base().Span
-		notes = append(notes, "default "+strings.Join(strings.Fields(source[at.Start.Offset:at.End.Offset]), " "))
+		notes = append(notes, "default "+lineBreak.ReplaceAllString(source[at.Start.Offset:at.End.Offset], " "))
 	}
-	if !OnCommandLine(in.Var.Type) {
+	if fileOnly(in) {
 		notes = append(notes, "only with --"+argsFile)
 	}
 	fmt.Fprintf(w, "  %s  (%s)\n", name, strings.Join(notes, ", "))

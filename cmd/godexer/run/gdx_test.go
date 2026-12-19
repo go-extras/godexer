@@ -141,6 +141,25 @@ Options:
 	}
 }
 
+type closed struct{}
+
+func (closed) Write([]byte) (int, error) { return 0, errors.New("closed pipe") }
+
+func TestRunCmd_GDXOutputCannotBeWritten(t *testing.T) {
+	c := qt.New(t)
+	path := filepath.Join(t.TempDir(), "main.gdx")
+	c.Assert(os.WriteFile(path, []byte("output: 1\n"), 0o600), qt.IsNil)
+	cmd := newRunCmd().Cmd()
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetOut(closed{})
+	cmd.SetArgs([]string{path})
+	err := cmd.Execute()
+	c.Assert(err, qt.ErrorMatches, `.*its output cannot be written: closed pipe`)
+	exitErr, ok := errors.AsType[*shared.ExitError](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(exitErr.Code, qt.Equals, shared.ExitFailed)
+}
+
 // Flags of a YAML scenario can stand before and after its path.
 func TestRunCmd_FlagsAfterThePath(t *testing.T) {
 	c := qt.New(t)

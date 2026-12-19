@@ -79,3 +79,49 @@ func TestEngine_Canceled(t *testing.T) {
 		})
 	}
 }
+
+// slow is a machine that ends an operation after the deadline.
+type slow struct {
+	host.Local
+	err error
+}
+
+func (m slow) ReadFile(ctx context.Context, _ string) (string, error) {
+	if m.err == nil {
+		<-ctx.Done()
+	}
+	return "text", m.err
+}
+
+func TestEngine_Failures(t *testing.T) {
+	tests := []struct {
+		name    string
+		machine host.Host
+		code    string
+		msg     string
+		outcome string
+	}{
+		{"deadline during the output", slow{}, diag.Timeout, "context deadline exceeded", "completed"},
+		{"error without a code", slow{err: errors.New("broken")}, "", "broken", "unknown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			p := load(t, "readfile \"a\" as a:\n    output: len(result.output)\n")
+			env, err := eval.Bind(p, nil)
+			c.Assert(err, qt.IsNil)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			var last map[string]any
+			e := &engine.Engine{Host: tt.machine, Report: func(ev engine.Event) { last = ev.Result }}
+			_, err = e.Run(ctx, p, env)
+			failure, ok := errors.AsType[*eval.Error](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(failure.Code, qt.Equals, tt.code)
+			c.Assert(failure.Message, qt.Equals, tt.msg)
+			c.Assert(last["outcome"], qt.Equals, tt.outcome)
+			_, published := last["output"]
+			c.Assert(published, qt.IsFalse)
+		})
+	}
+}
