@@ -146,6 +146,33 @@ A test has failed if its result differs from the expected value, or if its evalu
 
 The exit status is 0 if all tests passed, 1 if one failed, 2 for an invalid command line, and 3 if a file has errors.
 
+## History
+
+```text
+godexer run --history directory scenario.gdx [arguments]
+godexer history directory [id | --last] [--json]
+```
+
+With `--history`, the executor keeps a record of every run in the directory: who ran which scenario, when, on which machines, with which result, and what changed. A run is recorded when it has started, that is after the arguments and the secrets were accepted. A run that did not start is not recorded.
+
+The directory is created if it does not exist, readable by its owner only. Each run is a file `<id>.json` that only its owner can read. The id begins with the time of the start in UTC, `YYYYMMDDTHHMMSSZ`, so that the names sort by time. A tool writes the file in one step, so that a reader never sees half of it. If the record cannot be written, the tool says so on standard error, and the exit status stays that of the run.
+
+A record is a JSON object:
+
+| Field | Value |
+|---|---|
+| `version` | `1` |
+| `id`, `scenario` | The id, and the path of the scenario as it was given |
+| `user`, `host` | The user and the machine that ran the tool |
+| `started`, `ended` | Times in RFC 3339, UTC |
+| `status` | `"success"` or `"failed"` |
+| `error` | For a failed run: `code`, `message` and `at` (`file:line:column`) |
+| `steps` | Every execution of an operation, a module invocation or a group that ended, in the order in which they ended |
+
+A step has `operation`, `module` for a module invocation, `group: true` for a group, `at`, `machine`, `index` and `key` of a repeated step, `description`, `args`, `status`, `changed` (`null` if it is not known), `attempts`, `duration` (a duration literal) and `error` with `code` and `message`. The arguments use the notation of [portability.md](portability.md), section 16. A sensitive value is `{"$redacted": true}`, as in every event (secrets.md, section 7). A record holds no secret.
+
+`godexer history directory` lists the runs, the oldest first: the id, the time, the user, the status, the number of operations that changed something, and the scenario. With an id or `--last` it shows the steps of one run. `--json` prints the records instead. The exit status is 2 if the run does not exist.
+
 ## Cancellation
 
 The first interrupt or termination signal (`SIGINT`, `SIGTERM`) cancels the run. The hooks then have a limited time to clean up ([execution.md](execution.md), section 8). A second signal ends the cleanup at once. A time limit that the tool puts on the whole run cancels it in the same way.

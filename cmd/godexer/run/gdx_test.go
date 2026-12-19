@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/godexer/cmd/godexer/shared"
+	"github.com/go-extras/godexer/internal/history"
 )
 
 const gdxScenario = `## Who is greeted.
@@ -367,4 +368,39 @@ exec ["sh", "-c", 'test "$T" = abc']:
 			c.Assert(exitErr.Code, qt.Equals, tt.code)
 		})
 	}
+}
+
+func TestRunCmd_GDXHistory(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("main.gdx", []byte(gdxScenario), 0o600), qt.IsNil)
+	for _, args := range [][]string{{"--history", "runs", "main.gdx"}, {"--history", "runs", "main.gdx", "--fail"}} {
+		cmd := newRunCmd().Cmd()
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+		_ = cmd.Execute() // the second run fails
+	}
+	list, err := history.List("runs")
+	c.Assert(err, qt.IsNil)
+	c.Assert(list, qt.HasLen, 2)
+	c.Check(list[0].Status, qt.Equals, "success")
+	c.Check(list[0].Steps, qt.HasLen, 3)
+	c.Check(list[1].Status, qt.Equals, "failed")
+	c.Check(*list[1].Error, qt.DeepEquals, history.Failure{
+		Code: "GDX5101", Message: "sh ended with the exit code 4", At: "main.gdx:11:1",
+	})
+}
+
+func TestRunCmd_HistoryOfYAML(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("s.yaml", []byte("commands: []\n"), 0o600), qt.IsNil)
+	cmd := newRunCmd().Cmd()
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"--history", "runs", "s.yaml"})
+	exit, ok := errors.AsType[*shared.ExitError](cmd.Execute())
+	c.Assert(ok, qt.IsTrue)
+	c.Check(exit.Code, qt.Equals, shared.ExitArguments)
 }

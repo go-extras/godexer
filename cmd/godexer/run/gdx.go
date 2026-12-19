@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"os/user"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,6 +22,7 @@ import (
 	"github.com/go-extras/godexer/internal/cmdline"
 	"github.com/go-extras/godexer/internal/engine"
 	"github.com/go-extras/godexer/internal/eval"
+	"github.com/go-extras/godexer/internal/history"
 	"github.com/go-extras/godexer/internal/host"
 	"github.com/go-extras/godexer/internal/ir"
 	internallogger "github.com/go-extras/godexer/internal/logger"
@@ -75,7 +77,17 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	defer stop()
 	show := &progress{w: cmd.ErrOrStderr(), level: level, place: s.Place}
 	e := &engine.Engine{Host: host.Local{}, Report: show.report, Abort: secondSignal(ctx)}
+	var record *history.Recorder
+	if c.history != "" {
+		record = history.Start(path, currentUser(), hostName(), s.Place)
+		e.Report = func(ev engine.Event) { show.report(ev); record.Report(ev) }
+	}
 	out, err := e.Run(ctx, s.Program, env)
+	if record != nil {
+		if _, problem := history.Write(c.history, record.Finish(err)); problem != nil {
+			fmt.Fprintf(cmd.ErrOrStderr(), "the record of the run could not be written: %v\n", problem)
+		}
+	}
 	if err != nil {
 		return shared.NewExitError(shared.ExitFailed, s.Explain(err))
 	}
@@ -85,6 +97,20 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 		}
 	}
 	return nil
+}
+
+// currentUser names the user who runs godexer, for the history.
+func currentUser() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return os.Getenv("USER")
+}
+
+// hostName names the machine that runs godexer, for the history.
+func hostName() string {
+	name, _ := os.Hostname()
+	return name
 }
 
 // secretsOf finds the secrets of a scenario without asking anybody. If some
