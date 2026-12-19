@@ -214,16 +214,17 @@ func (ps *paramsOf) add(name *syntax.Ident, in *ir.Param, def func(types.Type) i
 	b.resolve = func() {
 		if def != nil {
 			in.Default = def(in.Var.Type)
+			in.Reads = variables(in.Default)
 			if isInvalid(in.Default) {
 				in.Var.Type = types.Type{}
 			}
 		}
-		ps.program.Inputs = append(ps.program.Inputs, in)
 	}
 	if !ps.declare(b) {
 		return nil
 	}
 	ps.bindings = append(ps.bindings, b)
+	ps.program.Inputs = append(ps.program.Inputs, in) // in the order of the declarations (gdx.md, section 13.14)
 	return b
 }
 

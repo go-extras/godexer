@@ -62,6 +62,7 @@ const (
 	NotSupported           = "GDX2104"
 	CapabilityNotSupported = "GDX2105"
 	InvalidPath            = "GDX2106"
+	FileTooLarge           = "GDX2107"
 )
 
 // Codes for arguments and bindings.

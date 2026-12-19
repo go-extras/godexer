@@ -36,8 +36,8 @@ type Program struct {
 	// Resources has the static files of the scenario, and then those of the
 	// modules from which it takes over parameters.
 	Resources []*Resources
-	// Inputs are the parameters in an order in which each default uses
-	// earlier parameters only.
+	// Inputs are the parameters in the order of their declaration. A
+	// default is evaluated after the defaults of the parameters in Reads.
 	Inputs []*Param
 	Needs  []*Need
 	Head   []Step // the managed sessions, which are set up before the steps
@@ -83,7 +83,9 @@ type Param struct {
 	Var     *Var
 	Primary bool
 	Default Expr // nil if the parameter is required
-	Doc     string
+	// Reads has the variables that Default reads.
+	Reads []*Var
+	Doc   string
 	// Also has the parameters of other modules that this one stands for.
 	// The defaults that come from these modules read them.
 	Also []*Var

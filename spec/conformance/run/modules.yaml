@@ -204,6 +204,28 @@ cases:
     status: failed
     error: {code: GDX4006, at: "6:8"}
     calls: []
+  - name: defaults of a module in the order of their declaration
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param text: string
+
+        lib:
+            s: text
+            b: "y"
+      lib.gdx: |
+        param s: string
+        param a: int = parse[int](s + b)
+        param b: string = c
+        param c: string = "$(parse[float](s))"
+
+        message "$a"
+    args: {text: "x"}
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "2:16", file: "lib.gdx", frames: ["main.gdx:5:1"]}
+    calls: []
   - name: changed of a module
     files:
       main.gdx: |

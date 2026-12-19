@@ -63,7 +63,11 @@ func LoadGDX(path, root string) (*Scenario, error) {
 	if err != nil {
 		return nil, NewExitError(ExitArguments, err)
 	}
-	s.Scenario, err = project.Load(os.DirFS(s.root), entry, s.show)
+	files, err := project.Dir(s.root)
+	if err != nil {
+		return nil, NewExitError(ExitArguments, err)
+	}
+	s.Scenario, err = project.Load(files, entry, s.show)
 	if errors.Is(err, project.ErrRead) {
 		return nil, NewExitError(ExitArguments, err)
 	}

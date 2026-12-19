@@ -11,8 +11,17 @@ import (
 )
 
 // Sources returns the text of a file of a project. The name of a file is its
-// path from the root of the project, with "/" between its parts.
+// path from the root of the project, with "/" between its parts. An error
+// that wraps ErrOutside or ErrTooLarge gets its own code.
 type Sources func(name string) (string, error)
+
+// ErrOutside means that a file lies outside the root of the project once
+// symbolic links were followed (gdx.md, section 13.2).
+var ErrOutside = errors.New("the file lies outside the root of the project")
+
+// ErrTooLarge means that a file, or the files of a project together, exceed
+// a limit of size (portability.md, section 18).
+var ErrTooLarge = errors.New("the file is too large")
 
 // project holds the files that the entry file reaches (gdx.md, section
 // 13.2).
@@ -98,7 +107,7 @@ func (p *project) add(name, text string) *file {
 		}
 		text, err := p.read(at)
 		if err != nil {
-			p.report(f, path, diag.ModuleNotFound, "the file "+at+" cannot be read: "+err.Error())
+			p.readError(f, path, at, err)
 			continue
 		}
 		r.target = p.add(at, text)
@@ -118,7 +127,7 @@ func (p *project) static(f *file) {
 			return r
 		}
 		if r.content, err = p.read(r.name); err != nil {
-			p.report(f, path, diag.ModuleNotFound, "the file "+r.name+" cannot be read: "+err.Error())
+			p.readError(f, path, r.name, err)
 			return r
 		}
 		r.found = true
@@ -141,6 +150,18 @@ func (p *project) static(f *file) {
 			}
 		}
 	}
+}
+
+// readError reports that the file name, which a path names, cannot be read.
+func (p *project) readError(f *file, path *syntax.String, name string, err error) {
+	code := diag.ModuleNotFound
+	switch {
+	case errors.Is(err, ErrOutside):
+		code = diag.InvalidPath
+	case errors.Is(err, ErrTooLarge):
+		code = diag.FileTooLarge
+	}
+	p.report(f, path, code, "the file "+name+" cannot be read: "+err.Error())
 }
 
 func (p *project) report(f *file, at syntax.Node, code, msg string) {
