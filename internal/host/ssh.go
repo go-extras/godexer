@@ -126,7 +126,8 @@ func logins(s Settings) (methods []ssh.AuthMethod, done func(), err error) {
 		signers = append(signers, signer)
 	}
 	if setting[bool](s, "agent") {
-		conn, err := net.Dial("unix", os.Getenv("SSH_AUTH_SOCK"))
+		// "agent: true" asks for the agent of the environment.
+		conn, err := net.Dial("unix", os.Getenv("SSH_AUTH_SOCK")) //nolint:gosec,noctx // the socket of the agent is local
 		if err == nil {
 			done = func() { _ = conn.Close() }
 			var more []ssh.Signer
@@ -256,9 +257,10 @@ type command struct {
 }
 
 // exec runs a program. The user's shell there splits the command line, so
-// every argument is in quotes.
+// every argument is in quotes. "exec" lets the program replace that shell:
+// some shells would wait for it, and report a signal as an exit code.
 func (m *remote) exec(ctx context.Context, args []string, input string) (Exit, error) {
-	words := make([]string, 0, len(args))
+	words := []string{"exec"}
 	for _, arg := range args {
 		words = append(words, quote(arg))
 	}

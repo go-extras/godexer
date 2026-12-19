@@ -55,12 +55,18 @@ func Start(t testing.TB, o Options) *Server {
 	s := &Server{options: o, ctx: t.Context(), Key: string(ssh.MarshalAuthorizedKey(signer.PublicKey())), config: &ssh.ServerConfig{}}
 	if o.Password != "" {
 		s.config.PasswordCallback = func(_ ssh.ConnMetadata, got []byte) (*ssh.Permissions, error) {
-			return nil, allow(string(got) == o.Password)
+			if string(got) != o.Password {
+				return nil, errRefused
+			}
+			return nil, nil
 		}
 	}
 	if o.Key != "" {
 		s.config.PublicKeyCallback = func(_ ssh.ConnMetadata, got ssh.PublicKey) (*ssh.Permissions, error) {
-			return nil, allow(string(ssh.MarshalAuthorizedKey(got)) == o.Key)
+			if string(ssh.MarshalAuthorizedKey(got)) != o.Key {
+				return nil, errRefused
+			}
+			return nil, nil
 		}
 	}
 	s.config.AddHostKey(signer)
@@ -86,12 +92,7 @@ func Start(t testing.TB, o Options) *Server {
 	return s
 }
 
-func allow(ok bool) error {
-	if !ok {
-		return errors.New("not accepted")
-	}
-	return nil
-}
+var errRefused = errors.New("not accepted")
 
 // NewKey returns a key and its text.
 func NewKey(t testing.TB) (signer ssh.Signer, text string) {

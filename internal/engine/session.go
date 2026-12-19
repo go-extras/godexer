@@ -130,18 +130,10 @@ func (s *session) acquire(ctx context.Context, ev *Event) (host.Machine, error) 
 		return s.fixed, nil
 	}
 	for {
-		s.mu.Lock()
-		if s.machine != nil && s.machine.Alive() {
-			defer s.mu.Unlock()
-			return s.machine, nil
+		m, o, mine := s.current()
+		if m != nil {
+			return m, nil
 		}
-		s.drop()
-		o, mine := s.opening, false
-		if o == nil {
-			o, mine = &opening{done: make(chan struct{})}, true
-			s.opening = o
-		}
-		s.mu.Unlock()
 		if mine {
 			o.machine, o.err = s.open(ctx, ev)
 			s.mu.Lock()
@@ -160,6 +152,22 @@ func (s *session) acquire(ctx context.Context, ev *Event) (host.Machine, error) 
 		}
 		// It is open, or the operation that opened it was ended.
 	}
+}
+
+// current returns the machine if the connection is alive. Otherwise it
+// returns the opening to wait for, and mine is true if the caller has to
+// open it.
+func (s *session) current() (m host.Machine, o *opening, mine bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.machine != nil && s.machine.Alive() {
+		return s.machine, nil, false
+	}
+	s.drop()
+	if s.opening == nil {
+		s.opening, mine = &opening{done: make(chan struct{})}, true
+	}
+	return nil, s.opening, mine
 }
 
 // open makes up to "reconnect.attempts" tries to open the connection

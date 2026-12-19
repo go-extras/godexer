@@ -130,13 +130,15 @@ func (m *posix) Exec(ctx context.Context, p Process) (Exit, error) {
 	}
 	b.WriteString(findScript(p.Args[0]))
 	b.WriteString(startScript)
-	if other != nil {
-		fmt.Fprintf(&b, `exec "$gdx_env" %s "$gdx_path"`, strings.Join(other, " "))
-	} else {
-		b.WriteString(`exec "$gdx_prog"`)
-	}
+	var args strings.Builder
 	for _, arg := range p.Args[1:] {
-		b.WriteString(" " + quote(arg))
+		args.WriteString(" " + quote(arg))
+	}
+	if other != nil {
+		// The program gets its path as the first argument.
+		fmt.Fprintf(&b, `exec "$gdx_env" %s "$gdx_path"%s`, strings.Join(other, " "), &args)
+	} else {
+		fmt.Fprintf(&b, `if [ -n "$gdx_a" ]; then exec -a "$gdx_name" "$gdx_path"%s; else exec "$gdx_prog"%s; fi`, &args, &args)
 	}
 	b.WriteString("\ngdx_lost\n")
 	return m.script(ctx, b.String(), p.Stdin)
@@ -151,14 +153,17 @@ func operand(path string) string {
 }
 
 // findScript searches a program by the rules of operations.md, section 3.1.
-// It sets gdx_path to its path, and gdx_prog to what "exec" gets: the name,
-// so that the program sees it, unless the shell would find something else.
+// It sets gdx_path to its path. The program gets its name as the first
+// argument: with "exec -a" where the shell has it, and otherwise by the name
+// in gdx_prog, unless the shell would find another file with that name. Then
+// gdx_prog is the path too.
 func findScript(name string) string {
 	word, missing := quote(name), quote("no program "+name)
+	start := "gdx_name=" + word + "\nif (exec -a gdx true) 2>/dev/null; then gdx_a=1; else gdx_a=; fi\n"
 	if strings.Contains(name, "/") {
-		return fmt.Sprintf("gdx_path=%s\n[ -e \"$gdx_path\" ] || gdx_fail %s %s\ngdx_prog=$gdx_path\n", word, diag.ProgramNotFound, missing)
+		return start + fmt.Sprintf("gdx_path=%s\n[ -e \"$gdx_path\" ] || gdx_fail %s %s\ngdx_prog=$gdx_path\n", word, diag.ProgramNotFound, missing)
 	}
-	return fmt.Sprintf(`gdx_path= gdx_prog=%s
+	return start + fmt.Sprintf(`gdx_path= gdx_prog=%s
 set -f; IFS=:
 for gdx_d in $PATH; do
 case $gdx_d in /*) [ -f "$gdx_d/$gdx_prog" ] && [ -x "$gdx_d/$gdx_prog" ] && gdx_path=$gdx_d/$gdx_prog && break;; esac
@@ -166,6 +171,7 @@ done
 set +f; unset IFS
 [ -n "$gdx_path" ] || gdx_fail %s %s
 case :$PATH:$gdx_prog in *:[!/]*:*|::*|*:-*) gdx_prog=$gdx_path;; esac
+[ "$(command -v "$gdx_prog")" = "$gdx_path" ] || gdx_prog=$gdx_path
 `, word, diag.ProgramNotFound, missing)
 }
 

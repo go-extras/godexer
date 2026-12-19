@@ -264,17 +264,22 @@ func (w *world) open(_ context.Context, s host.Settings) (host.Machine, error) {
 			continue
 		}
 		w.log(&conformance.Call{Open: name})
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		i := w.opened[name]
-		w.opened[name]++
-		if i < len(m.Open) && m.Open[i].Failure != nil {
-			return nil, &host.Error{Code: m.Open[i].Failure.Code, Msg: "the script says so"}
-		}
-		return &machine{world: w, name: name}, nil
+		return w.opening(name, m)
 	}
 	w.t.Errorf("no machine has the settings %v", s)
 	return nil, &host.Error{Code: diag.HostUnreachable, Msg: "no machine"}
+}
+
+// opening is the next try to open a scripted machine.
+func (w *world) opening(name string, m *conformance.Machine) (host.Machine, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	i := w.opened[name]
+	w.opened[name]++
+	if i < len(m.Open) && m.Open[i].Failure != nil {
+		return nil, &host.Error{Code: m.Open[i].Failure.Code, Msg: "the script says so"}
+	}
+	return &machine{world: w, name: name}, nil
 }
 
 // machine is a session to a scripted machine.
