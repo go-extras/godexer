@@ -1,0 +1,6 @@
+# Requests a review from the owner for changes of the language and of the
+# repository setup. GitHub enforces nothing here unless the branch rules
+# require a review of code owners.
+
+/spec/ @denisvmedia
+/.github/ @denisvmedia

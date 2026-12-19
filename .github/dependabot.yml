@@ -1,44 +1,17 @@
 version: 2
 updates:
-  # Go modules
-  - package-ecosystem: "gomod"
+  - package-ecosystem: gomod
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "UTC"
-    open-pull-requests-limit: 10
-    reviewers:
-      - "denisvmedia"
-    assignees:
-      - "denisvmedia"
-    commit-message:
-      prefix: "deps"
-      include: "scope"
-    labels:
-      - "dependencies"
-      - "go"
+      interval: weekly
     allow:
-      - dependency-type: "direct"
-      - dependency-type: "indirect"
-
-  # GitHub Actions
-  - package-ecosystem: "github-actions"
+      - dependency-type: direct
+      - dependency-type: indirect
+    groups:
+      golang:
+        patterns:
+          - "golang.org/x/*"
+  - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "UTC"
-    open-pull-requests-limit: 5
-    reviewers:
-      - "denisvmedia"
-    assignees:
-      - "denisvmedia"
-    commit-message:
-      prefix: "ci"
-      include: "scope"
-    labels:
-      - "dependencies"
-      - "github-actions"
+      interval: weekly

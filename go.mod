@@ -2,6 +2,8 @@ module github.com/go-extras/godexer
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	al.essio.dev/pkg/shellescape v1.6.1
 	github.com/expr-lang/expr v1.18.2

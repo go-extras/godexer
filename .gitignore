@@ -8,3 +8,4 @@ example/ssh/vars_*.yaml
 # Build artifacts
 bin/
 dist/
+coverage.out

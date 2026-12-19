@@ -2,7 +2,7 @@ version: "2"
 
 run:
   concurrency: 8
-  go: "1.26"
+  # No "go" key: the default is the version in go.mod.
 
 linters:
   default: none
@@ -24,6 +24,7 @@ linters:
     - importas
     - ineffassign
     - lll
+    - modernize
     - nakedret
     - nestif
     - nolintlint
@@ -38,6 +39,8 @@ linters:
           deny:
             - pkg: io/ioutil
               desc: 'Deprecated: As of Go 1.16, the same functionality is now provided by package `io` or package `os`.'
+            - pkg: github.com/stretchr/testify
+              desc: 'Use quicktest, imported as qt, or the testing package.'
     funlen:
       lines: 240
       statements: 160
@@ -211,14 +214,15 @@ linters:
         # STxxxx checks in https://staticcheck.io/docs/checks/#ST
         - all
         - -QF1008
-        - -ST1000
+        - -ST1020
+        - -ST1021
+        - -ST1022
         - -ST1003
         - -ST1005
         - -ST1016
   exclusions:
     generated: lax
     presets:
-      - comments
       - common-false-positives
       - legacy
       - std-error-handling

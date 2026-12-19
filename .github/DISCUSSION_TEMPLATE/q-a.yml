@@ -1,0 +1,33 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the [documentation](https://github.com/go-extras/godexer#readme)
+        and the existing discussions first. A result that contradicts the
+        documentation is a bug: open a
+        [bug report](https://github.com/go-extras/godexer/issues/new?template=bug_report.yml).
+
+  - type: input
+    id: version
+    attributes:
+      label: godexer version
+      placeholder: "v0.4.0"
+    validations:
+      required: false
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you are trying to do, and where you got stuck.
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried
+      description: The scenario or the code, and the output you got. Remove passwords and other secrets.
+      render: shell
+    validations:
+      required: false
