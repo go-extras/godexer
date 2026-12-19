@@ -326,3 +326,18 @@ cases:
       values:
           size: a.output.size if a.output != null else 0
     ok: true
+  - name: result fields after exec with creates
+    source: |
+      exec ["make", "install"] as x:
+          creates: "/opt/app"
+
+      message x.stdout
+    error: {code: GDX2303, at: "4:9"}
+  - name: result fields after exec with removes, tested first
+    source: |
+      exec ["rm", "/tmp/lock"] as x:
+          removes: "/tmp/lock"
+
+      message x.stdout:
+          when: x.succeeded
+    ok: true

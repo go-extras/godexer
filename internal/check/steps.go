@@ -325,7 +325,7 @@ func (n *name) published(out *ir.Execution, one types.Type) {
 		}
 		out.Var = n.bind(repeatedType(one), false)
 	} else {
-		out.Var = n.bind(one, out.When == nil && !toleratesFailure(out.Policies))
+		out.Var = n.bind(one, out.When == nil && !out.Skips && !toleratesFailure(out.Policies))
 	}
 	if out.Var != nil {
 		out.Var.Sensitive = hidden

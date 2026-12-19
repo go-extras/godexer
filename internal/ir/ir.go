@@ -138,7 +138,10 @@ type Execution struct {
 	// the steps of a group; each can be nil.
 	Concurrency, MaxFailures Expr
 
-	When        Expr // nil if there is no guard
+	When Expr // nil if there is no guard
+	// Skips says that the operation can skip itself, like exec with the
+	// argument creates or removes (operations.md, section 3.6).
+	Skips       bool
 	Description Expr // nil if there is none
 	Policies    []*Policy
 	// Result is the result of one try. Output and the conditions among the

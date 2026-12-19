@@ -131,6 +131,30 @@ If the run is canceled, or the deadline of the operation passes, while the proce
 | `exitCode` | The code, if the process ended with one; null otherwise |
 | `changed` | null, or `false` with `readOnly` |
 
+## 3.6. creates and removes
+
+A process often makes a file, and is done when the file exists. `creates` and `removes` say so, and the step is skipped when there is nothing to do:
+
+```gdx
+exec ["tar", "-xzf", archive, "-C", "/opt/app"]:
+    creates: "/opt/app/bin/app"
+```
+
+| Argument | The process is skipped if |
+|---|---|
+| `creates` | Something has this path |
+| `removes` | Nothing has this path |
+
+- Before the process starts, the engine calls `fs.stat` on the path, on the machine of the operation. A link is not followed: a link to nothing is something. With both arguments, `creates` is tested first, and the process is skipped if either says so.
+- The check is part of the operation. It is no operation of its own: it has no event, and the `calls` of a conformance case do not list it. A skipped process has no start either, as a step whose guard is false; the end of the step is reported.
+- A failure of the check is a failure of the operation, with its code, and the process does not start. The outcome is `notStarted` and `changed` is `false`.
+- A skipped process gives the result of a step whose guard is false: `status` is `skipped`, `outcome` is `notStarted`, `changed` is `false`, and the result has no `stdout`, `stderr`, `exitCode` and no output. Its hooks do not run and it notifies no handler.
+- The checker treats an `exec` with either argument as a step with a guard: a later read of `stdout`, `stderr`, `exitCode` or `output` must allow for a missing value (gdx.md, section 16).
+- The check is made on every try. Policies such as `timeout` cover it.
+- In a dry run the check is made, because it only reads. If it skips the process, the step is skipped as in a run. Otherwise the rules of [dry-run.md](dry-run.md) decide about the process.
+
+The check looks at the path only. It does not look at what the file holds, and a process that failed half-way and left the file behind is skipped next time.
+
 ---
 
 # 4. Files

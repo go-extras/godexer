@@ -51,7 +51,7 @@ For the core operations this gives:
 | `fail` | Performed. The dry run fails as a run does |
 | `readfile`, `fs.stat`, `fs.list`, `facts` | Performed |
 | `exec` with `readOnly: true` | Performed. The author answers for the assertion (gdx.md, section 12.7) |
-| Every other `exec` | Left out |
+| Every other `exec` | Left out. With `creates` or `removes`, the check of the path is made first, and the step is skipped if it says so (operations.md, section 3.6) |
 | `writefile` | Compares, and writes nothing (operations.md, section 4.5) |
 | `directory`, `package`, `service` | Make their probes and leave out their changes (operations.md, section 9) |
 
