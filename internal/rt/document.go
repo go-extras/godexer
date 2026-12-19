@@ -587,3 +587,31 @@ func CheckPointer(s string) bool {
 	_, err := parsePointer(s)
 	return err == nil
 }
+
+// Document decodes the entries of a document whose root is a mapping. An
+// empty text has no entries. Bind converts them to their types.
+func Document(text, format string) (map[string]any, error) {
+	decoder := decodeYAML
+	if format == "json" {
+		decoder = decodeJSON
+	}
+	if strings.TrimSpace(text) == "" {
+		return make(map[string]any), nil
+	}
+	doc, err := decoder(text)
+	if err != nil {
+		return nil, err
+	}
+	o, ok := doc.(object)
+	if !ok && doc != plain("") {
+		return nil, fault(diag.InvalidExternalData, "expected a mapping, found "+found(doc))
+	}
+	return o.values, nil
+}
+
+// JSON returns the text of a value (portability.md, section 12.1).
+func JSON(v any, t types.Type) string {
+	w := &writer{}
+	w.json(v, t, 0)
+	return w.String()
+}

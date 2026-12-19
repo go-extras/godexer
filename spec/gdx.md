@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -34,6 +34,7 @@
 | Grammar | Added `MatchStep`, `MatchValue`, `Describe` and `Sensitive`; `match` is a reserved word; the precedence table agrees with the grammar |
 | Conformance | `README.md` says what is normative and which stages an implementation can provide |
 | Checking | Defined assignability, expected and common types, narrowing, name spaces, and the order and independence of diagnostics |
+| Operations | `operations.md` defines the primitive operations, the result record, the failure codes and the end of a run |
 
 ## Changes in Draft 2
 
@@ -1460,6 +1461,8 @@ A test tells the checker something about its operand. The operand must be a refe
 | `r == null` | | `r` is not null |
 | `r != null` | `r` is not null | |
 | `r is T` | `r` is present and has the type `T` | |
+| `x.succeeded`, for a result `x` | The optional fields of `x` are present (section 16.9) | |
+| `x.failed`, for a result `x` | `x.error` is not null | |
 | `not t` | What `t` tells if it is false | What `t` tells if it is true |
 | `a and b` | What `a` and `b` tell if they are true | |
 | `a or b` | | What `a` and `b` tell if they are false |
@@ -1956,6 +1959,8 @@ Maps have a homogeneous value type.
 
 A key that occurs twice in one block is the error `GDX2204`, at the second key.
 
+A block cannot be empty, so an empty map has no literal. It is the call `emptyMap()`. Its value type comes from the expected type, as in `param ports: map[int] = emptyMap()`, or it is written: `emptyMap[int]()`.
+
 ## 11.3. Lists of records
 
 ```gdx
@@ -2232,6 +2237,33 @@ Rules:
 The engine reports the description in the events of the operation. How a tool shows an operation that has no description is not defined by the language.
 
 An argument of an extension that is named `description` is supplied through `args` (section 12.5).
+
+## 12.9. Binding and checking an invocation
+
+An invocation is bound to the contract of its target. Every argument is checked on its own, so one invocation can have several diagnostics (section 29.7).
+
+| Situation | Code | Position |
+|---|---|---|
+| The head names no operation, module or session | `GDX2004` | See below |
+| The invocation has a primary argument, and the target has no primary parameter | `GDX2201` | The primary argument |
+| A name is no argument of the target | `GDX2202` | The name |
+| A required argument is not bound | `GDX2203` | The first name of the head |
+| An argument is bound twice: by two properties, by a property and in `args`, or by the primary argument and by its name | `GDX2204` | The second binding in the source |
+| A value does not fit the type of its argument | Section 4.10 | The value, or its innermost part that does not fit |
+| A value is possibly missing, and the argument is required and has no default | `GDX2303` | The value |
+| A constant value is outside the limits of the contract | `GDX4005` | The value |
+
+An argument with a default accepts a possibly missing value: the default then applies (section 18.7).
+
+`args` holds arguments in the same way as the block itself. Inside `args`, the name of a structural property is the name of an argument.
+
+A contract can limit an argument with `enum`, `minimum`, `maximum` and `minItems` (section 30.4). The checker tests a constant value against them. A computed value is tested when the operation is about to start; the operation then fails with the same code at the same position, and does not start.
+
+The position of `GDX2004` is the first part of the head that cannot be resolved:
+
+- If the first name is an alias or a session, the parts after it name an operation behind it. The position is the first part after it.
+- Otherwise the head is compared with the names of the core operations, part by part. The position is the first part with which the head is no longer the beginning of such a name. This is `foo` in `foo.bar`, in `fs.foo` and in `exec.foo`.
+- A head that is only the beginning of a name, such as `fs` alone, has the position of its first part.
 
 ---
 
@@ -2936,6 +2968,8 @@ The outer group has the default concurrency of one, so the batches run one after
 
 The boolean status properties are derived from `status`.
 
+[operations.md](operations.md), section 1, defines the result exactly: it is a record with these fields in this order, `Status` and `Outcome` are strings with the values above, and `Error` is a record with `code`, `name` and `message`.
+
 ## 16.2. Command-specific results
 
 Process commands additionally expose optional fields.
@@ -3048,6 +3082,28 @@ A failed or skipped operation has no published output.
 Raw diagnostic fields may remain available after failure.
 
 Access to optional results requires appropriate presence checks, fallback expressions or statically established execution guarantees.
+
+## 16.9. Result fields in the checker
+
+The result of an operation is a record. `output`, and the result fields that the contract marks as optional, are optional fields of it. All its other fields are always present.
+
+The checker treats the optional fields of a result `x` as present in these places.
+
+| Place | Present |
+|---|---|
+| A step that follows the operation in the same sequence, if the operation has no guard and does not allow failure | The optional fields of `x` |
+| `output` and `outputs` of the operation itself | The optional fields of `result` |
+| Where `x.succeeded` is known to be true (section 8.7) | The optional fields of `x` |
+
+Everywhere else they are possibly missing. This holds after an operation with a guard: it may have been skipped.
+
+A `values` block between two operations changes nothing. A step after it still follows the operation, and a value that the block binds to `x.stdout` is present if `x.stdout` is.
+
+The types do not change with the presence. `exitCode` of a process stays an `int?`.
+
+Where `x.failed` is known to be true, `x.error` is not null. No other test of a result narrows: `not x.failed`, `not x.skipped` and a comparison of `x.status` with a string tell nothing.
+
+A result has the field `output` only if its operation has an output (operations.md, section 1.1). Reading `output` of another result is the error `GDX2002`.
 
 ---
 
@@ -4507,6 +4563,10 @@ Previously observed errors remain available.
 
 A skipped operation does not execute cleanup hooks.
 
+## 27.6. The first failure
+
+Without a policy or a hook that says otherwise, the first operation that fails ends the run. No later step runs, and the error of the run is the error of that operation. [operations.md](operations.md), section 6, gives the code and the position for every kind of failure.
+
 ---
 
 # 28. Execution contexts and debugging
@@ -5030,6 +5090,20 @@ The operation's primary argument, named fields and result fields are checked wit
 
 The manifest above shows the form of a command contract. A session type that implements an interface does not declare the operations of the interface again (section 30.11): the real `exec` belongs to the interface `host`.
 
+An argument of a command contract has these keys.
+
+| Key | Meaning |
+|---|---|
+| `type` | The type of the argument |
+| `required` | The argument must be bound |
+| `default` | The value of an argument that is not bound, in the notation of portability.md, section 16 |
+| `enum` | The strings that a `string` argument can have |
+| `minimum`, `maximum` | Limits of an `int` or a `duration` argument |
+| `minItems` | The smallest length of a list argument |
+| `sensitive` | The sink class (section 30.12) |
+
+A value outside `enum`, `minimum`, `maximum` or `minItems` is the error `GDX4005`, at the value (section 12.9).
+
 ## 30.5. File operation extension
 
 ```yaml
@@ -5496,7 +5570,7 @@ The primitive layer is small on purpose. It is all that a new engine or a new co
 
 A composed operation is compiled or interpreted like any module. An engine can replace it with native code if the contract and the observable behavior stay the same.
 
-[contracts/core.yaml](contracts/core.yaml) holds the contracts of the operations in this section.
+[contracts/core.yaml](contracts/core.yaml) holds the contracts of the operations in this section. [operations.md](operations.md) defines what the primitive operations do and how they fail.
 
 ---
 

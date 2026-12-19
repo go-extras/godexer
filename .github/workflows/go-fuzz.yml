@@ -49,4 +49,4 @@ jobs:
         run: scripts/run-fuzz.sh FuzzFormat ${{ steps.duration.outputs.fuzztime }} ./syntax
 
       - name: Fuzz the checker and the evaluation
-        run: scripts/run-fuzz.sh FuzzSoundness ${{ steps.duration.outputs.fuzztime }} ./internal/eval
+        run: scripts/run-fuzz.sh FuzzSoundness ${{ steps.duration.outputs.fuzztime }} ./internal/engine

@@ -13,6 +13,7 @@ stages runs only their directories.
 | `syntax` | Parsing and formatting | Accepted or rejected, canonical text |
 | `check` | Names, types and constants | Accepted or rejected |
 | `evaluate` | Parameters, values and expressions, without operations | The output, or an error |
+| `run` | Operations, against scripted machines | The operations that ran, the status, and the output or an error |
 
 ## Files
 
@@ -57,3 +58,11 @@ its own choice.
 
 The notation does not keep the order of the fields of a record. Cases where
 the order matters compare the text that `json` or `yaml` returns.
+
+## Cases of the `run` stage
+
+A script stands for the machines that a scenario works on. [The overview of
+the specification](../README.md) defines the keys of a case and the rules of
+the script.
+
+`output` is missing if the scenario declares none.

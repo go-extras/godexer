@@ -79,7 +79,15 @@ An empty `separator` and an empty `old` are the error `GDX4005`.
 
 A conversion from bytes to text is strict, with one exception. It is strict for `convert[string](bytes)`, for a text resource and for a source file: bytes that are not valid UTF-8 are an error. UTF-8 is valid only in its shortest form, without surrogates and up to U+10FFFF.
 
-The exception is the output of a process (`stdout` and `stderr` of `exec`). It is decoded as UTF-8, and every maximal sequence of bytes that is not valid is replaced by one U+FFFD. This is the decoder of the WHATWG Encoding Standard.
+The exception is the output of a process (`stdout` and `stderr` of `exec`). It is decoded with the UTF-8 decoder of the WHATWG Encoding Standard. Bytes that are not valid are replaced by U+FFFD, one for each maximal part that could begin a character: the longest run of bytes that starts a valid sequence and stops where the sequence breaks. A byte that can begin no character is replaced on its own.
+
+| Bytes | Text |
+|---|---|
+| `FF FE` | Two U+FFFD |
+| `E2 82` and then the end, or a byte that does not continue it | One U+FFFD |
+| `C0 80` | Two U+FFFD |
+| `ED A0 80`, a surrogate | Three U+FFFD |
+| `41 FF 42` | `A`, U+FFFD, `B` |
 
 No conversion removes a byte order mark. U+FEFF at the start of a text is a character of the text.
 

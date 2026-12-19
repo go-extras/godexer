@@ -1,15 +1,16 @@
 # Contracts of the core operations of GDX, Version 2, Draft 3.
 #
 # gdx.md, sections 30.4, 30.11, 30.12 and 30.13, defines the keys. Section
-# 31.3 lists the operations.
+# 31.3 lists the operations. operations.md defines what they do, what their
+# results hold and how they fail.
 #
-# Status: the interface "host", the session types and the sink classes
-# ("sensitive") are normative. The other arguments and the result fields are
-# those that gdx.md shows in its examples; where gdx.md says nothing, this
-# file makes a proposal and marks it with "proposed".
+# Status: this file is normative, except for the parts that are marked with
+# "proposed". Those belong to operations and session types that are not
+# specified in detail yet.
 #
 # The result field "output" gives the type of the published output of an
-# operation.
+# operation. Every result also has the common fields of operations.md,
+# section 1.
 #
 # Nothing in this file names a type or a package of a programming language.
 # An engine, an extension in a separate process and the runtime library of a
@@ -19,7 +20,17 @@ name: core
 language: 2
 
 types:
-  # An entry of the file system.
+  # The failure of an operation (operations.md, section 1.2).
+  Error:
+    fields:
+      code:
+        type: string
+      name:
+        type: string
+      message:
+        type: string
+
+  # An entry of the file system (operations.md, sections 4.3 and 4.4).
   FileInfo:
     fields:
       name:
@@ -36,9 +47,9 @@ types:
       permissions:
         type: int
 
-  # The fields of /etc/os-release. On a system without this file, "id" is the
-  # name of the kernel in lower case, "like" is empty and "version" is the
-  # release of the kernel.
+  # Proposed. The fields of /etc/os-release. On a system without this file,
+  # "id" is the name of the kernel in lower case, "like" is empty and
+  # "version" is the release of the kernel.
   OsRelease:
     fields:
       id:
@@ -51,6 +62,7 @@ types:
         type: string        # VERSION_CODENAME
         optional: true
 
+  # Proposed.
   HostFacts:
     fields:
       os:
@@ -75,6 +87,7 @@ interfaces:
           cmd:
             type: list[string]
             required: true
+            minItems: 1
             sensitive: expose
 
           env:
@@ -124,7 +137,7 @@ interfaces:
 
         result:
           output:
-            type: string      # proposed: the content as text in UTF-8
+            type: string
 
         capabilities:
           inspection: true
@@ -145,6 +158,8 @@ interfaces:
 
           permissions:
             type: int
+            minimum: 0
+            maximum: 4095     # 0o7777
 
         capabilities:
           inspection: true
@@ -163,7 +178,7 @@ interfaces:
 
         result:
           output:
-            type: FileInfo?   # proposed: null if nothing has this path
+            type: FileInfo?   # null if nothing has this path
 
         capabilities:
           inspection: true
@@ -177,13 +192,13 @@ interfaces:
             type: string
             required: true
 
-          kind:               # proposed: only entries of this kind
+          kind:
             type: string
             enum: [file, directory, link, other]
 
         result:
           output:
-            type: list[FileInfo]  # proposed: in ascending order of "name"
+            type: list[FileInfo]
 
         capabilities:
           inspection: true
@@ -194,7 +209,7 @@ sessions:
   local:
     implements: [host]
 
-  # The machine of another session, as another user.
+  # Proposed. The machine of another session, as another user.
   sudo:
     implements: [host]
 
@@ -207,7 +222,7 @@ sessions:
         type: string
         default: root
 
-      password:               # proposed: without it, sudo must not ask
+      password:               # without it, sudo must not ask
         type: secret[string]
 
 commands:
@@ -226,6 +241,7 @@ commands:
       duration:
         type: duration
         required: true
+        minimum: {$duration: 0s}
 
     capabilities:
       cancellation: true
@@ -239,6 +255,7 @@ commands:
         type: string
         required: true
 
+  # Proposed.
   password:
     primary: prompt
 
@@ -252,8 +269,8 @@ commands:
         type: string
         sensitive: true
 
-  # A composed operation: a GDX module on top of "host" (gdx.md, sections
-  # 30.10 and 31.3). The module is not part of this draft.
+  # Proposed. A composed operation: a GDX module on top of "host" (gdx.md,
+  # sections 30.10 and 31.3). The module is not part of this draft.
   facts:
     receiver: host
 

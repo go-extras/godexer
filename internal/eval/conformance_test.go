@@ -8,6 +8,7 @@ import (
 	"github.com/go-extras/godexer/internal/check"
 	"github.com/go-extras/godexer/internal/conformance"
 	"github.com/go-extras/godexer/internal/eval"
+	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
 	"github.com/go-extras/godexer/internal/types"
 	"github.com/go-extras/godexer/syntax"
@@ -31,7 +32,7 @@ func TestConformance(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		got, err := eval.Program(p, args)
+		got, err := evaluate(p, args)
 		if c.Error != nil {
 			e, ok := errors.AsType[*eval.Error](err)
 			if !ok {
@@ -49,6 +50,23 @@ func TestConformance(t *testing.T) {
 		}
 		compare(t, rt.Notation(got, typ), c.Output)
 	})
+}
+
+// evaluate computes the output of a scenario that has no operations.
+func evaluate(p *ir.Program, args map[string]any) (any, error) {
+	env, err := eval.Bind(p, args)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range p.Steps {
+		if err := eval.Let(s.(*ir.Let), env); err != nil {
+			return nil, err
+		}
+	}
+	if p.Output == nil {
+		return rt.Missing, nil
+	}
+	return eval.Eval(p.Output, env)
 }
 
 func compare(t *testing.T, got, want any) {

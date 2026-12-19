@@ -25,6 +25,8 @@ type checker struct {
 	defaults []func()
 	// constant is set while such a default is checked.
 	constant bool
+	// foreign has the names of declarations that are not supported yet.
+	foreign map[string]bool
 	// deferred holds the errors of parts that have no common type.
 	deferred map[ir.Expr]diag.Diagnostic
 }
@@ -33,23 +35,21 @@ type checker struct {
 func Check(f *syntax.File) (*ir.Program, diag.List) {
 	c := &checker{
 		file: f.Name, types: make(map[string]*typeDecl), scope: newScope(nil),
-		deferred: make(map[ir.Expr]diag.Diagnostic),
+		foreign: make(map[string]bool), deferred: make(map[ir.Expr]diag.Diagnostic),
 	}
 	p := &ir.Program{Name: f.Name}
 	c.unsupported(f)
 	c.declareTypes(f)
 	inputs := c.declareParams(f, p)
-	blocks := c.declareValues(f)
+	steps := c.declareSteps(f.Steps)
 	for _, fn := range c.defaults {
 		fn()
 	}
 	for _, b := range inputs {
 		c.resolve(b)
 	}
-	for _, s := range f.Steps {
-		if v, ok := s.(*syntax.Values); ok {
-			p.Steps = append(p.Steps, blocks[v].check(c))
-		}
+	for _, s := range steps {
+		p.Steps = append(p.Steps, s.check(c))
 	}
 	if f.Output != nil {
 		p.Output = c.output(f.Output)
@@ -86,22 +86,53 @@ func (c *checker) unsupported(f *syntax.File) {
 	}
 	for _, d := range f.Imports {
 		report(d, "imports are")
+		c.foreign[d.Name.Name] = true
 	}
 	for _, d := range f.Extensions {
 		report(d, "extensions are")
+		c.foreign[d.Name.Name] = true
 	}
 	for _, d := range f.Decls {
-		switch d.(type) {
+		switch d := d.(type) {
 		case *syntax.Param, *syntax.Params, *syntax.TypeDecl:
+		case *syntax.Need:
+			report(d, "secrets and sessions are")
+			c.foreign[d.Name.Name] = true
+		case *syntax.Sessions:
+			report(d, "sessions are")
+			for _, s := range d.Items {
+				c.foreign[s.Name.Name] = true
+			}
 		default:
 			report(d, "this declaration is")
 		}
 	}
 	for _, s := range f.Steps {
-		if _, ok := s.(*syntax.Values); !ok {
-			report(s, "operations are")
+		switch s.(type) {
+		case *syntax.Values, *syntax.Invoke:
+		default:
+			report(s, "this step is")
 		}
 	}
+}
+
+// step is a step whose names are declared.
+type step interface {
+	// check checks the step and makes its names visible to the next steps.
+	check(c *checker) ir.Step
+}
+
+func (c *checker) declareSteps(steps []syntax.Step) []step {
+	var out []step
+	for _, s := range steps {
+		switch s := s.(type) {
+		case *syntax.Values:
+			out = append(out, c.declareBlock(s.Fields))
+		case *syntax.Invoke:
+			out = append(out, c.declareOperation(s))
+		}
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------
@@ -185,7 +216,11 @@ func (ps *paramsOf) embed(d *syntax.Embed) {
 		in := &ir.Param{Var: &ir.Var{Type: f.Type}}
 		switch {
 		case f.Default != nil:
-			ps.add(name, in, func(t types.Type) ir.Expr { return ps.literal(d.Type.Range, f.Default.Value, t) })
+			ps.add(name, in, func(t types.Type) ir.Expr {
+				x := ps.literal(d.Type.Range, f.Default.Value, t)
+				x.Base().Span = f.Default.Span
+				return x
+			})
 		case f.Optional:
 			ps.reportf(diag.TypeMismatch, d.Type.Range, "the optional field %q has no default, so it cannot be a parameter", f.Name)
 		default:
@@ -201,16 +236,6 @@ func (ps *paramsOf) embed(d *syntax.Embed) {
 type block struct {
 	entries []*binding
 	let     *ir.Let
-}
-
-func (c *checker) declareValues(f *syntax.File) map[*syntax.Values]*block {
-	out := make(map[*syntax.Values]*block)
-	for _, s := range f.Steps {
-		if v, ok := s.(*syntax.Values); ok {
-			out[v] = c.declareBlock(v.Fields)
-		}
-	}
-	return out
 }
 
 func (c *checker) declareBlock(fields []*syntax.Field) *block {
@@ -233,7 +258,7 @@ func (c *checker) declareBlock(fields []*syntax.Field) *block {
 	return bl
 }
 
-func (bl *block) check(c *checker) *ir.Let {
+func (bl *block) check(c *checker) ir.Step {
 	for _, b := range bl.entries {
 		b.later = false
 	}

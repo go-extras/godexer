@@ -10,6 +10,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 |---|---|---|
 | [gdx.md](gdx.md) | The language: syntax, types, execution, contracts, grammar | Normative, Draft 3 |
 | [portability.md](portability.md) | Text forms, ranges, ordering, JSON and YAML, regular expressions, source positions | Normative |
+| [operations.md](operations.md) | The primitive operations, the result of an operation, failures, the end of a run | Normative |
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
 | [contracts/core.yaml](contracts/core.yaml) | Contracts of the core operations and of the interface `host` | Normative in part; the file says where |
 | [diagnostics.yaml](diagnostics.yaml) | Codes of diagnostics and their positions | Normative |
@@ -135,6 +136,7 @@ A run reports events. Their format will be specified as JSON, one object for eac
 - An event belongs to a logical frame and names its position in the source.
 - The start of an operation carries its description (gdx.md, section 12.8) and its arguments, with sensitive values redacted.
 - The end of an operation carries its common result fields.
+- While a process runs, its output can be reported in pieces, each with the operation and the stream that it belongs to. The size of a piece is not defined, and a piece does not split a character. The result of the operation holds the complete text in any case. An operation that is marked as sensitive reports no pieces.
 - The events of one frame are in order. Events of frames that run concurrently can interleave; a test compares them frame by frame.
 - Durations and timestamps are in the events but are not compared by tests.
 
@@ -201,20 +203,36 @@ A case with several files tests argument binding: defaults, forwarding, `args` a
 
 **Run**
 
-A run case replaces the outside world with a script.
+A run case replaces the machines with a script.
 
 | Field | Meaning |
 |---|---|
 | `name`, `source`, `files`, `args` | As above |
-| `secrets` | Values for the secrets that the entry declares |
-| `sessions` | For each session that the entry declares, the name of a scripted machine |
-| `world` | The script: a list of expected operations. Each entry has `machine`, `operation`, `args`, and the `result` or the `failure` to return |
-| `status` | The expected status of the run |
-| `output` | The expected output |
-| `calls` | The operations that must reach each machine, in order |
-| `events` | The expected events, frame by frame; used once the format of events is fixed |
+| `world` | The script: a list of entries, each for one operation on a machine |
+| `status` | The expected status of the run: `success` or `failed` |
+| `output` | The expected output of the scenario, in the notation of portability.md, section 16 |
+| `error` | For a failed run: `code` and `at`, and `message` for the code `GDX5001` |
+| `calls` | The operations that the run performs, in their order |
 
-An entry of `world` answers the first operation that has its machine, its name and its arguments. An operation without an entry fails the case.
+An entry of `world`:
+
+| Key | Meaning |
+|---|---|
+| `machine` | `local` for the machine that runs the engine. Later, the name of a scripted machine that a session is bound to |
+| `operation` | An operation of `host`: `exec`, `readfile`, `writefile`, `fs.stat` or `fs.list` |
+| `args` | Arguments that the operation must have, in the notation of portability.md, section 16. An argument that is not listed is not compared |
+| `result` | The result fields that the machine returns: `exitCode`, `stdout` and `stderr` for `exec`; `output` for `readfile`, `fs.stat` and `fs.list`; `changed` for `writefile` |
+| `failure` | The failure that the machine reports: `code`, and optionally `message`. It can stand next to `result`, for a process that was ended by a signal |
+
+An entry of `calls` has `operation` and `args` with the same meaning, `machine` for an operation of `host`, and `description` if the case compares it.
+
+Rules:
+
+- The script stands for the machine, not for the engine. It returns what a machine observes, such as the exit code of a process. The engine under test applies `okCodes` and `readOnly`, evaluates `output`, and decides how the run goes on.
+- `message`, `sleep` and `fail` are performed by the engine and have no entry in `world`. `sleep` does not wait in a test.
+- An operation is answered by the first entry that was not used before and that has its machine, its operation and its arguments. An operation without such an entry fails the case. So does an entry that is not used.
+- `calls` lists every operation that started, also `message`, `sleep` and `fail`. An operation that was skipped is not listed.
+- `duration` and `attempts` are never part of a case.
 
 **Which stages an implementation must pass**
 

@@ -101,10 +101,29 @@ const (
 	LimitExceeded          = "GDX4012"
 )
 
-// Codes for execution.
+// Codes for the execution of operations.
 const (
 	ExplicitFailure   = "GDX5001"
 	NoPrivateDelivery = "GDX5002"
+	Timeout           = "GDX5003"
+	Canceled          = "GDX5004"
+)
+
+// Codes for processes.
+const (
+	UnacceptedExitCode = "GDX5101"
+	ProgramNotFound    = "GDX5102"
+	StartFailed        = "GDX5103"
+	EndedBySignal      = "GDX5104"
+)
+
+// Codes for files.
+const (
+	FileNotFound     = "GDX5201"
+	PermissionDenied = "GDX5202"
+	WrongFileKind    = "GDX5203"
+	FileError        = "GDX5204"
+	NotText          = "GDX5205"
 )
 
 // Codes for external data.

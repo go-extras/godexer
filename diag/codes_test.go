@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/go-extras/godexer/diag"
 )
 
 // TestCodes compares the constants with the registry of the specification.
@@ -29,6 +31,9 @@ func TestCodes(t *testing.T) {
 	want := make(map[string]string, len(registry))
 	for code, d := range registry {
 		want[d.Name] = code
+		if got := diag.Name(code); got != d.Name {
+			t.Errorf("%s has the name %q, want %q", code, got, d.Name)
+		}
 		if d.Title == "" || d.At == "" {
 			t.Errorf("%s has no title or no position", code)
 		}

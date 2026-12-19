@@ -5,6 +5,8 @@ package types
 import (
 	"slices"
 	"strings"
+
+	"github.com/go-extras/godexer/diag"
 )
 
 // Kind is the kind of a type.
@@ -66,7 +68,10 @@ type Field struct {
 }
 
 // Constant is the value of a constant expression.
-type Constant struct{ Value any }
+type Constant struct {
+	Value any
+	Span  diag.Span // of its expression
+}
 
 // Of returns a type without parameters.
 func Of(k Kind) Type { return Type{Kind: k} }

@@ -17,6 +17,8 @@ import (
 type Error struct {
 	Code string `yaml:"code"`
 	At   string `yaml:"at"` // line:column
+	// Message is compared for the operation "fail" only.
+	Message string `yaml:"message"`
 }
 
 // SyntaxCase is a case of the syntax stage.
@@ -54,8 +56,9 @@ func Sources(t testing.TB, root, stage string) []string {
 	}
 	var out []string
 	for _, path := range files {
-		for _, c := range load[EvaluateCase](t, path) {
-			out = append(out, c.Source)
+		for _, c := range load[map[string]any](t, path) {
+			source, _ := c["source"].(string)
+			out = append(out, source)
 		}
 	}
 	return out
@@ -94,7 +97,33 @@ type EvaluateCase struct {
 	Args   map[string]any `yaml:"args"`
 	Output any            `yaml:"output"`
 	Error  *Error         `yaml:"error"`
-	OK     bool           `yaml:"ok"` // of a check case that Sources reads
+}
+
+// RunCase is a case of the run stage.
+type RunCase struct {
+	Name   string         `yaml:"name"`
+	Source string         `yaml:"source"`
+	Args   map[string]any `yaml:"args"`
+	World  []*Answer      `yaml:"world"`
+	Status string         `yaml:"status"`
+	Output any            `yaml:"output"`
+	Error  *Error         `yaml:"error"`
+	Calls  []*Call        `yaml:"calls"`
+}
+
+// Call is an operation that a run performs.
+type Call struct {
+	Machine     string         `yaml:"machine"`
+	Operation   string         `yaml:"operation"`
+	Args        map[string]any `yaml:"args"`
+	Description *string        `yaml:"description"`
+}
+
+// Answer is what a scripted machine returns for an operation.
+type Answer struct {
+	Call    `yaml:",inline"`
+	Result  map[string]any `yaml:"result"`
+	Failure *Error         `yaml:"failure"`
 }
 
 // Expect compares the first diagnostic with the one that a case requires.
@@ -102,5 +131,8 @@ func (e *Error) Expect(t *testing.T, d diag.Diagnostic) {
 	t.Helper()
 	if d.Code != e.Code || d.Span.Start.String() != e.At {
 		t.Errorf("got %s %s, want %s at %s", d.Code, d, e.Code, e.At)
+	}
+	if e.Message != "" && d.Message != e.Message {
+		t.Errorf("got the message %q, want %q", d.Message, e.Message)
 	}
 }
