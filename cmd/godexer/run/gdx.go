@@ -4,28 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"os/user"
-	"strings"
-	"sync"
 	"syscall"
-	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/go-extras/godexer/cmd/godexer/shared"
-	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/cmdline"
 	"github.com/go-extras/godexer/internal/engine"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/history"
 	"github.com/go-extras/godexer/internal/host"
-	"github.com/go-extras/godexer/internal/ir"
 	internallogger "github.com/go-extras/godexer/internal/logger"
+	"github.com/go-extras/godexer/internal/progress"
 	"github.com/go-extras/godexer/internal/rt"
 )
 
@@ -75,12 +68,12 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	defer cancel()
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
 	defer stop()
-	show := &progress{w: cmd.ErrOrStderr(), level: level, place: s.Place}
-	e := &engine.Engine{Host: host.Local{}, Report: show.report, Abort: secondSignal(ctx)}
+	show := progress.New(cmd.ErrOrStderr(), level, s.Place)
+	e := &engine.Engine{Host: host.Local{}, Report: show.Report, Abort: secondSignal(ctx)}
 	var record *history.Recorder
 	if c.history != "" {
 		record = history.Start(path, currentUser(), hostName(), s.Place)
-		e.Report = func(ev engine.Event) { show.report(ev); record.Report(ev) }
+		e.Report = func(ev engine.Event) { show.Report(ev); record.Report(ev) }
 	}
 	out, err := e.Run(ctx, s.Program, env)
 	if record != nil {
@@ -124,26 +117,16 @@ func secretsOf(cmd *cobra.Command, s *shared.Scenario, line *cmdline.Line) (
 	}
 	secrets := &cmdline.Secrets{
 		Options: line.Secrets, Manifest: manifest, Root: s.Root(),
-		Getenv: os.LookupEnv, ReadFile: os.ReadFile, Run: runProgram,
+		Getenv: os.LookupEnv, ReadFile: os.ReadFile, Run: cmdline.RunProgram,
 	}
 	values, err = secrets.Values(s.Program)
-	stdin := int(os.Stdin.Fd())
-	if err == nil || !term.IsTerminal(stdin) {
+	if err == nil {
+		return values, nil, nil
+	}
+	if secrets.Prompt = cmdline.Terminal(cmd.ErrOrStderr()); secrets.Prompt == nil {
 		return values, nil, err
 	}
-	secrets.Prompt = func(n *ir.Need) (string, error) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "The secret %s (%s): ", n.Var.Name, n.Var.Type)
-		value, err := term.ReadPassword(stdin)
-		fmt.Fprintln(cmd.ErrOrStderr())
-		return string(value), err
-	}
 	return nil, func() (map[string]any, error) { return secrets.Values(s.Program) }, nil
-}
-
-// runProgram runs the program of a secret source with an empty input. What
-// it writes to its standard error is not shown: it can contain the secret.
-func runProgram(args []string) ([]byte, error) {
-	return exec.Command(args[0], args[1:]...).Output() //nolint:gosec,noctx // the manifest names the program
 }
 
 // secondSignal returns a channel that is closed by a signal that arrives
@@ -168,89 +151,4 @@ func (c *Command) withTimeout(ctx context.Context) (context.Context, context.Can
 		return ctx, func() {}
 	}
 	return context.WithTimeoutCause(ctx, c.timeout, fmt.Errorf("timed out after %s", c.timeout))
-}
-
-// progress shows the events of a run to a person.
-type progress struct {
-	w     io.Writer
-	level internallogger.Level
-	place func(diag.Span) diag.Span
-
-	mu        sync.Mutex // steps can run at the same time
-	described map[step]bool
-}
-
-// step is an execution of a step: its place, and the element of its
-// collection.
-type step struct {
-	at    diag.Span
-	index int
-}
-
-func (p *progress) report(ev engine.Event) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	switch ev.Kind {
-	case engine.Started:
-		p.started(ev)
-		return
-	case engine.Waiting:
-		what := ev.Operation + " failed"
-		if ev.Session != "" {
-			what = "the session " + ev.Session + " cannot be opened"
-		}
-		p.printf(internallogger.InfoLevel, "%s: %s, trying again in %s", p.place(ev.Span), what, ev.Wait)
-		return
-	case engine.Opening:
-		p.printf(internallogger.DebugLevel, "%s: opening the session %s", p.place(ev.Span), ev.Session)
-		return
-	case engine.Closed:
-		if ev.Err != nil {
-			p.printf(internallogger.WarnLevel, "the session %s (%s) could not be closed: %v", ev.Session, ev.Machine, ev.Err)
-		} else {
-			p.printf(internallogger.DebugLevel, "closed the session %s (%s)", ev.Session, ev.Machine)
-		}
-		return
-	}
-	status, _ := ev.Result["status"].(string)
-	changed := "maybe changed"
-	if v, known := ev.Result["changed"].(bool); known {
-		changed = map[bool]string{true: "changed", false: "not changed"}[v]
-	}
-	elapsed, _ := ev.Result["duration"].(time.Duration)
-	p.printf(internallogger.DebugLevel, "%s: %s: %s, %s, %s",
-		p.place(ev.Span), ev.Operation, status, changed, elapsed.Round(time.Millisecond))
-	level := internallogger.DebugLevel
-	if status == "failed" {
-		level = internallogger.ErrorLevel
-	}
-	for _, stream := range []string{"stdout", "stderr"} {
-		if text, _ := ev.Result[stream].(string); text != "" {
-			p.printf(level, "%s of %s:\n%s", stream, ev.Operation, indent(text))
-		}
-	}
-}
-
-func (p *progress) started(ev engine.Event) {
-	// The first try can fail before it starts, while a session is opened.
-	if key := (step{ev.Span, ev.Index}); ev.Description != "" && (ev.Attempt == 1 || !p.described[key]) {
-		if p.described == nil {
-			p.described = make(map[step]bool)
-		}
-		p.described[key] = true
-		p.printf(internallogger.InfoLevel, "%s", ev.Description)
-	}
-	if ev.Operation == "message" {
-		p.printf(internallogger.InfoLevel, "%s", ev.Args["text"])
-	}
-}
-
-func (p *progress) printf(level internallogger.Level, format string, args ...any) {
-	if p.level.Allows(level) {
-		fmt.Fprintf(p.w, format+"\n", args...)
-	}
-}
-
-func indent(text string) string {
-	return "    " + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n    ")
 }

@@ -211,6 +211,29 @@ group "Server":
 
 An inventory of hosts is typed data: a list of records in a YAML or JSON file that `--args-file` passes, or the output of a program that `json.decode` reads. The scenario selects the hosts, for example by a group, and opens a session for each. [example/inventory](example/inventory) shows a static and a dynamic inventory.
 
+`godexer compile` turns a scenario into Go code. By default the code has a function with a struct for the parameters and a Go type for the output:
+
+```sh
+godexer compile deploy.gdx -o deploy/deploy_gen.go
+```
+
+```go
+out, err := deploy.Deploy(ctx, deploy.DeployParams{Hosts: hosts}, gdx.Options{
+	Secrets: map[string]string{"deployKey": key},
+	Log:     os.Stderr,
+})
+```
+
+With `--main` it writes a program with the command line of the scenario, which `go build` turns into one binary that needs nothing else:
+
+```sh
+godexer compile deploy.gdx --main -o cmd/deploy/main.go
+go build -o deploy ./cmd/deploy
+./deploy --args-file hosts.yaml --secret-file deployKey=./deploy.key
+```
+
+The code holds the files of the scenario, which are checked again when it first runs. A program that only loads scenarios at run time uses the package [gdx](gdx) directly: `gdx.Load(os.DirFS("scenarios"), "deploy.gdx")`. [example/compiled](example/compiled) has a compiled scenario with its test.
+
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
 What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).

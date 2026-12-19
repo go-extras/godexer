@@ -3,19 +3,14 @@ package shared
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/pflag"
 
-	"github.com/go-extras/godexer/diag"
-	"github.com/go-extras/godexer/internal/check"
 	"github.com/go-extras/godexer/internal/cmdline"
-	"github.com/go-extras/godexer/internal/eval"
-	"github.com/go-extras/godexer/internal/ir"
+	"github.com/go-extras/godexer/internal/project"
 )
 
 // The exit status of commands for .gdx scenarios (spec/command-line.md).
@@ -40,32 +35,27 @@ func AddProjectRoot(f *pflag.FlagSet, dir *string) {
 
 // Scenario is a checked .gdx scenario with the files that it uses.
 type Scenario struct {
-	Program *ir.Program
-	root    string // the directory of the project
-	dir     string // the directory of the entry file
-	shown   string // dir as the user wrote it
-	texts   map[string]string
+	*project.Scenario
+	root  string // the directory of the project
+	dir   string // the directory of the entry file
+	shown string // dir as the user wrote it
 }
 
 // LoadGDX reads and checks a .gdx scenario. root is the root of its project,
 // or "" to find it.
 func LoadGDX(path, root string) (*Scenario, error) {
-	s := &Scenario{texts: make(map[string]string)}
+	s := &Scenario{}
 	entry, err := s.locate(path, root)
 	if err != nil {
 		return nil, NewExitError(ExitArguments, err)
 	}
-	if _, err := s.read(entry); err != nil {
-		return nil, NewExitErrorf(ExitArguments, "failed to read scenario: %w", err)
+	s.Scenario, err = project.Load(os.DirFS(s.root), entry, s.show)
+	if errors.Is(err, project.ErrRead) {
+		return nil, NewExitError(ExitArguments, err)
 	}
-	program, diags := check.Check(entry, s.read)
-	if !diags.HasErrors() {
-		diags = append(diags, check.EntryOutput(program)...)
+	if err != nil {
+		return nil, NewExitError(ExitScenario, err)
 	}
-	if diags.HasErrors() {
-		return nil, NewExitError(ExitScenario, s.explain(diags))
-	}
-	s.Program = program
 	return s, nil
 }
 
@@ -103,25 +93,14 @@ func findRoot(dir string) string {
 	}
 }
 
-func (s *Scenario) read(name string) (string, error) {
-	// On Windows a part such as "..\x" could leave the project root.
-	native, err := filepath.Localize(name)
-	if err != nil {
-		return "", fs.ErrNotExist
+// show gives a path that starts where the path of the scenario on the
+// command line does.
+func (s *Scenario) show(name string) string {
+	if file, err := filepath.Rel(s.dir, filepath.Join(s.root, filepath.FromSlash(name))); err == nil {
+		return filepath.Join(s.shown, file)
 	}
-	text, err := os.ReadFile(filepath.Join(s.root, native))
-	if err != nil {
-		if cause, ok := errors.AsType[*fs.PathError](err); ok {
-			err = cause.Err // the path is that of the machine
-		}
-		return "", err
-	}
-	s.texts[name] = string(text)
-	return s.texts[name], nil
+	return name
 }
-
-// Text returns the text of a file of the scenario.
-func (s *Scenario) Text(name string) string { return s.texts[name] }
 
 // Root returns the directory of the project.
 func (s *Scenario) Root() string { return s.root }
@@ -143,65 +122,6 @@ func (s *Scenario) Manifest() (map[string]cmdline.Source, error) {
 	return out, nil
 }
 
-// Place returns a position for a person: the path of its file starts where
-// the path of the scenario on the command line does.
-func (s *Scenario) Place(at diag.Span) diag.Span {
-	if file, err := filepath.Rel(s.dir, filepath.Join(s.root, filepath.FromSlash(at.File))); err == nil {
-		at.File = filepath.Join(s.shown, file)
-	}
-	return at
-}
-
-// Explain adds the lines of the source to an error of a run. It returns
-// other errors unchanged.
-func (s *Scenario) Explain(err error) error {
-	e, ok := errors.AsType[*eval.Error](err)
-	if !ok {
-		return err
-	}
-	d := e.Diagnostic
-	for _, at := range e.Frames {
-		d.Related = append(d.Related, diag.Related{Span: at, Message: "in this invocation"})
-	}
-	return s.explain(diag.List{d})
-}
-
-func (s *Scenario) explain(list diag.List) *SourceError {
-	return &SourceError{scenario: s, List: list}
-}
-
 // SourceError prints diagnostics together with the lines that they are
 // about.
-type SourceError struct {
-	scenario *Scenario
-	List     diag.List
-}
-
-// Unwrap returns the diagnostics.
-func (e *SourceError) Unwrap() error { return e.List }
-
-func (e *SourceError) Error() string {
-	var b strings.Builder
-	for i, d := range e.List {
-		if i > 0 {
-			b.WriteString("\n\n")
-		}
-		e.scenario.write(&b, d)
-	}
-	return b.String()
-}
-
-func (s *Scenario) write(w io.Writer, d diag.Diagnostic) {
-	plain := d
-	plain.Span, plain.Severity = diag.Span{}, diag.Error
-	_, message, _ := strings.Cut(plain.String(), ": ")
-	fmt.Fprintf(w, "%s: %s[%s]: %s", s.Place(d.Span), d.Severity, d.Code, message)
-	lines := strings.Split(s.texts[d.Span.File], "\n")
-	if at := d.Span.Start; at.Line > 0 && at.Line <= len(lines) {
-		line := strings.TrimRight(lines[at.Line-1], "\r")
-		fmt.Fprintf(w, "\n    %s\n    %s^", line, strings.Repeat(" ", at.Col-1))
-	}
-	for _, r := range d.Related {
-		fmt.Fprintf(w, "\n  %s: %s", s.Place(r.Span), r.Message)
-	}
-}
+type SourceError = project.SourceError

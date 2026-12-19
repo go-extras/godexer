@@ -172,6 +172,8 @@ Go comes first in the order of work. It tests the format of the plan at low cost
 
 The plan becomes Go source that uses a runtime package. The scenario is then a part of a Go program.
 
+The first version, `godexer compile` ([command-line.md](command-line.md), "Go code"), takes a shorter way: the Go code holds the checked source files and the package `gdx` checks them again and runs them with the engine of the executor. The parameters and the output have Go types, and `--main` makes a program with the command line of the scenario. Code generated from the plan, with expressions and control flow as Go code, is the next step; the research in issue #14 describes it.
+
 ### LLVM
 
 The plan becomes LLVM IR, and LLVM produces machine code. No Go is in the chain.

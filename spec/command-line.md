@@ -173,6 +173,20 @@ A step has `operation`, `module` for a module invocation, `group: true` for a gr
 
 `godexer history directory` lists the runs, the oldest first: the id, the time, the user, the status, the number of operations that changed something, and the scenario. With an id or `--last` it shows the steps of one run. `--json` prints the records instead. The exit status is 2 if the run does not exist.
 
+## Go code
+
+```text
+godexer compile [--main] [--package name] [-o file.go] [--check] scenario.gdx
+```
+
+The command checks a scenario and writes a Go file that contains it with every file that it uses: modules, templates and static resources. The exit status is 3 if the scenario has errors or cannot be compiled, 2 for an invalid command line, and 1 if the file cannot be written.
+
+- By default the file has a function named after the entry file (`deploy.gdx` gives `Deploy`). Its arguments are a struct with a field for each parameter and the settings of the run, which include the values of the secrets. It returns the output of the scenario as a Go type. A parameter with a default is a pointer, and `nil` takes the default.
+- With `--main` the file is a program. It accepts the same arguments as `godexer run` after the path of the scenario, takes secrets from `--secret-env`, `--secret-file` and the environment, and has the same exit status, except 3. It has no project directory, so it reads no `godexer.yaml`.
+- `--check` writes nothing and ends with 1 if the file is not what the command would write. The output is deterministic, so a build can check that generated code is up to date.
+
+A scenario that takes a session from its caller cannot be compiled yet.
+
 ## Cancellation
 
 The first interrupt or termination signal (`SIGINT`, `SIGTERM`) cancels the run. The hooks then have a limited time to clean up ([execution.md](execution.md), section 8). A second signal ends the cleanup at once. A time limit that the tool puts on the whole run cancels it in the same way.
