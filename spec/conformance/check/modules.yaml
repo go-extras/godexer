@@ -599,3 +599,17 @@ cases:
 
         message "$name $n"
     ok: true
+  - name: partial record for a required parameter
+    files:
+      main.gdx: |
+        import "./deploy.gdx" as deploy
+
+        param config: partial[deploy.Args]
+
+        deploy:
+            forward config
+      deploy.gdx: |
+        param release: string
+
+        message release
+    error: {code: GDX2303, at: "6:13"}

@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -240,7 +241,11 @@ func (c *checker) filled(xs ...ir.Expr) bool {
 
 func (c *checker) present(x ir.Expr) bool {
 	if n := x.Base(); n.Maybe {
-		c.reportAtf(diag.MissingValueRead, n.Span, "the value can be missing; use ?? or test it first")
+		what := "the value"
+		if field, ok := x.(*ir.Select); ok {
+			what = fmt.Sprintf("the field %q", field.Name)
+		}
+		c.reportAtf(diag.MissingValueRead, n.Span, "%s can be missing; use ?? or test it first", what)
 		return false
 	}
 	return true
