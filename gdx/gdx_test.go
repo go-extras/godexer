@@ -9,7 +9,9 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -122,6 +124,58 @@ func TestLoad(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			_, err := gdx.Load(tt.files, tt.entry)
+			if tt.err == "" {
+				c.Assert(err, qt.IsNil)
+				return
+			}
+			c.Assert(err, qt.ErrorMatches, tt.err)
+		})
+	}
+}
+
+func TestLoadWith(t *testing.T) {
+	const main = "resources:\n    app: bytes \"./app\"\n\noutput: len(resources.app)\n"
+	app := strings.Repeat("x", 1000)
+	tooLarge := `(?s)main.gdx:2:\d+: error\[GDX2107\].*`
+	tests := []struct {
+		name  string
+		files fs.FS
+		opts  gdx.LoadOptions
+		err   string
+	}{
+		{
+			// 16 MiB was the limit before; a built program is often larger.
+			name:  "17 MiB with the defaults",
+			files: fstest.MapFS{"main.gdx": {Data: []byte(main)}, "app": {Data: make([]byte, 17<<20)}},
+		},
+		{
+			name:  "file at the limit",
+			files: fstest.MapFS{"main.gdx": {Data: []byte(main)}, "app": {Data: []byte(app)}},
+			opts:  gdx.LoadOptions{MaxFileSize: 1000},
+		},
+		{
+			name:  "file over the limit",
+			files: fstest.MapFS{"main.gdx": {Data: []byte(main)}, "app": {Data: []byte(app)}},
+			opts:  gdx.LoadOptions{MaxFileSize: 999},
+			err:   tooLarge,
+		},
+		{
+			name:  "project over the limit",
+			files: fstest.MapFS{"main.gdx": {Data: []byte(main)}, "app": {Data: []byte(app)}},
+			opts:  gdx.LoadOptions{MaxProjectSize: 1000},
+			err:   tooLarge,
+		},
+		{
+			name:  "limit of files in memory",
+			files: gdx.Files{"main.gdx": main, "app": app},
+			opts:  gdx.LoadOptions{MaxFileSize: 999},
+			err:   tooLarge,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := gdx.LoadWith(tt.files, "main.gdx", tt.opts)
 			if tt.err == "" {
 				c.Assert(err, qt.IsNil)
 				return

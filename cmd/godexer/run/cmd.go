@@ -34,7 +34,7 @@ type Command struct {
 	quiet           bool
 	verbose         bool
 	includeBasePath string
-	projectRoot     string
+	load            shared.LoadOptions
 	history         string
 	dryRun          bool
 	exitCode        bool
@@ -74,7 +74,7 @@ func New(ctx *shared.Context) *Command {
 	f.BoolVarP(&c.verbose, "verbose", "v", false, "Verbose mode: show debug/trace output (wins over --quiet when both are set)")
 	f.StringVar(&c.includeBasePath, "include-base-path", "",
 		"Base path for include commands (default: directory of the scenario file)")
-	shared.AddProjectRoot(f, &c.projectRoot)
+	shared.AddLoadFlags(f, &c.load)
 	f.StringVar(&c.history, "history", "", "Keep a record of the run of a .gdx scenario in this directory")
 	f.BoolVar(&c.dryRun, "dry-run", false, "Change nothing and report what a run of a .gdx scenario would do")
 	f.BoolVar(&c.exitCode, "exit-code", false, "With --dry-run: exit with 4 if a run would do something")

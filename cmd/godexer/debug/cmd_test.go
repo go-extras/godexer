@@ -571,6 +571,8 @@ func TestDebug_LaunchArguments(t *testing.T) {
 		{name: "stopOnEntry of a wrong type", args: map[string]any{"stopOnEntry": "yes"}, message: "the arguments of the launch request are not valid: .*"},
 		{name: "missing file", args: map[string]any{"program": "missing/none.gdx"}, message: "(?s).*no such file.*"},
 		{name: "help", args: map[string]any{"args": []string{"--help"}}, message: "--help is not an argument of a debugged scenario"},
+		{name: "file over the limit", args: map[string]any{"maxFileSize": "10B"}, message: `failed to read scenario: the file is too large: .*`},
+		{name: "bad limit", args: map[string]any{"maxProjectSize": "1MB"}, message: `--max-project-size: "1MB" is not a size.*`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

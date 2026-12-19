@@ -16,9 +16,9 @@ import (
 
 // Command implements `godexer test`.
 type Command struct {
-	cmd         *cobra.Command
-	projectRoot string
-	verbose     bool
+	cmd     *cobra.Command
+	load    shared.LoadOptions
+	verbose bool
 }
 
 // New creates the test command.
@@ -43,7 +43,7 @@ The exit code is 1 if a test fails, and 3 if a file has errors.`,
 		return shared.NewExitError(shared.ExitArguments, err)
 	})
 	f := c.cmd.Flags()
-	shared.AddProjectRoot(f, &c.projectRoot)
+	shared.AddLoadFlags(f, &c.load)
 	f.BoolVarP(&c.verbose, "verbose", "v", false, "Also list the tests that pass")
 	return c
 }
@@ -60,7 +60,7 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 		if !shared.IsGDX(path) {
 			return shared.NewExitErrorf(shared.ExitArguments, "%s is not a GDX scenario: a .gdx file, or a YAML or JSON file with the key \"version\"", path)
 		}
-		s, err := shared.LoadGDX(path, c.projectRoot)
+		s, err := shared.LoadGDX(path, c.load)
 		if err != nil {
 			return err
 		}

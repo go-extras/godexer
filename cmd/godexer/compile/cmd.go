@@ -19,12 +19,12 @@ import (
 
 // Command implements `godexer compile`.
 type Command struct {
-	cmd         *cobra.Command
-	projectRoot string
-	output      string
-	pkg         string
-	main        bool
-	check       bool
+	cmd    *cobra.Command
+	load   shared.LoadOptions
+	output string
+	pkg    string
+	main   bool
+	check  bool
 }
 
 // New creates the compile command.
@@ -54,7 +54,7 @@ version at build time, and nothing else at run time.`,
 		return shared.NewExitError(shared.ExitArguments, err)
 	})
 	f := c.cmd.Flags()
-	shared.AddProjectRoot(f, &c.projectRoot)
+	shared.AddLoadFlags(f, &c.load)
 	f.StringVarP(&c.output, "output", "o", "-", `The Go file to write, or "-" for standard output`)
 	f.StringVar(&c.pkg, "package", "", `The Go package (default: "main" with --main, else the name of the directory of the output)`)
 	f.BoolVar(&c.main, "main", false, "Write a program with the command line of the scenario")
@@ -77,7 +77,7 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return shared.NewExitError(shared.ExitArguments, err)
 	}
-	s, err := shared.LoadGDX(path, c.projectRoot)
+	s, err := shared.LoadGDX(path, c.load)
 	if err != nil {
 		return err
 	}

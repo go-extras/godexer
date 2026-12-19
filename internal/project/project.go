@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -18,11 +19,31 @@ import (
 	"github.com/go-extras/godexer/internal/ir"
 )
 
-// The limits of size of a project (spec/portability.md, section 18).
+// The default limits of size of a project (spec/portability.md, section 18).
 const (
-	MaxFileSize    = 16 << 20 // one file
-	MaxProjectSize = 64 << 20 // all files together
+	MaxFileSize    = 256 << 20 // one file
+	MaxProjectSize = 1 << 30   // all files together
 )
+
+// Limits are the sizes in bytes that a project can have. A field that is
+// zero or less takes its default.
+type Limits struct {
+	File    int64 // one file
+	Project int64 // all files together
+}
+
+// NoLimits accepts files of every size.
+var NoLimits = Limits{File: math.MaxInt64, Project: math.MaxInt64}
+
+func (l Limits) orDefault() Limits {
+	if l.File <= 0 {
+		l.File = MaxFileSize
+	}
+	if l.Project <= 0 {
+		l.Project = MaxProjectSize
+	}
+	return l
+}
 
 // Scenario is a checked scenario with the files that it uses.
 type Scenario struct {
@@ -31,6 +52,7 @@ type Scenario struct {
 	files   fs.FS
 	texts   map[string]string
 	shown   func(name string) string
+	limits  Limits
 	// counted has the files that count in the size of the project, and size
 	// is the sum of their sizes.
 	counted []fs.FileInfo
@@ -42,10 +64,11 @@ var ErrRead = errors.New("failed to read scenario")
 
 // Load reads the entry file and the files that it uses from files, and
 // checks them. shown gives the path of a file that a person sees; nil keeps
-// the name in the project. The error is a *SourceError if the scenario has
+// the name in the project. limits are the sizes that the files can have.
+// The error is a *SourceError if the scenario has
 // errors, and wraps ErrRead if the entry file cannot be read.
-func Load(files fs.FS, entry string, shown func(name string) string) (*Scenario, error) {
-	s := &Scenario{Entry: entry, files: files, texts: make(map[string]string), shown: shown}
+func Load(files fs.FS, entry string, shown func(name string) string, limits Limits) (*Scenario, error) {
+	s := &Scenario{Entry: entry, files: files, texts: make(map[string]string), shown: shown, limits: limits.orDefault()}
 	if _, err := s.read(entry); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRead, err)
 	}
@@ -94,15 +117,19 @@ func (s *Scenario) readLimited(name string) ([]byte, error) {
 		return nil, err
 	}
 	counted := slices.ContainsFunc(s.counted, func(other fs.FileInfo) bool { return os.SameFile(info, other) })
-	limit, tooLarge := int64(MaxFileSize), fmt.Errorf("%w: it has more than %d bytes", check.ErrTooLarge, MaxFileSize)
-	if left := MaxProjectSize - s.size; !counted && left < limit {
+	limit, tooLarge := s.limits.File, fmt.Errorf("%w: it has more than %d bytes", check.ErrTooLarge, s.limits.File)
+	if left := s.limits.Project - s.size; !counted && left < limit {
 		limit = left
-		tooLarge = fmt.Errorf("%w: the files of the project have more than %d bytes together", check.ErrTooLarge, MaxProjectSize)
+		tooLarge = fmt.Errorf("%w: the files of the project have more than %d bytes together", check.ErrTooLarge, s.limits.Project)
 	}
 	if info.Size() > limit {
 		return nil, tooLarge
 	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1)) // the size can change while it is read
+	var r io.Reader = f
+	if limit < math.MaxInt64 {
+		r = io.LimitReader(f, limit+1) // the size can change while it is read
+	}
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}

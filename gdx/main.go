@@ -58,7 +58,7 @@ type Program struct {
 // Run runs the scenario with the arguments of its command line, and returns
 // the exit status.
 func (p *Program) Run(ctx context.Context, argv []string) int {
-	s, err := project.Load(p.Files, p.Entry, nil)
+	s, err := project.Load(p.Files, p.Entry, nil, LoadOptions{}.limits(p.Files))
 	if err != nil {
 		fmt.Fprintln(p.Stderr, err)
 		return ExitFailed
