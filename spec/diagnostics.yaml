@@ -266,7 +266,14 @@ GDX2106:
   name: InvalidPath
   title: >-
     A path does not start with "./" or "../", has an empty part, or leaves
-    the root of the project
+    the root of the project, also through a symbolic link
+  at: the path
+
+GDX2107:
+  name: FileTooLarge
+  title: >-
+    A file of the project, or all files of the project together, exceed a
+    limit of the implementation
   at: the path
 
 # ---------------------------------------------------------------------------

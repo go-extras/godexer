@@ -39,6 +39,7 @@ var names = map[string]string{
 	NotSupported:              "NotSupported",
 	CapabilityNotSupported:    "CapabilityNotSupported",
 	InvalidPath:               "InvalidPath",
+	FileTooLarge:              "FileTooLarge",
 	TooManyArguments:          "TooManyArguments",
 	UnknownArgument:           "UnknownArgument",
 	MissingArgument:           "MissingArgument",

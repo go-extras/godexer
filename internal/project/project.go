@@ -8,12 +8,20 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/check"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/ir"
+)
+
+// The limits of size of a project (spec/portability.md, section 18).
+const (
+	MaxFileSize    = 16 << 20 // one file
+	MaxProjectSize = 64 << 20 // all files together
 )
 
 // Scenario is a checked scenario with the files that it uses.
@@ -23,6 +31,10 @@ type Scenario struct {
 	files   fs.FS
 	texts   map[string]string
 	shown   func(name string) string
+	// counted has the files that count in the size of the project, and size
+	// is the sum of their sizes.
+	counted []fs.FileInfo
+	size    int64
 }
 
 // ErrRead wraps the error of reading the entry file.
@@ -55,7 +67,7 @@ func (s *Scenario) read(name string) (string, error) {
 	if !fs.ValidPath(name) {
 		return "", fs.ErrNotExist
 	}
-	data, err := fs.ReadFile(s.files, name)
+	data, err := s.readLimited(name)
 	if err != nil {
 		if cause, ok := errors.AsType[*fs.PathError](err); ok {
 			err = cause.Err // the path is that of the machine
@@ -67,6 +79,41 @@ func (s *Scenario) read(name string) (string, error) {
 	}
 	s.texts[name] = string(data)
 	return s.texts[name], nil
+}
+
+// readLimited reads a file, but not more than the limits of size allow. A
+// file that several names reach counts once in the size of the project.
+func (s *Scenario) readLimited(name string) ([]byte, error) {
+	f, err := s.files.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	counted := slices.ContainsFunc(s.counted, func(other fs.FileInfo) bool { return os.SameFile(info, other) })
+	limit, tooLarge := int64(MaxFileSize), fmt.Errorf("%w: it has more than %d bytes", check.ErrTooLarge, MaxFileSize)
+	if left := MaxProjectSize - s.size; !counted && left < limit {
+		limit = left
+		tooLarge = fmt.Errorf("%w: the files of the project have more than %d bytes together", check.ErrTooLarge, MaxProjectSize)
+	}
+	if info.Size() > limit {
+		return nil, tooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1)) // the size can change while it is read
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, tooLarge
+	}
+	if !counted {
+		s.counted = append(s.counted, info)
+		s.size += int64(len(data))
+	}
+	return data, nil
 }
 
 // Text returns the text of a file of the scenario.

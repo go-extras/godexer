@@ -2621,7 +2621,9 @@ More rules for paths:
 - A path that does not start with `./` or `../` is the error `GDX2106`, at the path. So is a path with an empty part, and a path that leaves the root of the project.
 - The name of a file is its path from the root of the project, with `/` between its parts. Diagnostics, events and conformance cases use this name. [command-line.md](command-line.md) says what the root is for a command-line tool.
 - A file is found by its name alone. Two names that reach one file through a symbolic link are two modules.
+- A symbolic link is followed. The file that is opened must lie inside the root of the project once the links of its path and those of the path of the root were followed. A link that leads out of the root is the error `GDX2106`, at the path.
 - A file that cannot be found or read is the error `GDX2101`, at the path.
+- A file that exceeds the size of a file of a project, or that makes all files of the project together exceed their size, is the error `GDX2107`, at the path ([portability.md](portability.md), section 18). A file that several names reach counts once in the sum.
 - A module can be imported under several aliases and by several files. It is loaded once.
 - The name of a file decides its form. A file whose name ends in `.yaml`, `.yml` or `.json` is read in the YAML form ([yaml.md](yaml.md)), every other file as GDX. A project can hold files of both forms.
 

@@ -846,5 +846,7 @@ An implementation accepts at least the sizes below. Beyond them it can stop with
 | Length of a regular expression | 1000 characters | `GDX4012` |
 | Number of nodes of a YAML document after the expansion of aliases | 1,000,000 | `GDX4012` |
 | Size of a string, a list or a map | What the memory allows | `GDX4012` |
+| Size of one file of a project (gdx.md, section 13.2) | 16 MiB (16,777,216 bytes) | `GDX2107` |
+| Size of all files of a project together | 64 MiB (67,108,864 bytes) | `GDX2107` |
 
 A conformance case does not test the space between a guaranteed size and the point where an implementation stops.
