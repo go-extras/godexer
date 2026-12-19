@@ -318,3 +318,14 @@ cases:
       exec ["a"] as x:
           sensitive: flag
     error: {code: GDX2208, at: "4:16"}
+  - name: template rendered with a secret
+    source: |
+      secret token: string
+
+      template line:
+          param t: string
+
+          text: "token=$t"
+
+      message render(line, token)
+    error: {code: GDX2401, at: "8:9"}
