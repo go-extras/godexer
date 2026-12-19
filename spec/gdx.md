@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -25,7 +25,7 @@
 | Operations | `description` is a structural property of an operation and no longer a policy |
 | Sessions | Added session interfaces, the interface `host` and the session type `local`; a session can have no settings |
 | Secrets | Defined three classes of sinks and `expose` for process arguments |
-| Standard library | Added regular expressions, `quote.sh` and `expose`; added the operations `fail` and `facts` |
+| Standard library | Added regular expressions, `quote.sh`, `chunk` and `expose`; added the operations `fail` and `facts` |
 | Expressions | Defined operand types, equality and ordering; added `duration / duration` |
 | Type system | Defined the constraints, the typing of literals and how the checker tracks missing and null values |
 | Values | Text forms, ranges, ordering and serialization are defined in `portability.md` |
@@ -2677,6 +2677,31 @@ is equivalent to a group containing one operation with the same iteration, sched
 
 The implementation may normalize both constructs into a common execution representation.
 
+## 15.8. Batches
+
+`concurrency` is a sliding window: a new iteration starts as soon as one has finished. Work in batches, with a check after every batch, iterates over the batches that `chunk` makes.
+
+```gdx
+param servers: list[string]
+
+group "Rolling update":
+    each: batch in chunk(servers, 2)
+
+    steps:
+        group "Batch":
+            each: server in batch
+            concurrency: 2
+
+            steps:
+                include "./update.gdx":
+                    host: server
+
+        http.check "https://$(batch[0])/health":
+            expect: 200
+```
+
+The outer group has the default concurrency of one, so the batches run one after another. A batch that fails stops the run before the next batch starts.
+
 ---
 
 # 16. Results and output transformation
@@ -5050,7 +5075,7 @@ A compiler generates code from the checked plan. It can target any programming l
 | Presence | `default` |
 | Strings | `trim`, `lower`, `upper`, `split`, `join`, `lines`, `replace`, `startsWith`, `endsWith`, `contains` |
 | Regular expressions | `regex.matches`, `regex.find`, `regex.findAll`, `regex.replace`, `regex.split`, `regex.escape` |
-| Collections | `len`, `at`, `first`, `last`, `flatten`, `unique`, `reverse`, `take`, `drop` |
+| Collections | `len`, `at`, `first`, `last`, `flatten`, `unique`, `reverse`, `take`, `drop`, `chunk` |
 | Maps | `keys`, `values`, `merge`, `pick`, `omit`, `emptyMap` |
 | Ordering | `sort`, `sortBy` |
 | Numeric | `min`, `max`, `floor`, `ceil`, `round` |

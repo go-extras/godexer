@@ -276,6 +276,7 @@ The `items` of a repeated operation or group stand in the order of the input col
 | `reverse` | The elements in reverse order |
 | `flatten` | Joins the lists of a list of lists. It removes one level |
 | `take(x, n)`, `drop(x, n)` | The first `n` elements, and the rest. `n` larger than the length is not an error; a negative `n` is `GDX4005` |
+| `chunk(x, n)` | Lists of `n` elements each, in input order; the last one can be shorter. An empty list gives an empty list. `n` below 1 is `GDX4005` |
 | `first`, `last`, `at` | The element, or a missing value if there is none |
 | `min`, `max` | The smallest and the largest value. An empty list is `GDX4005` |
 

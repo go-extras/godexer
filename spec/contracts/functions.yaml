@@ -336,6 +336,20 @@ functions:
       - code: GDX4005
         when: count is negative
 
+  chunk:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: list[T]
+      - name: size
+        type: int
+        minimum: 1
+    returns: list[list[T]]
+    errors:
+      - code: GDX4005
+        when: size is less than 1
+
   # -------------------------------------------------------------------------
   # Maps (portability.md, section 8.2)
 
