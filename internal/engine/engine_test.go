@@ -94,7 +94,7 @@ func (m slow) ReadFile(ctx context.Context, _ string) (string, error) {
 func TestEngine_Failures(t *testing.T) {
 	tests := []struct {
 		name    string
-		machine host.Host
+		machine host.Machine
 		code    string
 		msg     string
 		outcome string

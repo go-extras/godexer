@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [secrets.md](secrets.md), [sessions.md](sessions.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -37,6 +37,8 @@
 | Operations | `operations.md` defines the primitive operations, the result record, the failure codes and the end of a run |
 | Modules | Defined the files of a project, import cycles, what a module exports, and the result of a module invocation |
 | Execution | `execution.md` defines repetition, groups, selection, policies, hooks, deadlines and cancellation |
+| Sensitive values | `secrets.md` defines the levels of sensitivity, the sinks, redaction, and where a tool gets secrets |
+| Sessions | `sessions.md` defines the lifetime of a session, the session types `local`, `ssh` and `sudo`, the operations of `host` on another machine, and lost connections |
 
 ## Changes in Draft 2
 
@@ -1614,7 +1616,7 @@ A `match` step chooses steps in the same way (section 14.9).
 
 ## 8.10. Constant expressions
 
-A constant expression is a literal, or an operator, a standard function, a list or a record applied to constant expressions only. It contains no name of a parameter, value, result or resource.
+A constant expression is a literal, or an operator, a standard function, a list or a record applied to constant expressions only. It contains no name of a parameter, value, result or resource, and no call of `render`.
 
 The checker evaluates every constant expression that is not an operand or an argument of a larger constant expression. If the evaluation fails, the checker reports the evaluation error with its own code, for example `GDX4002` for `1 / 0`.
 
@@ -3967,6 +3969,20 @@ Named arguments are supported.
 message render(greeting, name: "John")
 ```
 
+The first argument of `render` is the name of a template, not a value: a name, or `alias.name` for a template of an imported module. It is looked up among the templates (section 28.8), so a value with the same name is not found there.
+
+| Error | Code | Position |
+|---|---|---|
+| The call has no argument, or its first argument is a named one | `GDX2203` | The name `render` |
+| The first argument is no name: a string, a call or another expression | `GDX2001` | The argument |
+| The name cannot be resolved | `GDX2001` | The first part that cannot be resolved: the name if the file has no such template, the alias if it is not the alias of a module, the name after the dot if the module has no such template |
+| `render` is a stage of a pipeline | `GDX2302` | The name `render` |
+| `render` has type arguments | `GDX2305` | The first type argument |
+
+An extension has no templates.
+
+The other arguments bind to the parameters of the template, by position in the order of their declaration, or by name. The errors are those of every call: `GDX2201`, `GDX2202`, `GDX2203` and `GDX2204`. The result has the type of the template (section 22.5).
+
 ## 22.2. Fragment insertion
 
 ```gdx
@@ -3988,13 +4004,19 @@ template backend:
 
 Fragment insertion rules:
 
-- The expression must produce `list[string]` or a text section.
-- The insertion must occupy an entire logical line.
+- The expression must produce `list[string]` or name a section (`GDX2301`).
+- The insertion must occupy an entire logical line (`GDX1005`).
 - The insertion's indentation is applied to every nonempty inserted line.
 - An empty collection removes the insertion line.
 - One terminal line feed per fragment is consumed before joining.
 - The default fragment separator is one line feed.
 - Inserted contents are never evaluated recursively.
+
+The steps in their order: one line feed at the end of every text is removed, the texts are joined with the separator, the result is split into lines, and every line that is not empty gets the indentation. The line feed after the insertion stays. If the collection is empty, the insertion disappears together with the line feed after it, or with the line feed before it if it is the last line of the text.
+
+An empty text in the collection is a text: it gives an empty line.
+
+Only spaces can stand before an insertion on its line. They are its indentation. Spaces after it are allowed and give nothing. In a folded literal (`f>`) the line of an insertion is never joined with the line before it or after it.
 
 ## 22.3. Sections
 
@@ -4027,6 +4049,12 @@ section proxyConfig:
 
 Sections are shorthand for text collection construction with insertion metadata.
 
+`when` of a section sees the names of its `each`, and it narrows for `text` as a guard does (section 8.7).
+
+The name of a section is a value of the type `list[string]` in the values, the other sections and the body of the template: `len(members)` is the number of its texts. A parameter, a value and a section of one template cannot have the same name (`GDX2006`).
+
+The separator of a section is used only where `$[...]` holds nothing but the name of the section. Parentheses around the name change nothing. `$[sort(members)]` joins with a line feed.
+
 ## 22.4. Separators
 
 ```gdx
@@ -4039,6 +4067,8 @@ section hosts:
             HostName $(server.address)
             User deploy
 ```
+
+`separator` is a `string`. It can read what the template can read, but not the names of `each`. It is evaluated once each time that its section is evaluated, after the texts, also if no insertion uses it.
 
 ## 22.5. Structured transformations
 
@@ -4073,6 +4103,12 @@ values:
 
 A template has exactly one of `text`, `data` or `source`.
 
+| Body | `returns` | Type of the result |
+|---|---|---|
+| `text`, `source` | None, or `string` | `string`. Another type after `returns` is the error `GDX2301`, at that type |
+| `data` | A type | That type. The data is its expected type (section 4.11) and must fit it (`GDX2301`) |
+| `data` | None | The type of the data. The data must have a type of its own (`GDX2307`) and must be present (`GDX2303`) |
+
 Structured templates preserve presence and nullability.
 
 ## 22.6. External templates
@@ -4104,13 +4140,46 @@ upstream $name {
 
 External templates are statically resolved and checked with their declaring module.
 
+The whole file is the text of the template, with the interpolations and insertions of an `f|` literal: `$$` is a dollar sign, and a backslash has no special meaning. An error in the file is reported at its place in this file.
+
+- The file must be valid text, as a scenario must (`GDX1001`). A byte order mark at its start is the error `GDX1007`.
+- Every line break becomes one line feed.
+- No margin is removed, and nothing is added or removed at the end. A file that ends with a line feed gives a text that ends with one. A file that does not gives a text that does not.
+- A file is read only if a template names it.
+
 ## 22.7. Restrictions
 
 Templates may use pure functions, static resources, collections and other templates.
 
 They cannot perform runtime I/O, execute scenarios, acquire sessions, retrieve new credentials or evaluate dynamically generated source.
 
-Recursive template dependencies are prohibited.
+Recursive template dependencies are prohibited (`GDX2008`).
+
+A template is closed: its result depends on its arguments and on static resources only. This is why a template of an imported module can be rendered without an invocation of that module, and why a test needs nothing but an input.
+
+| Name inside a template | Meaning |
+|---|---|
+| A parameter, a value or a section of the template | Visible |
+| `resources` | The resources of the file that declares the template |
+| A parameter, a value, a result, a secret or a session of the module; `args`, `params`, `result` | The error `GDX2009` |
+| A type, a function, a template; the alias of an import before one of them | As everywhere in the file |
+
+So a template can give a parameter the name that a parameter of the module has.
+
+The default of a parameter of a template sees the other parameters of the template and `resources`. A value or a section of the template in a default is the error `GDX2009`, as in a module (section 6.3). Defaults that read each other in a cycle are the error `GDX2008`.
+
+The values and the sections of a template can use each other in any order, but not in a cycle (`GDX2008`).
+
+A template is evaluated each time that `render` is evaluated, in these steps:
+
+1. The arguments, in the order of the source, in the scope of the caller.
+2. The defaults of the parameters that were not given: in the order of their declaration, each after the parameters that it reads.
+3. The values and the sections: in the order of the source, each after those that it reads. All of them are evaluated, also one that nothing reads. A section gives its texts and then its separator.
+4. The body.
+
+An error inside a template has its position in the template. The call of `render` is listed among the invocations that led there (section 13.14), with the position of the name `render`.
+
+A call of `render` is not a constant expression (section 8.10). Its result has the highest level of its arguments ([secrets.md](secrets.md), section 2).
 
 ## 22.8. Template tests
 
@@ -4130,6 +4199,14 @@ test "Basic greeting":
 
 Template tests compare exact text or typed data.
 
+`input` is a block with the parameters of the template by name. Another value is the error `GDX2301`, at the value. A parameter with a default can be left out, and so can `input` if every parameter has a default. A required parameter that is not given is the error `GDX2203`, at the name of the template. `expect` has the type of the result as its expected type. Both can use `resources`, and like a template they do not see the names of the module.
+
+The result and the expected value are compared as `==` compares them. A test whose template or expected value cannot be evaluated has failed.
+
+Two tests of one file cannot have the same name (`GDX2006`, at the second name).
+
+The check of a module checks its tests, but does not run them. A run of the module does not run them either, and a compiled program does not contain them. A tool has its own command for tests ([command-line.md](command-line.md)).
+
 ---
 
 # 23. Static resources
@@ -4147,11 +4224,15 @@ writefile "/usr/local/bin/start":
     permissions: 0o755
 ```
 
-Resources are resolved during program loading or compilation.
+`resources` is a record with a field for every declared file: a `string` for `text`, `bytes` for `bytes`. A module sees its own resources only. Parameters, templates and steps can use them.
 
-Text resources use UTF-8.
+Resources are resolved during program loading or compilation. The path follows the rules of section 13.2. A file that cannot be read is the error `GDX2101`, at the path.
+
+Text resources use UTF-8. The text is the content of the file with nothing changed: it keeps its line breaks as they are, and a byte order mark if the file has one. A file that is not valid UTF-8 is the error `GDX1001`, at the path.
 
 Binary resources preserve the original byte sequence.
+
+A resource is not a constant expression, so nothing that depends on its content is evaluated by the check.
 
 Compiled artifacts may contain declared static resources.
 
@@ -4176,14 +4257,13 @@ Example binding configuration:
 ```yaml
 secrets:
   registryToken:
-    provider: env
-    name: REGISTRY_TOKEN
+    env: REGISTRY_TOKEN
 
   deployKey:
-    provider: vault
-    path: infrastructure/deployment
-    field: ssh_identity
+    file: keys/deploy
 ```
+
+[secrets.md](secrets.md) defines sensitive values exactly: the type of a secret, the level of every expression, the class of every sink, the position of `GDX2401`, redaction, and the sources from which a command-line tool takes secrets.
 
 ## 24.2. Sensitivity propagation
 
@@ -4202,6 +4282,8 @@ message "Token: $registryToken"
 The preceding operation is invalid because the destination is public.
 
 Sensitivity propagates through expressions, pipeline stages, collections, templates and output transformations.
+
+It does not propagate through an operation. The result of an operation is public unless its contract or the property `sensitive` says otherwise (secrets.md, section 3).
 
 ## 24.3. Sensitive results
 
@@ -4356,6 +4438,8 @@ sessions:
 Managed sessions belong to their declaring execution scope.
 
 Sessions are acquired lazily unless their provider requires eager initialization.
+
+[sessions.md](sessions.md) defines sessions exactly: when the settings are evaluated, when a session is opened and closed, how it is bound in `using`, the settings of `ssh` and `sudo`, and the diagnostics.
 
 ## 25.3. Resource sharing
 
@@ -4585,6 +4669,8 @@ target.file path:
 ```
 
 The last example requires a file provider supporting reconciliation.
+
+[sessions.md](sessions.md), section 6, defines the failures of a session with their codes, what happens when a connection is lost, and what `recovery` then decides.
 
 ## 26.4. Recovery decision table
 
@@ -5382,13 +5468,13 @@ sessions:
 
       identity:
         type: secret[ssh.identity]
-        required: true
 
     capabilities:
       reconnect: true
       concurrentOperations: true
-      credentialRefresh: true
 ```
+
+[contracts/ssh.yaml](contracts/ssh.yaml) is the complete contract of this session type.
 
 A provider defines how session operations are acquired, executed, recovered and released.
 
@@ -5538,7 +5624,9 @@ The result field `output` gives the type of the published output of an operation
 
 ## 30.13. Types in contracts
 
-An extension declares its record types under `types`, each with `fields`. A field has `type`, and optionally `optional` or `default`, with the meaning of section 4.3.
+An extension declares its record types under `types`, each with `fields`. A field has `type`, and optionally `optional` or `default`, with the meaning of section 4.3. It can also have the limits of an argument (section 30.4).
+
+A type with `scalar: string` in the place of `fields` is a scalar type of the extension. Its values are text. It is assignable only to itself, and a secret or a setting of this type is given as a string.
 
 A contract uses the types of this specification and the types that contracts declare. It names no type, package or symbol of a programming language. How a contract name maps to code is the business of an engine or of a compilation target.
 
@@ -6043,7 +6131,7 @@ Separator
 TestDecl
     = "test" Path ":" NL IN
       "template" ":" QName NL
-      "input" ":" Value
+      ( "input" ":" Value )?
       "expect" ":" Value
       OUT
 ```

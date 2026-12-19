@@ -30,6 +30,7 @@ const (
 	Bytes
 	Duration
 	Datetime
+	Scalar // a scalar type of an extension, whose values are text
 	List
 	Map
 	Record
@@ -39,7 +40,7 @@ const (
 var names = map[Kind]string{
 	Invalid: "invalid", Never: "unknown", Literal: "int", Mixed: "unknown", Any: "any", Null: "null", Bool: "bool", Int: "int",
 	Float: "float", String: "string", Bytes: "bytes", Duration: "duration", Datetime: "datetime",
-	List: "list", Map: "map", Record: "record", Var: "type parameter",
+	Scalar: "scalar", List: "list", Map: "map", Record: "record", Var: "type parameter",
 }
 
 // Builtin holds the named types without type arguments.
@@ -56,7 +57,7 @@ type Type struct {
 	Nullable bool
 	Elem     *Type   // List, Map
 	Fields   []Field // Record
-	Name     string  // declared name of a record, or name of a type parameter
+	Name     string  // declared name of a record or a scalar type, or name of a type parameter
 }
 
 // Field is a field of a record.
@@ -143,7 +144,7 @@ func (t Type) Satisfies(constraint string) bool {
 	}
 	switch constraint {
 	case "scalar":
-		return t.Is(String, Literal, Int, Float, Bool, Duration, Datetime)
+		return t.Is(String, Literal, Int, Float, Bool, Duration, Datetime, Scalar)
 	case "numeric":
 		return t.Is(Literal, Int, Float)
 	case "ordered":
@@ -198,7 +199,7 @@ func Assignable(from, to Type) bool {
 	switch from.Kind {
 	case List, Map:
 		return Assignable(*from.Elem, *to.Elem)
-	case Var:
+	case Var, Scalar:
 		return from.Name == to.Name
 	case Record:
 		return recordAssignable(from, to)
@@ -272,7 +273,7 @@ func Common(a, b Type) (Type, bool) {
 // Identical reports whether two types are the same, apart from the names and
 // defaults of records.
 func Identical(a, b Type) bool {
-	if a.Kind != b.Kind || a.Nullable != b.Nullable || a.Kind == Var && a.Name != b.Name {
+	if a.Kind != b.Kind || a.Nullable != b.Nullable || (a.Kind == Var || a.Kind == Scalar) && a.Name != b.Name {
 		return false
 	}
 	if a.Elem != nil {
@@ -356,7 +357,7 @@ func Fits(arg, param Type) bool {
 		return true
 	case arg.Kind == Literal:
 		return param.Kind == Int || param.Kind == Float
-	case arg.Kind != param.Kind:
+	case arg.Kind != param.Kind, arg.Kind == Scalar && arg.Name != param.Name:
 		return false
 	case arg.Elem != nil:
 		return Fits(*arg.Elem, *param.Elem)

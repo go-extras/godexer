@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/check"
+	"github.com/go-extras/godexer/internal/cmdline"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/ir"
 )
@@ -58,6 +59,9 @@ func LoadGDX(path, root string) (*Scenario, error) {
 		return nil, NewExitErrorf(ExitArguments, "failed to read scenario: %w", err)
 	}
 	program, diags := check.Check(entry, s.read)
+	if !diags.HasErrors() {
+		diags = append(diags, check.EntryOutput(program)...)
+	}
 	if diags.HasErrors() {
 		return nil, NewExitError(ExitScenario, s.explain(diags))
 	}
@@ -118,6 +122,26 @@ func (s *Scenario) read(name string) (string, error) {
 
 // Text returns the text of a file of the scenario.
 func (s *Scenario) Text(name string) string { return s.texts[name] }
+
+// Root returns the directory of the project.
+func (s *Scenario) Root() string { return s.root }
+
+// Manifest returns the sources of secrets of godexer.yaml, if the project
+// has one.
+func (s *Scenario) Manifest() (map[string]cmdline.Source, error) {
+	data, err := os.ReadFile(filepath.Join(s.root, projectFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmdline.ReadManifest(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(s.root, projectFile), err)
+	}
+	return out, nil
+}
 
 // Place returns a position for a person: the path of its file starts where
 // the path of the scenario on the command line does.

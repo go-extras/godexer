@@ -85,6 +85,10 @@ func (c *checker) ident(x *syntax.Ident) ir.Expr {
 		c.reportf(diag.NotVisible, x.Range, `"result" is available after an operation only`)
 		return c.invalid(x)
 	}
+	if b == nil && c.outside != nil && (c.inner[x.Name] || c.outside.find(x.Name) != nil) {
+		c.reportf(diag.NotVisible, x.Range, "%q belongs to the module; a template sees its own names and the resources only", x.Name)
+		return c.invalid(x)
+	}
 	if b == nil && c.inner[x.Name] {
 		c.reportf(diag.NotVisible, x.Range, "%q belongs to the inside of another step", x.Name)
 		return c.invalid(x)
@@ -95,6 +99,10 @@ func (c *checker) ident(x *syntax.Ident) ir.Expr {
 	}
 	if b.alias {
 		c.reportf(diag.NotVisible, x.Range, "%q is a module and has no value", x.Name)
+		return c.invalid(x)
+	}
+	if b.session != nil && !b.later {
+		c.reportf(diag.ResourceEscape, x.Range, "%q is a session and cannot be used as a value", x.Name)
 		return c.invalid(x)
 	}
 	return c.ref(x, b)
@@ -158,7 +166,9 @@ func (c *checker) str(x *syntax.String) ir.Expr {
 		case p.X == nil:
 			out.Parts = append(out.Parts, &ir.Lit{Node: c.node(x, stringType), Value: p.Text})
 		case p.Fragment:
-			c.reportf(diag.NotSupported, p.X.Position(), "fragments are not supported yet")
+			if v, ok := c.fragment(&p); ok {
+				out.Parts = append(out.Parts, v)
+			}
 		default:
 			v := c.expr(p.X)
 			if c.scalar(v) {
@@ -472,9 +482,8 @@ func (c *checker) is(x *syntax.Is) ir.Expr {
 
 func (c *checker) selection(x *syntax.Select) ir.Expr {
 	name := x.Name.Name
-	if id, ok := x.X.(*syntax.Ident); ok && id.Name == "params" && !c.constant {
-		// params.name is the parameter itself.
-		all := c.scope.find("params")
+	// params.name is the parameter itself. A template has no "params".
+	if all := c.scope.find("params"); all != nil && isName(x.X, "params") && !c.constant {
 		i := slices.IndexFunc(all.all, func(b *binding) bool { return b.v.Name == name })
 		if i < 0 {
 			c.reportf(diag.UnknownField, x.Name.Range, "there is no parameter %q%s", name, suggest(name, all.v.Type.FieldNames()))
@@ -489,6 +498,12 @@ func (c *checker) selection(x *syntax.Select) ir.Expr {
 	out := &ir.Select{Node: c.node(x, types.Of(types.Any)), X: v, Name: name}
 	out.At = x.At
 	return c.field(out, x.Name.Range)
+}
+
+// isName reports whether x is the name given.
+func isName(x syntax.Expr, name string) bool {
+	id, ok := x.(*syntax.Ident)
+	return ok && id.Name == name
 }
 
 // field finds the type of a field. at is the place of its name.

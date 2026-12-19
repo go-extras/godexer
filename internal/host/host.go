@@ -28,20 +28,35 @@ type Host interface {
 	List(ctx context.Context, path string) ([]Info, error)
 }
 
+// Machine is a Host with a connection. The connection to the machine that
+// runs the program always exists.
+type Machine interface {
+	Host
+	// Name names the machine for a person.
+	Name() string
+	// Alive reports false after the connection was lost.
+	Alive() bool
+	Close() error
+}
+
 // Process is a program to run.
 type Process struct {
 	Args  []string
 	Env   map[string]string // in addition to the environment of the host
 	Stdin string
 	Dir   string // "" for the working directory of the host
+	// Private says that a value of Env is sensitive. It must not be visible
+	// to other users of a machine.
+	Private bool
 }
 
 // Exit is what is known about a process that was started.
 type Exit struct {
 	Started bool
-	Stdout  string
-	Stderr  string
-	Code    *int // nil if the process did not end with a code
+	// Stdout and Stderr have the bytes that the process wrote.
+	Stdout string
+	Stderr string
+	Code   *int // nil if the process did not end with a code
 }
 
 // File is the wanted content of a file.
@@ -49,6 +64,20 @@ type File struct {
 	Path        string
 	Content     string
 	Permissions *int // nil for those of the existing file
+	// Private says that the content is sensitive. A new file is then for
+	// its owner only, unless Permissions says something else.
+	Private bool
+}
+
+// newMode returns the permissions of a file that does not exist yet.
+func (f *File) newMode() int {
+	switch {
+	case f.Permissions != nil:
+		return *f.Permissions
+	case f.Private:
+		return 0o600
+	}
+	return 0o644
 }
 
 // Info describes an entry of the file system.

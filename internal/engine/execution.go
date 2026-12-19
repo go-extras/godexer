@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"math"
 	"slices"
 	"time"
 
@@ -21,11 +20,15 @@ type body interface {
 	describe(ev *Event)
 	// prepare computes the arguments and returns them for the events.
 	prepare(env *eval.Env) (map[string]any, error)
+	// connect makes the machine ready that the work needs.
+	connect(ctx context.Context, s *execution) error
 	// perform does the work and completes the result, which is a success
 	// with an unknown effect at first.
 	perform(ctx context.Context, env *eval.Env, res *result) error
 	// module reports whether the body has steps that a deadline can end.
 	module() bool
+	// end releases what the body acquired, when the execution is over.
+	end()
 }
 
 // execution is one execution of a step (execution.md, section 2).
@@ -76,6 +79,7 @@ func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, 
 		err = nil
 	}
 	hooks, hookErr := s.hooks(ctx)
+	b.end()
 	lost := sum.lost
 	sum.add(hooks)
 	if err != nil || hookErr == nil {
@@ -95,7 +99,7 @@ func (s *execution) guard() (bool, error) {
 }
 
 func (s *execution) finish() {
-	s.event.Attempt, s.event.Result = s.result.attempts, s.result.value()
+	s.event.Attempt, s.event.Result = s.result.attempts, hide(s.result.value(), s.Sensitive)
 	s.tell(Finished)
 }
 
@@ -197,7 +201,7 @@ func (s *execution) tries(ctx context.Context) error {
 			return err
 		}
 		earlier.add(s.result.effects())
-		if wait := s.wait(); wait > 0 {
+		if wait := backoff(s.policies, int64(s.result.attempts)); wait > 0 {
 			s.event.Wait = wait
 			s.tell(Waiting)
 			s.event.Wait = 0
@@ -210,6 +214,10 @@ func (s *execution) tries(ctx context.Context) error {
 
 func (s *execution) try(ctx context.Context) error {
 	s.event.Attempt, s.decoding = s.result.attempts, false
+	if err := s.body.connect(ctx, s); err != nil {
+		s.result.outcome, s.result.changed = notStarted, new(false)
+		return err
+	}
 	s.tell(Started)
 	err := s.body.perform(ctx, s.env, s.result)
 	if err == nil || codeOf(err) == diag.UnacceptedExitCode {
@@ -298,12 +306,20 @@ func (s *execution) category(err error) string {
 	switch {
 	case s.decoding:
 		return "decode"
-	case codeOf(err) == diag.ExplicitFailure, codeOf(err) == diag.Canceled:
+	case slices.Contains(final, codeOf(err)):
 		return ""
 	case codeOf(err) == diag.Timeout:
 		return "timeout"
+	case codeOf(err) == diag.HostUnreachable, codeOf(err) == diag.ConnectionLost:
+		return "connection"
 	}
 	return "execution"
+}
+
+// final has the codes of failures that another try cannot help.
+var final = []string{
+	diag.ExplicitFailure, diag.Canceled, diag.HostKeyRejected, diag.AuthenticationFailed, diag.ElevationFailed,
+	diag.NoPrivateDelivery,
 }
 
 func codeOf(err error) string {
@@ -311,27 +327,6 @@ func codeOf(err error) string {
 		return e.Code
 	}
 	return ""
-}
-
-// wait returns the time before the next try.
-func (s *execution) wait() time.Duration {
-	d := policy[time.Duration](s, "delay")
-	if policy[string](s, "backoff") == "exponential" {
-		for range s.result.attempts - 1 {
-			if d > math.MaxInt64/2 {
-				d = math.MaxInt64
-				break
-			}
-			d *= 2
-			if d == 0 {
-				break
-			}
-		}
-	}
-	if limit, ok := s.policies["maxDelay"].(time.Duration); ok {
-		d = min(d, limit)
-	}
-	return d
 }
 
 // hooks runs the steps after an execution (execution.md, section 4).
@@ -370,6 +365,10 @@ type operation struct {
 	// args has the arguments, and inner the parameters of a module.
 	args  map[string]any
 	inner *eval.Env
+	// session performs the operation; nil for the machine of the engine.
+	session *session
+	machine host.Machine
+	event   *Event
 }
 
 func (o *operation) describe(ev *Event) {
@@ -387,24 +386,79 @@ func (o *operation) prepare(env *eval.Env) (map[string]any, error) {
 	}
 	o.args, _ = v.(map[string]any)
 	if o.op.Module != nil {
-		if o.inner, err = eval.Params(o.op.Module, o.args); err != nil {
-			return o.args, o.within(err)
-		}
-		params, _ := o.inner.Get(o.op.Module.Params).(map[string]any)
-		return params, nil
+		return o.prepareModule(env)
 	}
+	if o.op.Session != nil {
+		o.session, _ = env.Get(o.op.Session).(*session)
+	}
+	shown, _ := eval.Redact(o.args, o.op.Mask).(map[string]any)
 	cmd := contract.Commands()[o.op.Name]
 	for _, f := range o.op.Args.Fields {
 		v, ok := o.args[f.Name]
 		if !ok {
 			continue
 		}
-		if err := cmd.Check(cmd.Arg(f.Name), v); err != nil {
-			return o.args, failure(f.Value.Base().Span, diag.InvalidArgument, f.Name+": "+err.Error())
+		if err := withinLimits(f, cmd.Arg(f.Name), v); err != nil {
+			return shown, err
 		}
 	}
-	return o.args, nil
+	return shown, nil
 }
+
+// prepareModule gives a module its parameters, secrets and sessions. All
+// parameters are public.
+func (o *operation) prepareModule(env *eval.Env) (map[string]any, error) {
+	given := make([]any, len(o.op.Using))
+	for i, b := range o.op.Using {
+		if b.Session != nil {
+			given[i] = env.Get(b.Session)
+			continue
+		}
+		var err error
+		if given[i], err = eval.Eval(b.Value, env); err != nil {
+			return o.args, err
+		}
+	}
+	var err error
+	if o.inner, err = eval.Params(o.op.Module, o.args); err != nil {
+		return o.args, o.within(err)
+	}
+	for i, b := range o.op.Using {
+		o.inner.Set(b.Need, given[i])
+	}
+	params, _ := o.inner.Get(o.op.Module.Params).(map[string]any)
+	return params, nil
+}
+
+func (o *operation) connect(ctx context.Context, s *execution) error {
+	if o.op.Module != nil || contract.Commands()[o.op.Name].Interface == "" {
+		return nil
+	}
+	o.machine, o.event = o.Host, s.event
+	if o.session != nil {
+		if !o.session.ready() {
+			s.began() // other steps do not wait for this connection
+		}
+		if err := o.acquire(ctx); err != nil {
+			return err
+		}
+	}
+	s.event.Machine = o.machine.Name()
+	return nil
+}
+
+func (o *operation) acquire(ctx context.Context) error {
+	var err error
+	if o.machine, err = o.session.acquire(ctx, o.event); err == nil {
+		return nil
+	}
+	if known, ok := errors.AsType[*host.Error](err); ok {
+		return failure(o.op.Span, known.Code, known.Error())
+	}
+	return o.stopped(ctx, err)
+}
+
+func (*operation) end() {}
 
 // within adds this invocation to an error of the module that it runs.
 func (o *operation) within(err error) error {
@@ -428,17 +482,44 @@ func (o *operation) perform(ctx context.Context, _ *eval.Env, res *result) error
 	if impl == nil {
 		panic("the operation " + o.op.Name + " has no implementation") // a bug in the checker
 	}
-	err := impl(ctx, &call{Engine: o.Engine, args: o.args, result: res})
+	before := *res
+	run := func() error {
+		return impl(ctx, &call{Engine: o.Engine, host: o.machine, args: o.args, mask: o.op.Mask, result: res})
+	}
+	err := run()
+	if known, ok := errors.AsType[*host.Error](err); ok && known.Code == diag.HostUnreachable && o.session != nil {
+		// The connection was lost before the operation, and nobody knew it.
+		o.session.lost(o.machine)
+		*res = before
+		if err := o.acquire(ctx); err != nil {
+			res.outcome, res.changed = notStarted, new(false)
+			return err
+		}
+		err = run()
+	}
 	if err == nil {
 		return nil
 	}
 	if known, ok := errors.AsType[*host.Error](err); ok {
-		if known.Code == diag.OperationFailed && res.outcome == completed {
+		switch {
+		case known.Code == diag.HostUnreachable:
+			res.outcome = notStarted
+		case known.Code == diag.ConnectionLost:
+			res.outcome = unknown
+			if o.session != nil {
+				o.session.lost(o.machine)
+			}
+		case known.Code == diag.OperationFailed && res.outcome == completed:
 			res.outcome = unknown
 		}
 		return failure(o.op.Span, known.Code, known.Error())
 	}
 	res.outcome = unknown
+	return o.stopped(ctx, err)
+}
+
+// stopped is the failure of an operation that the end of ctx stopped.
+func (o *operation) stopped(ctx context.Context, err error) error {
 	if ctx.Err() == nil { // the host broke its contract
 		return failure(o.op.Span, diag.OperationFailed, err.Error())
 	}
@@ -451,11 +532,16 @@ type group struct {
 	group *ir.Group
 	// concurrency and maxFailures are those of the steps.
 	concurrency, maxFailures int64
+	sessions                 []*session
 }
 
 func (*group) describe(ev *Event) { ev.Group = true }
 
 func (*group) module() bool { return false }
+
+func (*group) connect(context.Context, *execution) error { return nil }
+
+func (g *group) end() { g.leave(g.sessions) }
 
 func (g *group) prepare(env *eval.Env) (args map[string]any, err error) {
 	g.concurrency, g.maxFailures = 1, 1
@@ -469,6 +555,10 @@ func (g *group) perform(ctx context.Context, env *eval.Env, res *result) error {
 	inner := eval.NewEnv(env)
 	var sum effects
 	var err error
+	if g.sessions, err = g.enter(g.group.Head, inner); err != nil {
+		res.of(sum, err)
+		return err
+	}
 	if g.concurrency > 1 {
 		sum, err = g.batches(ctx, g.group.Steps, inner, g.concurrency, g.maxFailures)
 	} else {

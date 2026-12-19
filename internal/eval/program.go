@@ -1,6 +1,9 @@
 package eval
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
 )
@@ -16,10 +19,31 @@ func Bind(p *ir.Program, args map[string]any) (*Env, error) {
 	return Params(p, given)
 }
 
+// Secrets gives the secrets of a scenario their values. The values have the
+// types of the secrets: a string or bytes.
+func Secrets(p *ir.Program, env *Env, values map[string]any) error {
+	var missing []string
+	for _, n := range p.Needs {
+		if n.Session != "" {
+			continue
+		}
+		v, ok := values[n.Var.Name]
+		if !ok || !rt.Is(v, n.Var.Type) {
+			missing = append(missing, n.Var.Name)
+			continue
+		}
+		env.Set(n.Var, v)
+	}
+	if missing != nil {
+		return fmt.Errorf("no value for the secrets %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 // Params computes the defaults of the parameters that are not given. The
 // given arguments have the types of the parameters.
 func Params(p *ir.Program, given map[string]any) (*Env, error) {
-	env := NewEnv(nil)
+	env := Resources(p)
 	env.Set(p.Args, given)
 	for _, v := range p.AlsoArgs {
 		part := make(map[string]any)
@@ -59,4 +83,13 @@ func Let(l *ir.Let, env *Env) error {
 		env.Set(v, value)
 	}
 	return nil
+}
+
+// Resources returns an Env with the static files of a program only.
+func Resources(p *ir.Program) *Env {
+	env := NewEnv(nil)
+	for _, r := range p.Resources {
+		env.Set(r.Var, r.Values)
+	}
+	return env
 }

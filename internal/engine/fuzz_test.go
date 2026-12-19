@@ -95,12 +95,29 @@ func exercise(t *testing.T, p *ir.Program, r *rand.Rand) {
 	for _, in := range p.Inputs {
 		sound(t, in.Var.Name, env.Get(in.Var), in.Var.Type)
 	}
+	secrets := make(map[string]any)
+	for _, n := range p.Needs {
+		if n.Session == "" {
+			secrets[n.Var.Name] = sample(n.Var.Type, r)
+		}
+	}
+	if err := eval.Secrets(p, env, secrets); err != nil {
+		t.Fatal(err)
+	}
 	// A program can ask for any number of tries.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	e := &engine.Engine{Host: &random{r: r}, Sleep: func(context.Context, time.Duration) error { return nil }}
+	m := &random{r: r}
+	e := &engine.Engine{
+		Host: m, Sessions: make(map[string]host.Machine),
+		Open:  func(context.Context, host.Settings) (host.Machine, error) { return m, m.draw(func() {}) },
+		Sleep: func(context.Context, time.Duration) error { return nil },
+	}
+	for _, n := range p.Needs {
+		e.Sessions[n.Var.Name] = m
+	}
 	for _, s := range p.Steps {
-		if _, err := e.Run(ctx, &ir.Program{Steps: []ir.Step{s}}, env); !expected(t, err) {
+		if _, err := e.Run(ctx, &ir.Program{Needs: p.Needs, Head: p.Head, Steps: []ir.Step{s}}, env); !expected(t, err) {
 			if _, isLet := s.(*ir.Let); !isLet && context.Cause(ctx) == nil {
 				for _, v := range declared(s) {
 					sound(t, v.Name, env.Get(v), v.Type)
@@ -154,11 +171,22 @@ func (m *random) draw(fn func()) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	fn()
-	if m.r.IntN(8) == 0 {
+	switch m.r.IntN(16) {
+	case 0:
 		return &host.Error{Code: diag.FileError, Msg: "bad luck"}
+	case 1:
+		return &host.Error{Code: diag.ConnectionLost, Msg: "bad luck"}
+	case 2:
+		return &host.Error{Code: diag.HostUnreachable, Msg: "bad luck"}
 	}
 	return nil
 }
+
+func (*random) Name() string { return "random" }
+
+func (*random) Alive() bool { return true }
+
+func (*random) Close() error { return nil }
 
 func (m *random) text() string {
 	s, _ := sample(types.Of(types.String), m.r).(string)
@@ -238,7 +266,7 @@ func sample(t types.Type, r *rand.Rand) any {
 		return pick(int64(0), int64(1), int64(-1), int64(1<<62), int64(-1<<63))
 	case types.Float:
 		return pick(0.0, 1.5, -2.0, 1e308)
-	case types.String:
+	case types.String, types.Scalar:
 		return pick("", "a", "b", "1", "a/b\n", "[1]")
 	case types.Bytes:
 		return pick([]byte(nil), []byte{0xFF})

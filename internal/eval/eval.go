@@ -4,7 +4,6 @@ package eval
 import (
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/ir"
@@ -44,9 +43,41 @@ func Eval(x ir.Expr, env *Env) (any, error) {
 	if fault, ok := errors.AsType[*rt.Fault](err); ok {
 		at := x.Base().Span
 		at.Start = x.Base().At
-		return nil, &Error{Diagnostic: diag.Diagnostic{Span: at, Code: fault.Code, Message: fault.Error()}}
+		msg := fault.Error()
+		if ir.LevelOf(x) != ir.Public { // the text can quote a value
+			msg = Hidden(fault.Code)
+		}
+		return nil, &Error{Diagnostic: diag.Diagnostic{Span: at, Code: fault.Code, Message: msg}}
 	}
 	return v, err
+}
+
+// Hidden is the message of an error about a sensitive value.
+func Hidden(code string) string {
+	return diag.Name(code) + ", for a value that is sensitive and therefore not shown"
+}
+
+// Redact hides the parts of a value that a mask covers.
+func Redact(v any, m *ir.Mask) any {
+	switch {
+	case m == nil:
+		return v
+	case m.Elems != nil:
+		list, _ := v.([]any)
+		out := make([]any, len(list))
+		for i, el := range list {
+			out[i] = Redact(el, m.Elems[i])
+		}
+		return out
+	case m.Fields != nil:
+		fields, _ := v.(map[string]any)
+		out := make(map[string]any, len(fields))
+		for name, el := range fields {
+			out[name] = Redact(el, m.Fields[name])
+		}
+		return out
+	}
+	return rt.Redacted
 }
 
 // Error is an error of an evaluation.
@@ -86,16 +117,13 @@ func eval(x ir.Expr, env *Env) (any, error) {
 		}
 		return Eval(x.Y, env)
 	case *ir.Cond:
-		v, err := Eval(x.If, env)
-		if err != nil {
-			return nil, err
-		}
-		if isTrue(v) {
-			return Eval(x.Then, env)
-		}
-		return Eval(x.Else, env)
+		return cond(x, env)
 	case *ir.Call:
 		return call(x, env)
+	case *ir.Render:
+		return render(x, env)
+	case *ir.Interp:
+		return interpolate(x, env)
 	case *ir.Record:
 		return record(x, env)
 	case *ir.Collect:
@@ -119,6 +147,17 @@ func eval(x ir.Expr, env *Env) (any, error) {
 }
 
 // apply computes an expression that always evaluates all its parts.
+func cond(x *ir.Cond, env *Env) (any, error) {
+	v, err := Eval(x.If, env)
+	if err != nil {
+		return nil, err
+	}
+	if isTrue(v) {
+		return Eval(x.Then, env)
+	}
+	return Eval(x.Else, env)
+}
+
 func apply(x ir.Expr, v []any) (any, error) {
 	switch x := x.(type) {
 	case *ir.Select:
@@ -150,12 +189,6 @@ func apply(x ir.Expr, v []any) (any, error) {
 			return v[0] != nil && v[0] != rt.Missing, nil
 		}
 		return rt.Is(v[0], x.Target), nil
-	case *ir.Interp:
-		var b strings.Builder
-		for _, part := range v {
-			b.WriteString(rt.Format(part))
-		}
-		return b.String(), nil
 	}
 	return v, nil // *ir.List
 }

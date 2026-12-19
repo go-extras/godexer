@@ -161,7 +161,7 @@ func (c *checker) elements(owner ir.Expr, parts []ir.Expr) types.Type {
 }
 
 func (c *checker) deferf(owner ir.Expr, code string, at ir.Expr, format string, args ...any) {
-	n := &checker{self: c.self}
+	n := &checker{self: c.self, source: c.source}
 	n.reportAtf(code, at.Base().Span, format, args...)
 	c.deferred[owner] = n.diags[0]
 }
@@ -190,7 +190,7 @@ func (c *checker) known(x ir.Expr) bool {
 // requires. The type of x is assignable to t.
 func (c *checker) adapt(x ir.Expr, t types.Type) {
 	n := x.Base()
-	if lit, ok := x.(*ir.Lit); ok && t.Kind == types.Float && n.Type.Kind != types.Null {
+	if lit, ok := x.(*ir.Lit); ok && t.Kind == types.Float && lit.Text != "" && n.Type.Kind != types.Null {
 		n.Type = types.Of(types.Float)
 		lit.Value, _ = rt.ParseLiteral(lit.Text, types.Float)
 		return
@@ -272,7 +272,7 @@ func (c *checker) settle(x ir.Expr) bool {
 // constant, or nil.
 func firstVariable(x ir.Expr) ir.Expr {
 	switch x.(type) {
-	case *ir.Ref, *ir.Collect, *ir.Match:
+	case *ir.Ref, *ir.Collect, *ir.Match, *ir.Render:
 		return x
 	}
 	for _, part := range ir.Children(x) {

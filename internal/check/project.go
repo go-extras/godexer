@@ -37,6 +37,21 @@ type file struct {
 type reference struct {
 	path   *syntax.String
 	target *file // nil if there is no such file, or if the path is part of a cycle
+	// name is that of the file of a resource or an external template, and
+	// text the parsed template.
+	name    string
+	content string
+	found   bool
+	text    *syntax.String
+}
+
+func (f *file) reference(path *syntax.String) *reference {
+	for _, r := range f.refs {
+		if r.path == path {
+			return r
+		}
+	}
+	return nil
 }
 
 // Check checks a scenario together with the files that it uses. entry is the
@@ -88,7 +103,44 @@ func (p *project) add(name, text string) *file {
 		}
 		r.target = p.add(at, text)
 	}
+	p.static(f)
 	return f
+}
+
+// static loads the resources and the external templates of a file.
+func (p *project) static(f *file) {
+	load := func(path *syntax.String) *reference {
+		r := &reference{path: path}
+		f.refs = append(f.refs, r)
+		var err error
+		if r.name, err = resolvePath(f.name, path); err != nil {
+			p.report(f, path, diag.InvalidPath, err.Error())
+			return r
+		}
+		if r.content, err = p.read(r.name); err != nil {
+			p.report(f, path, diag.ModuleNotFound, "the file "+r.name+" cannot be read: "+err.Error())
+			return r
+		}
+		r.found = true
+		return r
+	}
+	for _, d := range f.tree.Decls {
+		switch d := d.(type) {
+		case *syntax.Resources:
+			for _, a := range d.Assets {
+				load(a.Path)
+			}
+		case *syntax.Template:
+			if d.Source == nil {
+				continue
+			}
+			if r := load(d.Source); r.found {
+				var diags diag.List
+				r.text, diags = syntax.ParseText(r.name, r.content)
+				p.syntax = append(p.syntax, diags...)
+			}
+		}
+	}
 }
 
 func (p *project) report(f *file, at syntax.Node, code, msg string) {
@@ -165,10 +217,8 @@ func (p *project) module(f *file) *file {
 
 // at returns the checked file that a path of this file names, or nil.
 func (f *file) at(p *project, path *syntax.String) *file {
-	for _, r := range f.refs {
-		if r.path == path && r.target != nil {
-			return p.module(r.target)
-		}
+	if r := f.reference(path); r != nil && r.target != nil {
+		return p.module(r.target)
 	}
 	return nil
 }

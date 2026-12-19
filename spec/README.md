@@ -12,8 +12,11 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [portability.md](portability.md) | Text forms, ranges, ordering, JSON and YAML, regular expressions, source positions | Normative |
 | [operations.md](operations.md) | The primitive operations, the result of an operation, failures, the end of a run | Normative |
 | [execution.md](execution.md) | Repetition, groups, selection, policies, hooks, deadlines and cancellation | Normative |
+| [secrets.md](secrets.md) | Sensitive values: levels, sinks, redaction, sources of secrets | Normative |
+| [sessions.md](sessions.md) | Sessions: lifetime, the session types, operations on another machine, lost connections | Normative |
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
 | [contracts/core.yaml](contracts/core.yaml) | Contracts of the core operations and of the interface `host` | Normative in part; the file says where |
+| [contracts/ssh.yaml](contracts/ssh.yaml) | Contract of the session type `ssh` | Normative |
 | [diagnostics.yaml](diagnostics.yaml) | Codes of diagnostics and their positions | Normative |
 | [command-line.md](command-line.md) | How a tool turns the parameters of a scenario into options | Normative for tools |
 | [conformance/](conformance/) | Test cases as data | Tests, not law |
@@ -199,9 +202,9 @@ The scenario of an evaluation case uses no operation. It declares parameters and
 | `name`, `source`, `files` | As above |
 | `args` | The arguments, a record in the notation of portability.md, section 16 |
 | `output` | The expected output, in the same notation; or |
-| `error` | `code` and `at` of the evaluation error |
+| `error` | `code` and `at` of the evaluation error, and `file` if it is not `main.gdx` |
 
-A case with several files tests argument binding: defaults, forwarding, `args` and `params` of a module that is invoked.
+A case can have several files: modules, external templates and resources.
 
 **Run**
 
@@ -216,12 +219,13 @@ A run case replaces the machines with a script.
 | `error` | For a failed run: `code` and `at`; `file` if the failure is not in the entry file; `frames` if it is inside a module; `message` for the code `GDX5001` |
 | `calls` | The operations that the run performs, in their order |
 | `cancelAt` | The time on the clock of the case at which the run is canceled |
+| `machines`, `sessions` | The scripted machines of the case by name, and the machines of the required sessions of the entry scenario (sessions.md, section 9) |
 
 An entry of `world`:
 
 | Key | Meaning |
 |---|---|
-| `machine` | `local` for the machine that runs the engine. Later, the name of a scripted machine that a session is bound to |
+| `machine` | `local` for the machine that runs the engine, or the name of a machine of `machines` |
 | `operation` | An operation of `host`: `exec`, `readfile`, `writefile`, `fs.stat` or `fs.list` |
 | `args` | Arguments that the operation must have, in the notation of portability.md, section 16. An argument that is not listed is not compared |
 | `result` | The result fields that the machine returns: `exitCode`, `stdout` and `stderr` for `exec`; `output` for `readfile`, `fs.stat` and `fs.list`; `changed` for `writefile` |
@@ -233,6 +237,8 @@ An entry of `calls` has `operation` and `args` with the same meaning, `machine` 
 A module invocation that is entered has an entry of its own in `calls`. In the place of `operation` it has `module`, with the name of the file of the module. Its `args` are the parameters of the module after binding and defaults; as always, a parameter that is not listed is not compared. The entries of the steps of the module follow it. An entry of a step that stands in another file than the entry file has `file`, with the name of that file.
 
 `frames` of an error lists the invocations that led to the failure, from the innermost to the entry file, each as `name:line:column`.
+
+`secrets` gives the values of the secrets of the entry scenario, by name. In `calls` and in `output`, a value that is not public is `{$redacted: true}`. In the `args` of an entry of `world` the real value stands, because the machine receives it (secrets.md, section 10).
 
 A run case has a clock of its own. It starts at zero and moves only when something takes time: `sleep`, a wait between two tries, and an operation whose entry has `duration`. Nothing waits in real time. A deadline and `cancelAt` are moments on this clock. An operation that is ended before its `duration` is over returns nothing: for `exec`, `stdout` and `stderr` are empty and `exitCode` is null.
 

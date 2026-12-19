@@ -15,7 +15,10 @@ type Var struct {
 	Type   types.Type
 	Maybe  bool // the value can be missing
 	Result bool // the result of an operation
-	Span   diag.Span
+	Level  Level
+	// Sensitive has the names of the fields of a result that are sensitive.
+	Sensitive []string
+	Span      diag.Span
 }
 
 // Program is a checked scenario.
@@ -30,11 +33,30 @@ type Program struct {
 	// AlsoArgs has the same role as Args in the defaults of the parameters
 	// that the scenario takes over from other modules.
 	AlsoArgs []*Var
+	// Resources has the static files of the scenario, and then those of the
+	// modules from which it takes over parameters.
+	Resources []*Resources
 	// Inputs are the parameters in an order in which each default uses
 	// earlier parameters only.
 	Inputs []*Param
+	Needs  []*Need
+	Head   []Step // the managed sessions, which are set up before the steps
 	Steps  []Step
 	Output Expr // nil if the scenario publishes nothing
+	Tests  []*Test
+}
+
+// Resources holds the contents of static files.
+type Resources struct {
+	Var    *Var // a record with a field for every file
+	Values map[string]any
+}
+
+// Test compares the result of a template with an expected value.
+type Test struct {
+	Name      string
+	Span      diag.Span
+	Got, Want Expr
 }
 
 // Param is an input of a scenario.
@@ -50,6 +72,33 @@ type Param struct {
 
 // Step is an item of an execution sequence.
 type Step interface{ step() }
+
+// Need is a secret or a session that the caller of a scenario provides.
+type Need struct {
+	Var *Var
+	Doc string
+	// Session is the session type that is accepted, or "" for a secret.
+	Session string
+}
+
+// Sessions declares managed sessions (sessions.md, section 2).
+type Sessions struct{ Items []*Session }
+
+// Session is a managed session. The value of its variable is made by the
+// engine and is no value of the language.
+type Session struct {
+	Var      *Var
+	Type     string
+	Settings *Record
+	Via      *Var // the session that it works through, or nil
+}
+
+// Binding gives a module a secret or a session.
+type Binding struct {
+	Need    *Var // of the module
+	Value   Expr // of a secret
+	Session *Var // of the caller
+}
 
 // Let computes values. Each value uses earlier ones only.
 type Let struct {
@@ -77,6 +126,9 @@ type Execution struct {
 	// policies read it. It is nil for a group.
 	Result *Var
 	Output Expr // nil if the step publishes what it returns
+	// Sensitive has the names of the fields of the result of one execution
+	// that are not shown.
+	Sensitive []string
 	// Items says that the result of a repeated step collects the outputs.
 	Items bool
 	// Final is the result of one execution, which the hooks read. It is nil
@@ -103,12 +155,19 @@ type Op struct {
 	Execution
 	// Module is the scenario that the step runs, or nil for an operation.
 	Module *Program
-	Args   *Record // the arguments of the contract
+	// Session is the session that performs the operation, or nil.
+	Session *Var
+	Args    *Record    // the arguments of the contract
+	Mask    *Mask      // of the arguments
+	Using   []*Binding // of a module
 }
 
 // Group runs steps in a scope of their own (execution.md, section 6).
 type Group struct {
 	Execution
+	// Head has the values and the sessions of the group, which are evaluated
+	// before its steps.
+	Head  []Step
 	Steps []Step
 	// Parallel says that Concurrency and MaxFailures are about the steps.
 	Parallel bool
@@ -131,10 +190,11 @@ type Branch struct {
 	Output   Expr // nil if the case has none
 }
 
-func (*Let) step()    {}
-func (*Op) step()     {}
-func (*Group) step()  {}
-func (*Choice) step() {}
+func (*Let) step()      {}
+func (*Sessions) step() {}
+func (*Op) step()       {}
+func (*Group) step()    {}
+func (*Choice) step()   {}
 
 // Expr is an expression.
 type Expr interface{ Base() *Node }
@@ -269,6 +329,23 @@ type (
 		Cases []*Case
 	}
 
+	// Fragment inserts texts as lines (gdx.md, section 22.2). It is a part
+	// of an Interp.
+	Fragment struct {
+		Node
+		X         Expr   // a list of strings
+		Indent    string // of every line that is not empty
+		Separator Expr   // nil for a line feed
+	}
+
+	// Render evaluates a template. The program has no steps but a Let.
+	Render struct {
+		Node
+		Template *Program
+		Args     *Record
+		Frame    diag.Span // the place that errors in the template refer to
+	}
+
 	// Case is one case of a Match.
 	Case struct {
 		Patterns []any // nil for "else"
@@ -313,6 +390,10 @@ func Children(x Expr) []Expr {
 		}
 	case *Collect:
 		add(x.In, x.When, x.Key, x.Item)
+	case *Fragment:
+		add(x.X, x.Separator)
+	case *Render:
+		add(x.Args)
 	case *Match:
 		add(x.X)
 		for _, c := range x.Cases {

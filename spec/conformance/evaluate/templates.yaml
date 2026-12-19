@@ -1,0 +1,500 @@
+# Templates and static resources (gdx.md, sections 22 and 23)
+cases:
+  - name: template with positional and named arguments
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      output:
+          - render(greeting)
+          - render(greeting, "Ann")
+          - render(greeting, "Ann", "?")
+          - render(greeting, mark: ".", name: "Ben")
+    output: ["Hello, world!", "Hello, Ann!", "Hello, Ann?", "Hello, Ben."]
+  - name: default that reads another parameter of the template
+    source: |
+      template path:
+          param dir: string
+          param file: string = "$dir/app.conf"
+
+          text: file
+
+      output: [render(path, "/etc"), render(path, "/etc", "x")]
+    output: ["/etc/app.conf", "x"]
+  - name: fragments with an indentation
+    source: |
+      param names: list[string]
+
+      template config:
+          param names: list[string]
+
+          values:
+              lines: collect
+                  each: n in names
+                  item: "server $n"
+
+          text: f|
+              backend:
+                  mode http
+                  $[lines]
+              end
+
+      output: render(config, names)
+    args: {names: ["a", "b"]}
+    output: "backend:\n    mode http\n    server a\n    server b\nend\n"
+  - name: fragments without texts remove their line
+    source: |
+      template config:
+          param lines: list[string]
+
+          text: f|
+              first
+                  $[lines]
+              last
+
+      output: render(config, [])
+    output: "first\nlast\n"
+  - name: fragments without texts on the last line
+    source: |
+      template config:
+          param lines: list[string]
+
+          text: f|-
+              first
+              $[lines]
+              $[lines]
+
+      output: render(config, [])
+    output: "first"
+  - name: only fragments without texts
+    source: |
+      template config:
+          param lines: list[string]
+
+          text: f|
+              $[lines]
+
+      output: render(config, [])
+    output: ""
+  - name: fragments of several lines
+    source: |
+      template config:
+          param lines: list[string]
+
+          text: f|
+              a:
+                $[lines]
+              b
+
+      output: render(config, ["x\n  y\n", "", "\n\nz\n\n"])
+    output: "a:\n  x\n    y\n\n\n\n  z\n\nb\n"
+  - name: inserted texts are not evaluated
+    source: |
+      template config:
+          param lines: list[string]
+
+          text: f|
+              $[lines]
+              $(lines[0])
+
+      output: render(config, ['$x $(1 + 1) $[y]'])
+    output: "$x $(1 + 1) $[y]\n$x $(1 + 1) $[y]\n"
+  - name: sections
+    source: |
+      type Node:
+          name: string
+          enabled: bool = true
+
+      param nodes: list[Node]
+      param proxy: string? = null
+
+      template config:
+          param nodes: list[Node]
+          param proxy: string? = null
+
+          section members:
+              each: i, node in nodes
+              when: node.enabled
+              text: "server $i $(node.name)"
+
+          section proxyLines:
+              when: proxy has value
+
+              text: f|
+                  proxy=true
+                  url=$proxy
+
+          section always:
+              text: "count=$(len(members))"
+
+          text: f|
+              nodes
+                  $[members]
+              $[proxyLines]
+              $[always]
+
+      output: [render(config, nodes, proxy), render(config, nodes)]
+    args: {nodes: [{name: "a"}, {name: "b", enabled: false}, {name: "c"}], proxy: "http://p"}
+    output: ["nodes\n    server 0 a\n    server 2 c\nproxy=true\nurl=http://p\ncount=2\n", "nodes\n    server 0 a\n    server 2 c\ncount=2\n"]
+  - name: separator of a section
+    source: |
+      template hosts:
+          param names: list[string]
+          param gap: string = "\n\n"
+
+          section hosts:
+              each: n in names
+              separator: gap
+
+              text: f|
+                  Host $n
+                      User deploy
+
+          text: f|
+              # hosts
+              $[hosts]
+
+      output: render(hosts, ["a", "b"])
+    output: "# hosts\nHost a\n    User deploy\n\nHost b\n    User deploy\n"
+  - name: separator that reads a later value
+    source: |
+      template hosts:
+          param names: list[string]
+
+          section hosts:
+              each: n in names
+              separator: joiner + "!"
+              text: n
+
+          values:
+              joiner: "-"
+
+          text: f|
+              $[hosts]
+              $joiner
+
+      output: render(hosts, ["a", "b"])
+    output: "a-!b\n-\n"
+  - name: values and sections of a template in any order
+    source: |
+      template config:
+          param names: list[string]
+
+          section lines:
+              each: n in names
+              text: "$prefix$n"
+
+          values:
+              prefix: "$(len(more))-"
+
+          section more:
+              each: n in names
+              text: n
+
+          text: f|-
+              $[lines]
+
+      output: render(config, ["a", "b"])
+    output: "2-a\n2-b"
+  - name: template for data
+    source: |
+      type Target:
+          host: string
+          port: int
+          weight: float = 1
+          note?: string
+
+      param port: string
+
+      template target returns Target:
+          param host: string
+          param port: string
+
+          data:
+              host: host
+              port: parse[int](port)
+
+      output: collect
+          each: h in ["a", "b"]
+          item: render(target, h, port)
+    args: {port: "80"}
+    output: [{host: "a", port: 80, weight: {"$float": "1.0"}}, {host: "b", port: 80, weight: {"$float": "1.0"}}]
+  - name: template for data without a declared type
+    source: |
+      template pair:
+          param a: int
+
+          data:
+              a: a
+              double: a * 2
+
+      output: render(pair, 4).double
+    output: 8
+  - name: template that uses another template
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      template letter:
+          param name: string
+
+          text: f|
+              $(render(greeting, name))
+
+              Bye
+
+      output: render(letter, "Ann")
+    output: "Hello, Ann!\n\nBye\n"
+  - name: template of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        output: render(lib.greeting, "Ann")
+      lib.gdx: |
+        template greeting:
+            param name: string = "world"
+            param mark: string = "!"
+
+            text: "Hello, $name$mark"
+    output: "Hello, Ann!"
+  - name: template in another file
+    files:
+      main.gdx: |
+        template upstream:
+            param name: string
+            param servers: list[string]
+
+            section members:
+                each: s in servers
+                text: "server $s;"
+
+            source: "./conf/upstream.conf.gdxt"
+
+        output: render(upstream, "app", ["a", "b"])
+      conf/upstream.conf.gdxt: |
+        upstream $name {
+            least_conn;
+
+            $[members]
+
+            keepalive $(16 * 2); # costs $$5
+        }
+    output: "upstream app {\n    least_conn;\n\n    server a;\n    server b;\n\n    keepalive 32; # costs $5\n}\n"
+  - name: resources
+    files:
+      main.gdx: |
+        resources:
+            note: text "./data/note.txt.raw"
+            raw: bytes "./data/note.txt.raw"
+
+        template page:
+            param title: string = trim(resources.note)
+
+            text: "$title $(len(resources.raw))"
+
+        param note: string = resources.note
+
+        output: [note, render(page)]
+      data/note.txt.raw: "$x\r\n"
+    output: ["$x\r\n", "$x 4"]
+  - name: error in a template
+    source: |
+      template double:
+          param text: string
+
+          text: "$(parse[int](text) * 2)"
+
+      output: render(double, "x")
+    error: {code: GDX4006, at: "4:14"}
+  - name: error in an argument of a template
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      param text: string
+
+      output: render(greeting, "$(parse[int](text))")
+    args: {text: "x"}
+    error: {code: GDX4006, at: "9:29"}
+  - name: error in a template file
+    files:
+      main.gdx: |
+        template t:
+            param text: string
+
+            source: "./t.gdxt"
+
+        output: render(t, "x")
+      t.gdxt: |
+        first
+        n = $(parse[int](text))
+    error: {code: GDX4006, at: "2:7", file: "t.gdxt"}
+  - name: insertion in a folded text
+    source: |
+      template a:
+          param names: list[string]
+
+          text: f>
+              hosts
+              $[names]
+              end
+
+      output: render(a, ["x", "y"])
+    output: "hosts\nx\ny\nend\n"
+  - name: spaces after an insertion
+    source: "template a:\n    param names: list[string]\n\n    text: f|\n        a\n        $[names]   \n        b\n\noutput: render(a, [\"x\", \"y\"])\n"
+    output: "a\nx\ny\nb\n"
+  - name: separator of a section in parentheses
+    source: |
+      template a:
+          param names: list[string]
+
+          section lines:
+              each: n in names
+              separator: ","
+              text: n
+
+          text: f|-
+              $[(lines)]
+              $[sort(lines)]
+
+      output: render(a, ["x", "y"])
+    output: "x,y\nx\ny"
+  - name: condition of a section that reads the element
+    source: |
+      template a:
+          param names: list[string?]
+
+          section lines:
+              each: n in names
+              when: n has value
+              text: n
+
+          text: f|
+              $[lines]
+
+      output: render(a, ["x", null, "y"])
+    output: "x\ny\n"
+  - name: values of a template in the order of the source
+    source: |
+      template a:
+          param s: string
+
+          values:
+              y: parse[float](s)
+              x: parse[int](s)
+
+          text: "$x $y"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "5:12"}
+  - name: value of a template after the values that it reads
+    source: |
+      template a:
+          param s: string
+
+          values:
+              x: parse[int](s) + z
+              z: parse[int](s + "z")
+
+          text: "$x"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "6:12"}
+  - name: section and value that nothing reads, in the order of the source
+    source: |
+      template a:
+          param s: string
+
+          section lines:
+              text: "$(parse[int](s))"
+
+          values:
+              x: parse[float](s)
+
+          text: "b"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "5:18"}
+  - name: separator that nothing uses
+    source: |
+      template a:
+          param s: string
+
+          section lines:
+              separator: "$(parse[int](s))"
+              text: "a"
+
+          text: "b"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "5:23"}
+  - name: separator after the texts of its section
+    source: |
+      template a:
+          param s: string
+
+          section lines:
+              separator: "$(parse[int](s))"
+              text: "$(parse[float](s))"
+
+          text: "b"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "6:18"}
+  - name: default of a template after the parameters that it reads
+    source: |
+      template a:
+          param s: string
+          param x: int = parse[int](s + y)
+          param y: string = "$(parse[int](s))"
+
+          text: "$x"
+
+      output: render(a, "q")
+    error: {code: GDX4006, at: "4:26"}
+  - name: arguments of a template in the order of the source
+    source: |
+      template a:
+          param x: int
+          param y: int
+
+          text: "$x $y"
+
+      param s: string
+
+      output: render(a, y: parse[int](s), x: parse[int](s + "x"))
+    args: {s: "q"}
+    error: {code: GDX4006, at: "9:22"}
+  - name: template files without a margin and with their own end
+    files:
+      main.gdx: |
+        template a:
+            source: "./a.gdxt"
+
+        template b:
+            source: "./b.gdxt"
+
+        output: [render(a), render(b)]
+      a.gdxt: "  x\n"
+      b.gdxt: "y"
+    output: ["  x\n", "y"]
+  - name: text resource with a byte order mark
+    files:
+      main.gdx: |
+        resources:
+            note: text "./note.txt.raw"
+
+        output: resources.note
+      note.txt.raw: "\uFEFFa\r\n"
+    output: "\uFEFFa\r\n"

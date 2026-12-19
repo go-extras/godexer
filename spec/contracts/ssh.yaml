@@ -1,0 +1,102 @@
+# Contract of the extension godexer/ssh of GDX, Version 2, Draft 3.
+#
+# This file is normative. gdx.md, sections 30.7, 30.11, 30.12 and 30.13,
+# defines the keys. sessions.md defines what the session type does.
+#
+# The session type implements the interface "host" of contracts/core.yaml. It
+# declares no operations of its own.
+
+name: ssh
+language: 2
+
+types:
+  # A private key, as text in the OpenSSH or the PEM format.
+  identity:
+    scalar: string
+
+  # How a connection is opened (sessions.md, section 6.3).
+  Reconnect:
+    fields:
+      attempts:
+        type: int
+        default: 1
+        minimum: 1
+
+      delay:
+        type: duration
+        default: {$duration: 0s}
+        minimum: {$duration: 0s}
+
+      backoff:
+        type: string
+        default: constant
+        enum: [constant, exponential]
+
+      maxDelay:
+        type: duration?
+        default: null
+        minimum: {$duration: 0s}
+
+sessions:
+  ssh:
+    implements: [host]
+
+    arguments:
+      host:
+        type: string
+        required: true
+
+      port:
+        type: int
+        default: 22
+        minimum: 1
+        maximum: 65535
+
+      user:
+        type: string
+        required: true
+
+      identity:
+        type: secret[ssh.identity]
+
+      passphrase:
+        type: secret[string]
+
+      password:
+        type: secret[string]
+
+      agent:
+        type: bool
+        default: false
+
+      verify:
+        type: string
+        default: known
+        enum: [known, new]
+
+      knownHosts:
+        type: string
+
+      hostKey:
+        type: string
+
+      via:
+        type: session[ssh]
+
+      connectTimeout:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 1ns}
+
+      keepAlive:
+        type: duration
+        default: {$duration: 30s}
+        minimum: {$duration: 0s}
+
+      reconnect:
+        type: ssh.Reconnect
+        default: {}
+
+    capabilities:
+      reconnect: true
+      concurrentOperations: true

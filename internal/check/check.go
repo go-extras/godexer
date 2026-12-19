@@ -16,6 +16,9 @@ import (
 type checker struct {
 	project *project
 	self    *file
+	// source is the name of the file that the checked expressions are in:
+	// self, or an external template.
+	source string
 	// program is the plan of the file. Its parameters are nil until they
 	// are declared.
 	program *ir.Program
@@ -32,6 +35,12 @@ type checker struct {
 	defaults []func()
 	// constant is set while such a default is checked.
 	constant bool
+	// templates has the declared templates by their names.
+	templates     map[string]*template
+	templateStack []*template
+	// outside is the scope of the module while a template or a test is
+	// checked, which cannot use it.
+	outside *scope
 	// modules has the imported files by their aliases.
 	modules map[string]*file
 	// foreign has the names of declarations that cannot be used, because
@@ -45,8 +54,9 @@ type checker struct {
 
 func newChecker(p *project, f *file) *checker {
 	return &checker{
-		project: p, self: f, program: &ir.Program{Name: f.name, Doc: f.tree.Doc}, types: make(map[string]*typeDecl), scope: newScope(nil), modules: make(map[string]*file),
+		project: p, self: f, source: f.name, program: &ir.Program{Name: f.name, Doc: f.tree.Doc}, types: make(map[string]*typeDecl), scope: newScope(nil), modules: make(map[string]*file),
 		foreign: make(map[string]bool), deferred: make(map[ir.Expr]diag.Diagnostic),
+		templates: make(map[string]*template),
 	}
 }
 
@@ -57,11 +67,15 @@ func (c *checker) file(f *syntax.File) {
 	c.inner = boundInside(f.Steps)
 	c.unsupported(f)
 	c.declareImports(f)
+	c.declareResources(f)
+	templates := c.declareTemplates(f)
 	declared := c.declareTypes(f)
 	inputs := c.declareParams(f, p)
 	for _, d := range declared {
 		c.resolveDecl(d)
 	}
+	needs := c.declareNeeds(f)
+	head := c.declareSessions(f)
 	steps := c.declareSteps(f.Steps)
 	for _, fn := range c.defaults {
 		fn()
@@ -69,6 +83,14 @@ func (c *checker) file(f *syntax.File) {
 	for _, b := range inputs {
 		c.resolve(b)
 	}
+	for _, t := range templates {
+		c.checkTemplate(t)
+	}
+	c.checkTests(f)
+	for _, b := range needs {
+		b.later = false
+	}
+	p.Head = c.checkSteps(head, sequential)
 	p.Steps = c.checkSteps(steps, sequential)
 	if f.Output != nil {
 		p.Output = c.output(f.Output)
@@ -94,7 +116,7 @@ func (c *checker) declareImports(f *syntax.File) {
 }
 
 func (c *checker) span(r syntax.Range) diag.Span {
-	return diag.Span{File: c.self.name, Start: r.Start, End: r.End}
+	return diag.Span{File: c.source, Start: r.Start, End: r.End}
 }
 
 func (c *checker) reportf(code string, r syntax.Range, format string, args ...any) {
@@ -125,15 +147,8 @@ func (c *checker) unsupported(f *syntax.File) {
 	}
 	for _, d := range f.Decls {
 		switch d := d.(type) {
-		case *syntax.Param, *syntax.Params, *syntax.TypeDecl:
-		case *syntax.Need:
-			report(d, "secrets and sessions are")
-			c.foreign[d.Name.Name] = true
-		case *syntax.Sessions:
-			report(d, "sessions are")
-			for _, s := range d.Items {
-				c.foreign[s.Name.Name] = true
-			}
+		case *syntax.Param, *syntax.Params, *syntax.TypeDecl, *syntax.Template, *syntax.Resources, *syntax.Test,
+			*syntax.Need, *syntax.Sessions:
 		default:
 			report(d, "this declaration is")
 		}
@@ -167,6 +182,15 @@ func (c *checker) declareParams(f *syntax.File, p *ir.Program) []*binding {
 		}
 	}
 
+	p.Args, p.Params = ps.records()
+	c.scope.names["args"] = &binding{v: p.Args}
+	c.scope.names["params"] = &binding{v: p.Params, all: ps.bindings}
+	return ps.bindings
+}
+
+// records returns the variables for the supplied arguments and for all
+// parameters.
+func (ps *paramsOf) records() (supplied, all *ir.Var) {
 	args, params := types.Type{Kind: types.Record, Name: "Args"}, types.Type{Kind: types.Record, Name: "Params"}
 	for _, b := range ps.bindings {
 		f := types.Field{Name: b.v.Name, Type: b.v.Type}
@@ -174,10 +198,7 @@ func (c *checker) declareParams(f *syntax.File, p *ir.Program) []*binding {
 		f.Optional = b.optional
 		args.Fields = append(args.Fields, f)
 	}
-	p.Args, p.Params = &ir.Var{Name: "args", Type: args}, &ir.Var{Name: "params", Type: params}
-	c.scope.names["args"] = &binding{v: p.Args}
-	c.scope.names["params"] = &binding{v: p.Params, all: ps.bindings}
-	return ps.bindings
+	return &ir.Var{Name: "args", Type: args}, &ir.Var{Name: "params", Type: params}
 }
 
 // add declares a parameter. def checks its default, if it has one.
@@ -251,6 +272,7 @@ func (ps *paramsOf) embedParams(d *syntax.Embed, fields []types.Field, m *ir.Pro
 	for _, in := range m.Inputs {
 		inputs[in.Var.Name] = in
 	}
+	ps.program.Resources = append(ps.program.Resources, m.Resources...)
 	ps.program.AlsoArgs = append(append(ps.program.AlsoArgs, m.Args), m.AlsoArgs...)
 	for _, f := range fields {
 		from := inputs[f.Name]
@@ -308,7 +330,7 @@ func (c *checker) declareBlock(fields []*syntax.Field) *block {
 		b.resolve = func() {
 			x := c.value(f.Value, nil)
 			if c.finish(x) {
-				b.v.Type, b.v.Maybe = x.Base().Type, x.Base().Maybe
+				b.v.Type, b.v.Maybe, b.v.Level = x.Base().Type, x.Base().Maybe, ir.LevelOf(x)
 			}
 			bl.let.Vars = append(bl.let.Vars, b.v)
 			bl.let.Values = append(bl.let.Values, x)

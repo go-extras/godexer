@@ -171,17 +171,16 @@ func (b *buffer) Write(p []byte) (int, error) {
 	return b.data.Write(p)
 }
 
-// text decodes the output.
 func (b *buffer) text() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return decode(b.data.String())
+	return b.data.String()
 }
 
-// decode replaces what is not valid UTF-8 like the decoder of the WHATWG
+// Decode returns the text of the output of a process. It replaces what is not valid UTF-8 like the decoder of the WHATWG
 // Encoding Standard (portability.md, section 2.6): the longest start of a
 // character counts as one error, and any other byte too.
-func decode(s string) string {
+func Decode(s string) string {
 	if utf8.ValidString(s) {
 		return s
 	}

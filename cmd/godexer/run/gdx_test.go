@@ -5,6 +5,7 @@ package runcmd_test
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -298,4 +299,72 @@ func TestRunCmd_FlagsAfterThePath(t *testing.T) {
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	cmd.SetArgs([]string{path, "other"})
 	c.Assert(cmd.Execute(), qt.ErrorMatches, `accepts 1 arg\(s\), received 2`)
+}
+
+func TestRunCmd_GDXSecrets(t *testing.T) {
+	const scenario = `secret token: string
+
+exec ["sh", "-c", 'test "$T" = abc']:
+    env:
+        T: token
+`
+	tests := []struct {
+		name   string
+		files  map[string]string
+		env    map[string]string
+		args   []string
+		stdout string
+		code   int
+		err    string // a pattern
+	}{
+		{name: "variable of the tool", env: map[string]string{"GDX_SECRET_token": "abc"}},
+		{name: "wrong value", env: map[string]string{"GDX_SECRET_token": "abd"}, code: 1, err: `(?s)main.gdx:3:1: error\[GDX5101\].*`},
+		{name: "file", files: map[string]string{"token.txt": "abc\n"}, args: []string{"--secret-file", "token=token.txt"}},
+		{name: "option before the variable", files: map[string]string{"token.txt": "abc\n"},
+			env: map[string]string{"GDX_SECRET_token": "abd"}, args: []string{"--secret-file", "token=token.txt"}},
+		{name: "manifest", files: map[string]string{"godexer.yaml": "secrets:\n  token: {env: MY_TOKEN}\n"},
+			env: map[string]string{"MY_TOKEN": "abc"}},
+		{name: "manifest that is not valid", files: map[string]string{"godexer.yaml": "secrets:\n  token: {}\n"},
+			code: 2, err: `(?s).*godexer.yaml: secrets.token: an entry has exactly one of env, file and command.*`},
+		{name: "missing", code: 2, err: `(?s)the secret token: no value; give it with --secret-env or --secret-file, in godexer.yaml, or in GDX_SECRET_token.*`},
+		{name: "missing, and an argument that is not valid", args: []string{"--nope"}, code: 2,
+			err: `(?s)unknown option --nope.*\nthe secret token: no value.*`},
+		{name: "sensitive output", files: map[string]string{"main.gdx": "secret token: string\n\noutput: token\n"},
+			env: map[string]string{"GDX_SECRET_token": "abc"}, code: 3, err: `(?s)main.gdx:3:9: error\[GDX2401\].*`},
+		{name: "help", args: []string{"--help"}, stdout: `(?s).*\nSecrets:\n  token  \(string\)\n`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			t.Setenv("GDX_SECRET_token", "")
+			os.Unsetenv("GDX_SECRET_token") //nolint:errcheck // Setenv restores it
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			files := map[string]string{"main.gdx": scenario}
+			maps.Copy(files, tt.files)
+			for name, text := range files {
+				c.Assert(os.WriteFile(name, []byte(text), 0o600), qt.IsNil)
+			}
+			cmd := newRunCmd().Cmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"--quiet", "main.gdx"}, tt.args...))
+
+			err := cmd.Execute()
+
+			c.Check(stdout.String(), qt.Matches, tt.stdout)
+			if tt.code == 0 {
+				c.Assert(err, qt.IsNil)
+				return
+			}
+			c.Assert(err, qt.ErrorMatches, tt.err)
+			exitErr, ok := errors.AsType[*shared.ExitError](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(exitErr.Code, qt.Equals, tt.code)
+		})
+	}
 }

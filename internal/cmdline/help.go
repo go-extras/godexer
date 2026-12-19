@@ -57,7 +57,41 @@ func Help(w io.Writer, p *ir.Program, command string, source func(name string) s
 		describe(w, name, in, source)
 	}
 	fmt.Fprintf(w, "  --%s path\n      Read arguments from a YAML or JSON file.\n", argsFile)
+	var secrets, sessions []*ir.Need
+	for _, n := range p.Needs {
+		if n.Session == "" {
+			secrets = append(secrets, n)
+		} else {
+			sessions = append(sessions, n)
+		}
+	}
+	if secrets != nil {
+		fmt.Fprintf(w, "  --%s name=VARIABLE\n      Take a secret from an environment variable.\n", secretEnv)
+		fmt.Fprintf(w, "  --%s name=path\n      Take a secret from a file.\n", secretFile)
+	}
 	fmt.Fprintf(w, "  -h, --%s\n      Print this text.\n", help)
+	needs(w, "Secrets", secrets, func(n *ir.Need) string { return n.Var.Type.String() })
+	needs(w, "Sessions", sessions, func(n *ir.Need) string { return n.Session })
+}
+
+// needs lists the secrets or the sessions that a scenario requires.
+func needs(w io.Writer, title string, list []*ir.Need, typ func(*ir.Need) string) {
+	if list == nil {
+		return
+	}
+	fmt.Fprintf(w, "\n%s:\n", title)
+	for _, n := range list {
+		fmt.Fprintf(w, "  %s  (%s)\n", n.Var.Name, typ(n))
+		docLines(w, n.Doc)
+	}
+}
+
+func docLines(w io.Writer, doc string) {
+	for line := range strings.Lines(doc) {
+		if line = strings.TrimSpace(line); line != "" {
+			fmt.Fprintln(w, "      "+line)
+		}
+	}
 }
 
 // lineBreak is a line break between the parts of an expression.
@@ -76,9 +110,5 @@ func describe(w io.Writer, name string, in *ir.Param, source func(string) string
 		notes = append(notes, "only with --"+argsFile)
 	}
 	fmt.Fprintf(w, "  %s  (%s)\n", name, strings.Join(notes, ", "))
-	for line := range strings.Lines(in.Doc) {
-		if line = strings.TrimSpace(line); line != "" {
-			fmt.Fprintln(w, "      "+line)
-		}
-	}
+	docLines(w, in.Doc)
 }

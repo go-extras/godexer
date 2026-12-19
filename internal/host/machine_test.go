@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/host"
+	"github.com/go-extras/godexer/internal/sshtest"
 )
 
 func code(err error) string {
@@ -29,7 +30,47 @@ func code(err error) string {
 	return ""
 }
 
-func TestLocal_Exec(t *testing.T) {
+// onEach runs a test on every kind of machine. They give the same results.
+func onEach(t *testing.T, test func(t *testing.T, m host.Machine)) {
+	t.Helper()
+	sshtest.Sudo(t, "swordfish")
+	server := sshtest.Start(t, sshtest.Options{Password: "open"})
+	remote := open(t, host.Settings{Type: "ssh", Values: login(server)})
+	root := map[string]any{"user": "root", "password": "swordfish"}
+	for _, kind := range []struct {
+		name string
+		m    host.Machine
+	}{
+		{"local", host.Local{}},
+		{"ssh", remote},
+		{"sudo", open(t, host.Settings{Type: "sudo", Values: root, Via: host.Local{}})},
+		{"sudo over ssh", open(t, host.Settings{Type: "sudo", Values: root, Via: remote})},
+	} {
+		t.Run(kind.name, func(t *testing.T) { test(t, kind.m) })
+	}
+}
+
+// login returns the settings for a server that accepts the password "open".
+func login(s *sshtest.Server) map[string]any {
+	return map[string]any{
+		"host": s.Host, "port": s.Port, "user": "me", "password": "open", "hostKey": s.Key,
+		"connectTimeout": 5 * time.Second, "keepAlive": time.Duration(0),
+	}
+}
+
+func open(t *testing.T, s host.Settings) host.Machine {
+	t.Helper()
+	m, err := host.Open(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	return m
+}
+
+func TestExec(t *testing.T) { onEach(t, testExec) }
+
+func testExec(t *testing.T, m host.Machine) {
 	dir := t.TempDir()
 	write(t, dir+"/tool", "#!/bin/sh\necho \"tool $*\"\n", 0o755)
 	write(t, dir+"/data", "text", 0o644)
@@ -72,7 +113,7 @@ func TestLocal_Exec(t *testing.T) {
 			Args: []string{"../linked"}, Dir: dir + "/links/b",
 		}, stdout: "linked\n"},
 		{name: "path relative to the directory", p: host.Process{Args: []string{"./tool"}, Dir: dir}, stdout: "tool \n"},
-		{name: "output that is not text", p: host.Process{Args: []string{"printf", `a\377\376b\342\202c`}}, stdout: "a\uFFFD\uFFFDb\uFFFDc"},
+		{name: "output that is not text", p: host.Process{Args: []string{"printf", `a\377\376b\342\202c`}}, stdout: "a\xff\xfeb\xe2\x82c"},
 		{name: "signal", p: host.Process{Args: []string{"sh", "-c", "echo a; kill -9 $$"}}, stdout: "a\n", exit: -1, code: diag.EndedBySignal},
 		{name: "no program", p: host.Process{Args: []string{"no-such-program"}}, exit: -1, code: diag.ProgramNotFound},
 		{name: "no program at a path", p: host.Process{Args: []string{dir + "/nope"}}, exit: -1, code: diag.ProgramNotFound},
@@ -85,7 +126,7 @@ func TestLocal_Exec(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			got, err := host.Local{}.Exec(t.Context(), tt.p)
+			got, err := m.Exec(t.Context(), tt.p)
 			c.Assert(code(err), qt.Equals, tt.code)
 			c.Assert(got.Stdout, qt.Equals, tt.stdout)
 			c.Assert(got.Stderr, qt.Equals, tt.stderr)
@@ -153,7 +194,9 @@ func TestLocal_ReadFile_Canceled(t *testing.T) {
 	c.Assert(f.Close(), qt.IsNil)
 }
 
-func TestLocal_WriteFile_Links(t *testing.T) {
+func TestWriteFile_Links(t *testing.T) { onEach(t, testLinks) }
+
+func testLinks(t *testing.T, m host.Machine) {
 	for links, want := range map[int]string{40: "", 41: diag.FileError} {
 		dir := t.TempDir()
 		last := "file"
@@ -164,7 +207,7 @@ func TestLocal_WriteFile_Links(t *testing.T) {
 			}
 			last = next
 		}
-		_, err := host.Local{}.WriteFile(t.Context(), host.File{Path: filepath.Join(dir, last), Content: "a"})
+		_, err := m.WriteFile(t.Context(), host.File{Path: filepath.Join(dir, last), Content: "a"})
 		if got := code(err); got != want {
 			t.Errorf("%d links: got %q, want %q", links, got, want)
 		}
@@ -178,7 +221,9 @@ func write(t *testing.T, path, text string, mode os.FileMode) {
 	}
 }
 
-func TestLocal_WriteFile(t *testing.T) {
+func TestWriteFile(t *testing.T) { onEach(t, testWriteFile) }
+
+func testWriteFile(t *testing.T, m host.Machine) {
 	mode := func(m int) *int { return &m }
 	tests := []struct {
 		name    string
@@ -208,7 +253,7 @@ func TestLocal_WriteFile(t *testing.T) {
 
 			f := tt.file
 			f.Path = filepath.Join(dir, f.Path)
-			changed, err := host.Local{}.WriteFile(t.Context(), f)
+			changed, err := m.WriteFile(t.Context(), f)
 			c.Assert(err, qt.IsNil)
 			c.Assert(changed, qt.Equals, tt.changed)
 
@@ -232,7 +277,9 @@ func TestLocal_WriteFile(t *testing.T) {
 	}
 }
 
-func TestLocal_FileFailures(t *testing.T) {
+func TestFileFailures(t *testing.T) { onEach(t, testFileFailures) }
+
+func testFileFailures(t *testing.T, m host.Machine) {
 	dir := t.TempDir()
 	write(t, dir+"/binary", "\xff", 0o644)
 	write(t, dir+"/secret", "x", 0)
@@ -245,15 +292,15 @@ func TestLocal_FileFailures(t *testing.T) {
 		}
 	}
 	read := func(path string) error {
-		_, err := host.Local{}.ReadFile(t.Context(), path)
+		_, err := m.ReadFile(t.Context(), path)
 		return err
 	}
 	save := func(path string) error {
-		_, err := host.Local{}.WriteFile(t.Context(), host.File{Path: path})
+		_, err := m.WriteFile(t.Context(), host.File{Path: path})
 		return err
 	}
 	list := func(path string) error {
-		_, err := host.Local{}.List(t.Context(), path)
+		_, err := m.List(t.Context(), path)
 		return err
 	}
 	tests := []struct {
@@ -289,7 +336,9 @@ func TestLocal_FileFailures(t *testing.T) {
 	}
 }
 
-func TestLocal_StatAndList(t *testing.T) {
+func TestStatAndList(t *testing.T) { onEach(t, testStatAndList) }
+
+func testStatAndList(t *testing.T, m host.Machine) {
 	c := qt.New(t)
 	dir := t.TempDir()
 	write(t, dir+"/b", "text", 0o640)
@@ -298,7 +347,7 @@ func TestLocal_StatAndList(t *testing.T) {
 	c.Assert(os.Chmod(dir+"/c", 0o755|os.ModeSticky), qt.IsNil)
 	c.Assert(os.Symlink("nowhere", dir+"/d"), qt.IsNil)
 
-	got, err := host.Local{}.List(t.Context(), dir+"/")
+	got, err := m.List(t.Context(), dir+"/")
 	c.Assert(err, qt.IsNil)
 	type entry struct {
 		Name, Path, Kind string
@@ -315,12 +364,12 @@ func TestLocal_StatAndList(t *testing.T) {
 	c.Assert(got[1].Permissions, qt.Equals, 0o640)
 	c.Assert(got[2].Permissions, qt.Equals, 0o1755)
 
-	info, found, err := host.Local{}.Stat(t.Context(), dir+"/b")
+	info, found, err := m.Stat(t.Context(), dir+"/b")
 	c.Assert(err, qt.IsNil)
 	c.Assert(found, qt.IsTrue)
 	c.Assert(info, qt.DeepEquals, got[1])
 	for _, path := range []string{dir + "/nope", dir + "/b/x"} {
-		_, found, err = host.Local{}.Stat(t.Context(), path)
+		_, found, err = m.Stat(t.Context(), path)
 		c.Assert(err, qt.IsNil)
 		c.Assert(found, qt.IsFalse)
 	}

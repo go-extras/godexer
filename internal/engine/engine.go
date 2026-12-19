@@ -3,11 +3,13 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/go-extras/godexer/diag"
+	"github.com/go-extras/godexer/internal/contract"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/host"
 	"github.com/go-extras/godexer/internal/ir"
@@ -16,7 +18,14 @@ import (
 
 // Engine runs scenarios.
 type Engine struct {
-	Host host.Host
+	// Host is the machine that runs the engine.
+	Host host.Machine
+	// Sessions has machines for the sessions that the scenario requires. A
+	// session that has none gets Host if its type accepts that.
+	Sessions map[string]host.Machine
+	// Open opens the connection of a session. If it is nil, the engine uses
+	// host.Open.
+	Open func(ctx context.Context, s host.Settings) (host.Machine, error)
 	// Report gets the events of a run, one at a time. It can be nil.
 	Report func(Event)
 	// Sleep waits. If it is nil, the engine uses the clock of the system.
@@ -37,6 +46,8 @@ const (
 	Started  EventKind = iota // a try of an operation starts, or a group
 	Waiting                   // the engine waits before the next try
 	Finished                  // an operation or a group ended or was skipped
+	Opening                   // a try to open a session starts
+	Closed                    // a session was closed
 )
 
 // Event is something that happened during a run.
@@ -58,19 +69,51 @@ type Event struct {
 	// Attempt is the number of the try, starting at 1, or 0 if there was none.
 	Attempt int
 	Wait    time.Duration // Waiting only
-	// Args has the arguments, or the parameters of a module.
+	// Args has the arguments, or the parameters of a module. Sensitive values
+	// in Args and Result are rt.Redacted.
 	Args   map[string]any
 	Result map[string]any // Finished only
+	// Session is the name of the session that is opened or closed, or whose
+	// opening is tried again. It is "" for the events of a step.
+	Session string
+	// Machine names the machine that an operation of "host" works on, or that
+	// of a closed session.
+	Machine string
+	Err     error // Closed only: why the session could not be closed
 }
 
-// Run runs a scenario. env has the values of its parameters, which eval.Bind
-// returns. The result is the output of the scenario, or rt.Missing if it
-// publishes nothing. An error is an *eval.Error.
+// Run runs a scenario. env has the values of its parameters and its secrets,
+// which eval.Bind and eval.Secrets set. The result is the output of the
+// scenario, or rt.Missing if it publishes nothing. An error is an
+// *eval.Error, or says that a required session has no machine.
 func (e *Engine) Run(ctx context.Context, p *ir.Program, env *eval.Env) (any, error) {
+	r := &run{Engine: e}
+	if err := r.bindSessions(p, env); err != nil {
+		return rt.Missing, err
+	}
 	ctx, stop := e.cleanable(ctx, nil)
 	defer stop()
-	_, out, err := (&run{Engine: e}).program(ctx, p, env)
+	_, out, err := r.program(ctx, p, env)
 	return out, err
+}
+
+// bindSessions gives the required sessions of the entry scenario their
+// machines (sessions.md, section 3).
+func (r *run) bindSessions(p *ir.Program, env *eval.Env) error {
+	for _, n := range p.Needs {
+		if n.Session == "" {
+			continue
+		}
+		m := r.Sessions[n.Var.Name]
+		if m == nil {
+			if !contract.Sessions()[n.Session].Accepts(contract.Sessions()["local"]) {
+				return fmt.Errorf("the scenario requires the session %q of the type %s, and nothing provides it", n.Var.Name, n.Session)
+			}
+			m = r.Host
+		}
+		env.Set(n.Var, &session{run: r, name: n.Var.Name, fixed: m})
+	}
+	return nil
 }
 
 // run is the execution of an entry file with the modules that it invokes.
@@ -88,6 +131,11 @@ func (r *run) report(ev *Event) {
 }
 
 func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (effects, any, error) {
+	sessions, err := r.enter(p.Head, env)
+	defer func() { r.leave(sessions) }()
+	if err != nil {
+		return effects{}, rt.Missing, err
+	}
 	sum, err := r.sequence(ctx, p.Steps, env)
 	if err != nil {
 		return sum, rt.Missing, err
@@ -251,5 +299,9 @@ func (r *run) branch(ctx context.Context, s *ir.Choice, env *eval.Env, res *resu
 		res.duration = time.Since(start)
 		return sum, err
 	}
-	return effects{}, failure(s.At, diag.NoMatchingCase, "no case for "+rt.Describe(x))
+	msg := "no case for " + rt.Describe(x)
+	if ir.LevelOf(s.X) != ir.Public {
+		msg = eval.Hidden(diag.NoMatchingCase)
+	}
+	return effects{}, failure(s.At, diag.NoMatchingCase, msg)
 }

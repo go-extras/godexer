@@ -1,7 +1,12 @@
 package contract
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+	"maps"
+	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -23,20 +28,33 @@ type Command struct {
 	Result []types.Field
 	// Output is the type of the published output, or nil.
 	Output *types.Type
+	// Sensitive has the names of the result fields that are always sensitive.
+	Sensitive []string
 	// Reconciles says that the operation can be performed again after an
 	// unknown outcome.
 	Reconciles bool
 }
 
-// CommandArg is an argument of an operation.
+// CommandArg is an argument of an operation, or a setting of a session.
 type CommandArg struct {
 	Name     string
 	Type     types.Type
 	Required bool
 	Default  *types.Constant // nil if there is none
-	Sink     string          // accept, expose, or "" for a public sink
+	Sink     string          // Accept, Expose, or "" for a public sink
+	// Session is the session type of a setting that is a session, or "".
+	Session string
+	// Fields has the limits of the fields if the argument is a record.
+	Fields []*CommandArg
 	limits
+	rule func(v any) error
 }
+
+// The classes of sinks that take sensitive values (gdx.md, section 30.12).
+const (
+	Accept = "accept"
+	Expose = "expose"
+)
 
 // limits are what a contract says about the value of an argument.
 type limits struct {
@@ -70,10 +88,24 @@ func (o *ordered[T]) UnmarshalYAML(n *yaml.Node) error {
 	}
 	for i := 0; i < len(n.Content); i += 2 {
 		e := entry[T]{key: n.Content[i].Value}
-		if err := n.Content[i+1].Decode(&e.value); err != nil {
-			return err
+		if err := strict(n.Content[i+1], &e.value); err != nil {
+			return fmt.Errorf("line %d: %s: %w", n.Content[i].Line, e.key, err)
 		}
 		*o = append(*o, e)
+	}
+	return nil
+}
+
+// strict decodes a node and rejects unknown keys, which Node.Decode ignores.
+func strict(n *yaml.Node, out any) error {
+	text, err := yaml.Marshal(n)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(text))
+	dec.KnownFields(true)
+	if err := dec.Decode(out); !errors.Is(err, io.EOF) {
+		return err
 	}
 	return nil
 }
@@ -81,13 +113,13 @@ func (o *ordered[T]) UnmarshalYAML(n *yaml.Node) error {
 type (
 	fieldText struct {
 		limits    `yaml:",inline"`
-		Type      string `yaml:"type"`
-		Optional  bool   `yaml:"optional"`
-		Required  bool   `yaml:"required"`
-		Default   any    `yaml:"default"`
-		Minimum   any    `yaml:"minimum"`
-		Maximum   any    `yaml:"maximum"`
-		Sensitive any    `yaml:"sensitive"` // a sink class, or true for a result
+		Type      string    `yaml:"type"`
+		Optional  bool      `yaml:"optional"`
+		Required  bool      `yaml:"required"`
+		Default   yaml.Node `yaml:"default"` // its kind is 0 if there is none
+		Minimum   any       `yaml:"minimum"`
+		Maximum   any       `yaml:"maximum"`
+		Sensitive any       `yaml:"sensitive"` // a sink class, or true for a result
 	}
 
 	commandText struct {
@@ -98,70 +130,145 @@ type (
 		Capabilities map[string]any     `yaml:"capabilities"`
 	}
 
-	coreText struct {
-		Types ordered[struct {
-			Fields ordered[fieldText] `yaml:"fields"`
-		}] `yaml:"types"`
-		Interfaces map[string]struct {
-			Default  string                 `yaml:"default"`
-			Commands map[string]commandText `yaml:"commands"`
-		} `yaml:"interfaces"`
+	typeText struct {
+		Fields ordered[fieldText] `yaml:"fields"`
+		Scalar string             `yaml:"scalar"`
+	}
+
+	interfaceText struct {
+		Default  string                 `yaml:"default"`
 		Commands map[string]commandText `yaml:"commands"`
+	}
+
+	libraryText struct {
+		Name       string                   `yaml:"name"`
+		Version    string                   `yaml:"version"`
+		Language   int                      `yaml:"language"`
+		Types      ordered[typeText]        `yaml:"types"`
+		Interfaces map[string]interfaceText `yaml:"interfaces"`
+		Sessions   map[string]sessionText   `yaml:"sessions"`
+		Commands   map[string]commandText   `yaml:"commands"`
+		Functions  map[string]*Function     `yaml:"functions"`
 	}
 )
 
-// library is the content of contracts/core.yaml.
-type library struct {
-	commands map[string]*Command
-	types    map[string]types.Type
+// Library holds the contracts of the standard library or of an extension.
+type Library struct {
+	Name, Version string
+	Commands      map[string]*Command
+	Functions     map[string]*Function
+	Types         map[string]types.Type
+	// Sessions has the session types and the interfaces.
+	Sessions map[string]*Session
 }
 
-var core = sync.OnceValue(func() *library {
-	out, err := readCore()
-	if err != nil {
-		panic(fmt.Sprintf("contracts/core.yaml: %v", err)) // part of the program
+// builtin has the contracts that every profile of this engine contains: the
+// core operations and the extension godexer/ssh.
+var builtin = sync.OnceValue(func() *Library {
+	out := &Library{
+		Commands: make(map[string]*Command), Types: make(map[string]types.Type), Sessions: make(map[string]*Session),
+	}
+	for _, name := range []string{"core", "ssh"} {
+		text, err := spec.Contracts.ReadFile("contracts/" + name + ".yaml")
+		if err != nil {
+			panic(err)
+		}
+		doc, err := decode(text)
+		if err != nil {
+			panic(fmt.Sprintf("%s: %v", name, err)) // part of the program
+		}
+		lib, err := doc.library(out.Types)
+		if err != nil {
+			panic(fmt.Sprintf("%s: %v", name, err))
+		}
+		maps.Copy(out.Commands, lib.Commands)
+		maps.Copy(out.Sessions, lib.Sessions)
+		for key, t := range lib.Types {
+			if name != "core" {
+				key = name + "." + key
+			}
+			out.Types[key] = t
+		}
+	}
+	for name, rule := range rules {
+		command, arg, _ := strings.Cut(name, " ")
+		out.Commands[command].Arg(arg).rule = rule
+	}
+	for _, cmd := range out.Commands {
+		if a := cmd.Arg("path"); a != nil && cmd.Interface == "host" {
+			a.rule = checkPath
+		}
 	}
 	return out
 })
 
 // Commands returns the contracts of the core operations by name.
-func Commands() map[string]*Command { return core().commands }
+func Commands() map[string]*Command { return builtin().Commands }
+
+// Sessions returns the session types and the interfaces by name.
+func Sessions() map[string]*Session { return builtin().Sessions }
+
+// ScalarTypes returns the scalar types of the standard extensions by name.
+func ScalarTypes() map[string]types.Type {
+	out := maps.Clone(builtin().Types)
+	maps.DeleteFunc(out, func(_ string, t types.Type) bool { return t.Kind != types.Scalar })
+	return out
+}
 
 // ErrorType is the type of the field "error" of a result.
-func ErrorType() types.Type { return core().types["Error"] }
+func ErrorType() types.Type { return builtin().Types["Error"] }
 
-func readCore() (*library, error) {
-	text, err := spec.Contracts.ReadFile("contracts/core.yaml")
+func decode(text []byte) (*libraryText, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(text))
+	dec.KnownFields(true)
+	doc := new(libraryText)
+	return doc, dec.Decode(doc)
+}
+
+// Parse reads the contracts of an extension (gdx.md, section 30). They can
+// use the types of the core contracts.
+func Parse(text []byte) (*Library, error) {
+	doc, err := decode(text)
 	if err != nil {
 		return nil, err
 	}
-	var doc coreText
-	if err := yaml.Unmarshal(text, &doc); err != nil {
+	switch {
+	case doc.Name == "":
+		return nil, errors.New("the contract has no name")
+	case doc.Language != 2:
+		return nil, fmt.Errorf("the contract is for version %d of the language, not 2", doc.Language)
+	case doc.Interfaces != nil, doc.Sessions != nil:
+		return nil, errors.New("sessions and interfaces of extensions are not supported yet")
+	}
+	return doc.library(builtin().Types)
+}
+
+// library resolves the types in the contracts. known has types that they can
+// use in addition to their own.
+func (doc *libraryText) library(known map[string]types.Type) (*Library, error) {
+	named, err := doc.resolveTypes(known)
+	if err != nil {
 		return nil, err
 	}
-	named := make(map[string]types.Type)
-	for _, t := range doc.Types {
-		typ := types.Type{Kind: types.Record, Name: t.key}
-		for _, f := range t.value.Fields {
-			field, err := f.value.field(f.key, named)
-			if err != nil {
-				return nil, err
-			}
-			typ.Fields = append(typ.Fields, field)
-		}
-		named[t.key] = typ
+	out := &Library{
+		Name: doc.Name, Version: doc.Version,
+		Commands: make(map[string]*Command), Functions: doc.Functions, Types: make(map[string]types.Type),
+		Sessions: make(map[string]*Session),
 	}
-	out := make(map[string]*Command)
+	for _, t := range doc.Types {
+		out.Types[t.key] = named[t.key]
+	}
 	add := func(name, owner string, c commandText) error {
 		cmd, err := c.command(name, named)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return fmt.Errorf("the operation %s: %w", name, err)
 		}
 		cmd.Interface = owner
-		out[name] = cmd
+		out.Commands[name] = cmd
 		return nil
 	}
 	for owner, i := range doc.Interfaces {
+		out.Sessions[owner] = &Session{Name: owner, Interface: true}
 		for name, c := range i.Commands {
 			if err := add(name, owner, c); err != nil {
 				return nil, err
@@ -173,11 +280,52 @@ func readCore() (*library, error) {
 			return nil, err
 		}
 	}
-	return &library{commands: out, types: named}, nil
+	for name, s := range doc.Sessions {
+		if out.Sessions[name], err = s.session(name, named, doc.Types); err != nil {
+			return nil, fmt.Errorf("the session type %s: %w", name, err)
+		}
+	}
+	return out, resolveFunctions(doc.Functions, named)
+}
+
+// resolveTypes returns the declared types together with the known ones. A
+// type can use those that stand before it. The types of an extension can
+// also be named with its name.
+func (doc *libraryText) resolveTypes(known map[string]types.Type) (map[string]types.Type, error) {
+	named := maps.Clone(known)
+	if named == nil {
+		named = make(map[string]types.Type)
+	}
+	for _, t := range doc.Types {
+		typ := types.Type{Kind: types.Record, Name: t.key}
+		if doc.Name != "core" {
+			typ.Name = doc.Name + "." + t.key
+		}
+		if t.value.Scalar != "" {
+			if typ.Kind = types.Scalar; t.value.Scalar != "string" || t.value.Fields != nil {
+				return nil, fmt.Errorf("the type %s: a scalar type has the key scalar with the value string, and no fields", t.key)
+			}
+		}
+		for _, f := range t.value.Fields {
+			field, err := f.value.field(f.key, named)
+			if err != nil {
+				return nil, fmt.Errorf("the type %s: %s: %w", t.key, f.key, err)
+			}
+			typ.Fields = append(typ.Fields, field)
+		}
+		named[t.key], named[typ.Name] = typ, typ
+	}
+	return named, nil
 }
 
 // constant reads a value in the notation of portability.md, section 16.
 func constant(v any, t types.Type) (any, error) {
+	if n, ok := v.(*yaml.Node); ok {
+		v = nil
+		if err := n.Decode(&v); err != nil {
+			return nil, err
+		}
+	}
 	v, err := rt.FromNotation(v)
 	if err != nil || v == nil {
 		return nil, err
@@ -188,11 +336,12 @@ func constant(v any, t types.Type) (any, error) {
 func (f fieldText) argument(name string, t types.Type) (*CommandArg, error) {
 	out := &CommandArg{Name: name, Type: t, Required: f.Required, limits: f.limits}
 	out.Sink, _ = f.Sensitive.(string)
-	v, err := constant(f.Default, t)
-	if err != nil {
-		return nil, err
-	}
-	if f.Default != nil {
+	var err error
+	if f.Default.Kind != 0 {
+		v, err := constant(&f.Default, t)
+		if err != nil {
+			return nil, err
+		}
 		out.Default = &types.Constant{Value: v}
 	}
 	if out.min, err = constant(f.Minimum, t); err != nil {
@@ -204,7 +353,18 @@ func (f fieldText) argument(name string, t types.Type) (*CommandArg, error) {
 
 func (f fieldText) field(name string, named map[string]types.Type) (types.Field, error) {
 	t, err := contractType(f.Type, named)
-	return types.Field{Name: name, Type: t, Optional: f.Optional}, err
+	if err != nil {
+		return types.Field{}, err
+	}
+	out := types.Field{Name: name, Type: t, Optional: f.Optional}
+	if f.Default.Kind != 0 {
+		v, err := constant(&f.Default, t)
+		if err != nil {
+			return types.Field{}, err
+		}
+		out.Default = &types.Constant{Value: v}
+	}
+	return out, nil
 }
 
 func (c commandText) command(name string, named map[string]types.Type) (*Command, error) {
@@ -225,6 +385,9 @@ func (c commandText) command(name string, named map[string]types.Type) (*Command
 		f, err := r.value.field(r.key, named)
 		if err != nil {
 			return nil, err
+		}
+		if sensitive, _ := r.value.Sensitive.(bool); sensitive {
+			out.Sensitive = append(out.Sensitive, r.key)
 		}
 		if r.key == "output" {
 			out.Output = &f.Type

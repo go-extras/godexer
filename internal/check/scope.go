@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/go-extras/godexer/diag"
+	"github.com/go-extras/godexer/internal/contract"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/types"
@@ -29,9 +30,13 @@ type binding struct {
 	name    *syntax.Ident // nil for a predefined name
 	v       *ir.Var
 	resolve func() // nil when done
-	later   bool   // declared by a step that has not run yet
-	cyclic  bool   // part of a cycle that was reported
-	alias   bool   // of a module; it has no value
+	// separator is that of a section of a template, if it has one.
+	separator *ir.Var
+	later     bool // declared by a step that has not run yet
+	cyclic    bool // part of a cycle that was reported
+	alias     bool // of a module; it has no value
+	// session is the type of a session, which is no value either.
+	session *contract.Session
 
 	optional bool       // a parameter with a default
 	all      []*binding // the parameters, for "params"
