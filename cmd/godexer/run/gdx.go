@@ -28,14 +28,8 @@ var yamlOnly = []string{"var", "var-file", "var-from-env", "var-json", "include-
 
 // runGDX runs a .gdx scenario (spec/command-line.md).
 func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level internallogger.Level) error {
-	for _, name := range yamlOnly {
-		if cmd.Flags().Changed(name) {
-			return shared.NewExitErrorf(shared.ExitArguments,
-				"--%s is for YAML and JSON scenarios; give the parameters of a .gdx scenario after its path", name)
-		}
-	}
-	if c.exitCode && !c.dryRun {
-		return shared.NewExitErrorf(shared.ExitArguments, "--exit-code needs --dry-run")
+	if err := c.checkFlags(cmd); err != nil {
+		return err
 	}
 	s, err := shared.LoadGDX(path, c.projectRoot)
 	if err != nil {
@@ -71,7 +65,10 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	defer cancel()
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
 	defer stop()
-	show := progress.New(cmd.ErrOrStderr(), level, s.Place)
+	var show progress.Reporter = progress.New(cmd.ErrOrStderr(), level, s.Place)
+	if c.events == "json" {
+		show = progress.NewStream(cmd.ErrOrStderr(), s.Place)
+	}
 	e := &engine.Engine{Host: host.Local{}, Report: show.Report, Abort: secondSignal(ctx)}
 	if c.dryRun {
 		return c.dryRunGDX(ctx, cmd, s, env, e, show)
@@ -82,12 +79,16 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 		e.Report = func(ev engine.Event) { show.Report(ev); record.Report(ev) }
 	}
 	out, err := e.Run(ctx, s.Program, env)
+	show.Finish(err)
 	if record != nil {
 		if _, problem := history.Write(c.history, record.Finish(err)); problem != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "the record of the run could not be written: %v\n", problem)
 		}
 	}
 	if err != nil {
+		if c.events == "json" { // the stream has the error
+			return shared.NewExitError(shared.ExitFailed, nil)
+		}
 		return shared.NewExitError(shared.ExitFailed, s.Explain(err))
 	}
 	if out != rt.Missing {
@@ -98,14 +99,37 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	return nil
 }
 
+// checkFlags rejects the flags that a run of a .gdx scenario does not take.
+func (c *Command) checkFlags(cmd *cobra.Command) error {
+	for _, name := range yamlOnly {
+		if cmd.Flags().Changed(name) {
+			return shared.NewExitErrorf(shared.ExitArguments,
+				"--%s is for YAML and JSON scenarios; give the parameters of a .gdx scenario after its path", name)
+		}
+	}
+	if c.exitCode && !c.dryRun {
+		return shared.NewExitErrorf(shared.ExitArguments, "--exit-code needs --dry-run")
+	}
+	if c.events != "text" && c.events != "json" {
+		return shared.NewExitErrorf(shared.ExitArguments, "--events is text or json, not %q", c.events)
+	}
+	return nil
+}
+
 // dryRunGDX makes a dry run and writes its report (spec/command-line.md,
 // "Dry run").
 func (c *Command) dryRunGDX(ctx context.Context, cmd *cobra.Command, s *shared.Scenario, env *eval.Env,
-	e *engine.Engine, show *progress.Progress,
+	e *engine.Engine, show progress.Reporter,
 ) error {
 	report := &dryReport{place: s.Place}
 	e.Report = func(ev engine.Event) { show.Report(ev); report.report(ev) }
 	_, left, err := e.DryRun(ctx, s.Program, env)
+	if stream, ok := show.(*progress.Stream); ok { // the report has the summary of the text
+		stream.Finish(err)
+		if err != nil { // the stream has the error
+			return shared.NewExitError(shared.ExitFailed, nil)
+		}
+	}
 	if err != nil {
 		return shared.NewExitError(shared.ExitFailed, s.Explain(err))
 	}

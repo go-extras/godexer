@@ -118,6 +118,21 @@ godexer run hello.gdx /tmp --name=Ann
 
 Every parameter is an option after the path of the scenario. The output of the scenario goes to standard output as JSON; messages and progress go to standard error. The exit code is 1 if the scenario failed, 2 for invalid arguments, and 3 for errors in the scenario ([spec/command-line.md](spec/command-line.md)).
 
+The progress shows the groups, the steps that have a description with their status, the text of `message` after `>`, and a summary:
+
+```text
+Prepare the server
+  - Installing packages ... ok
+  - Writing the configuration ... changed
+  > configuration changed: true
+- A check that may fail ... failed (GDX5101)
+  stderr of exec:
+  | boom
+5 operations, 1 changed, 1 ok, 1 done, 1 skipped, 1 failed in 251ms
+```
+
+`done` is a step that ran and cannot say whether it changed something, such as `exec` without `readOnly`. `-v` adds the steps without a description and the output of every process; `-q` shows only what failed. `--events json` writes the events as JSON lines instead, for another program ([spec/events.md](spec/events.md)).
+
 A scenario can run another scenario like an operation:
 
 ```gdx

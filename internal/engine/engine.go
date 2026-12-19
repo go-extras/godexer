@@ -67,6 +67,9 @@ type Event struct {
 	// step is not repeated. Key is the key if the collection is a map.
 	Index int
 	Key   string
+	// Depth is the number of groups, module invocations and hooks around
+	// the step: 0 for a step of the scenario itself.
+	Depth int
 	// Attempt is the number of the try, starting at 1, or 0 if there was none.
 	Attempt int
 	Wait    time.Duration // Waiting only
@@ -150,6 +153,18 @@ type run struct {
 	*Engine
 	dry       bool // a dry run
 	reporting sync.Mutex
+}
+
+type depthKey struct{}
+
+// deeper marks the steps inside a group, a module or a hook.
+func deeper(ctx context.Context) context.Context {
+	return context.WithValue(ctx, depthKey{}, depthOf(ctx)+1)
+}
+
+func depthOf(ctx context.Context) int {
+	d, _ := ctx.Value(depthKey{}).(int)
+	return d
 }
 
 func (r *run) report(ev *Event) {
@@ -334,7 +349,7 @@ func (r *run) choice(ctx context.Context, s *ir.Choice, env *eval.Env, began fun
 func (r *run) branch(ctx context.Context, s *ir.Choice, env *eval.Env, res *result, began func()) (effects, error) {
 	x, err := eval.Eval(s.X, env)
 	if errors.Is(err, eval.ErrUnknown) {
-		r.unknownStep(&Event{Operation: "match", Span: s.Span, Index: -1}, res)
+		r.unknownStep(&Event{Operation: "match", Span: s.Span, Index: -1, Depth: depthOf(ctx)}, res)
 		began()
 		return res.effects(), nil
 	}

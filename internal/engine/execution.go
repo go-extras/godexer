@@ -60,7 +60,7 @@ func (r *run) execute(ctx context.Context, x *ir.Execution, create func() body, 
 }
 
 func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, ev *Event, began func()) done {
-	ev.Operation, ev.Span = x.Name, x.Span
+	ev.Operation, ev.Span, ev.Depth = x.Name, x.Span, depthOf(ctx)
 	b.describe(ev)
 	s := &execution{run: r, Execution: x, body: b, env: env, event: ev, result: newResult(), began: began}
 	applies, err := s.guard()
@@ -492,7 +492,7 @@ func (s *execution) hooks(ctx context.Context) (effects, error) {
 		}
 		env := eval.NewEnv(s.env)
 		env.Set(s.Final, s.result.value())
-		more, err := s.sequence(forHooks(ctx), steps, env)
+		more, err := s.sequence(deeper(forHooks(ctx)), steps, env)
 		lost := sum.lost
 		sum.add(more)
 		if first != nil {
@@ -676,7 +676,7 @@ func (o *operation) within(err error) error {
 
 func (o *operation) perform(ctx context.Context, _ *eval.Env, res *result) error {
 	if o.op.Module != nil { // gdx.md, section 13.14
-		sum, out, err := o.program(ctx, o.op.Module, o.inner)
+		sum, out, err := o.program(deeper(ctx), o.op.Module, o.inner)
 		res.output = out
 		res.of(sum, err)
 		if err != nil {
@@ -758,6 +758,7 @@ func (g *group) prepare(env *eval.Env) (args map[string]any, err error) {
 }
 
 func (g *group) perform(ctx context.Context, env *eval.Env, res *result) error {
+	ctx = deeper(ctx)
 	inner := eval.NewEnv(env)
 	var sum effects
 	var err error

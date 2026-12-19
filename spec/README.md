@@ -15,6 +15,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [dry-run.md](dry-run.md) | Dry runs: what is performed, unknown values, the prediction of handlers, the report | Normative |
 | [secrets.md](secrets.md) | Sensitive values: levels, sinks, redaction, sources of secrets | Normative |
 | [sessions.md](sessions.md) | Sessions: lifetime, the session types, operations on another machine, lost connections | Normative |
+| [events.md](events.md) | The format of the event stream, version 1 | Normative for a stream of events |
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
 | [contracts/core.yaml](contracts/core.yaml) | Contracts of the core operations and of the interface `host` | Normative in part; the file says where |
 | [contracts/ssh.yaml](contracts/ssh.yaml) | Contract of the session type `ssh` | Normative |
@@ -24,7 +25,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [roadmap.md](roadmap.md) | What is planned and what is left out, with reasons | Not normative |
 | [network.md](network.md), [contracts/http.yaml](contracts/http.yaml) | Network operations and byte streams: a design that is not implemented yet | Proposed, not normative |
 
-Not written yet: the format of the checked plan, the format of events, and the protocol for extensions in a separate process. This document says what they must contain.
+Not written yet: the format of the checked plan, and the protocol for extensions in a separate process. This document says what they must contain.
 
 ## What is normative
 
@@ -137,7 +138,7 @@ Two checkers can produce different plans for one source. What counts is that eve
 
 ## Events
 
-A run reports events. Their format will be specified as JSON, one object for each event. These requirements are fixed now:
+A run reports events. [events.md](events.md) gives them a format: JSON, one object for each event. These requirements hold for every report of events:
 
 - An event belongs to a logical frame and names its position in the source.
 - An iteration of a repeated step is a frame of its own. It carries its index in the order of the collection, starting at 0, and its key if the collection is a map.

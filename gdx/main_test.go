@@ -25,11 +25,11 @@ func TestProgram(t *testing.T) {
 	}{
 		{
 			name: "success", files: gdx.Files{"main.gdx": scenario}, argv: []string{"--name", "Ann"},
-			env: map[string]string{"GDX_SECRET_token": "t"}, stdout: `{"text":"hello Ann"}` + "\n", stderr: "Greeting Ann\n",
+			env: map[string]string{"GDX_SECRET_token": "t"}, stdout: `{"text":"hello Ann"}` + "\n", stderr: "- Greeting Ann ... done\n2 operations, 1 done, 1 skipped in [0-9.]+[mµn]?s\n",
 		},
 		{
 			name: "secret from an option", files: gdx.Files{"main.gdx": scenario}, argv: []string{"--secret-env", "token=TOKEN"},
-			env: map[string]string{"TOKEN": "t"}, stdout: `{"text":"hello world"}` + "\n", stderr: "Greeting world\n",
+			env: map[string]string{"TOKEN": "t"}, stdout: `{"text":"hello world"}` + "\n", stderr: "- Greeting world ... done\n2 operations, 1 done, 1 skipped in [0-9.]+[mµn]?s\n",
 		},
 		{
 			name: "help", files: gdx.Files{"main.gdx": scenario}, argv: []string{"--help"},
@@ -51,13 +51,13 @@ func TestProgram(t *testing.T) {
 		{
 			name: "failure", files: gdx.Files{"main.gdx": scenario}, argv: []string{"--fail"},
 			env: map[string]string{"GDX_SECRET_token": "t"}, code: gdx.ExitFailed,
-			stderr: `(?s)Greeting world\nmain.gdx:12:1: error\[GDX5001\]: asked to fail.*`,
+			stderr: `(?s)- Greeting world ... done\n- fail \(main.gdx:12:1\) ... failed \(GDX5001\)\n2 operations, 1 done, 1 failed in .*\nmain.gdx:12:1: error\[GDX5001\]: asked to fail.*`,
 		},
 		{
 			name: "errors in the files", files: gdx.Files{"main.gdx": "mesage \"a\"\n"}, code: gdx.ExitFailed,
 			stderr: `(?s)main.gdx:1:1: error\[GDX2004\].*`,
 		},
-		{name: "no output", files: gdx.Files{"main.gdx": "sleep 0s\n"}},
+		{name: "no output", files: gdx.Files{"main.gdx": "sleep 0s\n"}, stderr: "1 operation, 1 ok in .*\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

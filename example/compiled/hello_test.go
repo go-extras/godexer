@@ -22,5 +22,5 @@ func TestHello(t *testing.T) {
 	}, gdx.Options{Log: &log})
 	c.Assert(err, qt.IsNil)
 	c.Check(out, qt.DeepEquals, compiled.HelloOutput{Lines: []string{"Hi, Ann!", "Hi, Bob!"}, Count: 2})
-	c.Check(log.String(), qt.Equals, "Greeting Ann\nGreeting Bob\n")
+	c.Check(log.String(), qt.Equals, "- Greeting Ann ... done\n- Greeting Bob ... done\n")
 }
