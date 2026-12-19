@@ -223,6 +223,13 @@ service "nginx":
 
 `package` installs or removes packages with apt, dnf, yum, zypper or apk, `service` starts, stops, restarts or reloads a service with systemd or OpenRC, and `directory` creates a directory and sets its permissions. On a machine that has the state already they report `changed: false`. They need a session with the rights for the change, such as a `sudo` session. [spec/operations.md](spec/operations.md), section 9, lists the exact commands.
 
+A process cannot say what it changed, so `exec` runs every time, unless it names the file that it makes. With `creates` the step is skipped when the path exists, with `removes` when it does not:
+
+```gdx
+exec ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]:
+    creates: "/opt/app/bin/app"
+```
+
 `godexer run --dry-run scenario.gdx` changes nothing and reports what a run would do: the steps a run would perform, a diff of every file that would change, and the steps that depend on a value that only a run gives. Reads are performed, `writefile` compares, and the state operations look without changing. `--exit-code` makes the exit status 4 if a run would do something, and 0 if the machine has the state already. [spec/dry-run.md](spec/dry-run.md) has the rules.
 
 A dry run trusts `readOnly: true`. An `exec` with it runs in a dry run too, so that later steps see its output. Mark only a program that really changes nothing: a dry run on a production machine runs it.

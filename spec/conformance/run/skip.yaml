@@ -1,0 +1,123 @@
+# exec with creates and removes (operations.md, section 3.6)
+cases:
+  - name: creates skips the process if the path exists
+    source: |
+      exec ["tar", "-xzf", "app.tgz", "-C", "/opt/app"] as unpack:
+          creates: "/opt/app/bin/app"
+
+      outputs:
+          status: unpack.status
+          changed: unpack.changed
+          stdout: unpack.stdout ?? "none"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/opt/app/bin/app"}
+        result: {output: {name: "app", path: "/opt/app/bin/app", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 493}}
+    status: success
+    output: {status: "skipped", changed: false, stdout: "none"}
+    calls: []
+  - name: creates runs the process if the path does not exist
+    source: |
+      exec ["tar", "-xzf", "app.tgz", "-C", "/opt/app"] as unpack:
+          creates: "/opt/app/bin/app"
+
+      output: unpack.status
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/opt/app/bin/app"}
+        result: {output: null}
+      - machine: local
+        operation: exec
+        args: {cmd: ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: "success"
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]}
+  - name: removes skips the process if nothing has the path
+    source: |
+      exec ["rm", "/tmp/lock"] as unlock:
+          removes: "/tmp/lock"
+
+          always:
+              message "cleaned"
+
+      output: unlock.status
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/tmp/lock"}
+        result: {output: null}
+    status: success
+    output: "skipped"
+    calls: []
+  - name: removes runs the process if the path exists
+    source: |
+      exec ["rm", "/tmp/lock"]:
+          removes: "/tmp/lock"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/tmp/lock"}
+        result: {output: {name: "lock", path: "/tmp/lock", kind: "file", size: 0, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rm", "/tmp/lock"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["rm", "/tmp/lock"]}
+  - name: check that fails fails the operation before the process
+    source: |
+      exec ["make", "install"] as build:
+          creates: "/root/app"
+          policy:
+              allowFail: true
+
+      outputs:
+          code: build.error.code if build.failed else ""
+          outcome: build.outcome
+          changed: build.changed
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/root/app"}
+        failure: {code: GDX5202}
+    status: success
+    output: {code: "GDX5202", outcome: "notStarted", changed: false}
+    calls: []
+  - name: dry run makes the check and skips the process
+    dryRun: true
+    source: |
+      exec ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]:
+          creates: "/opt/app/bin/app"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/opt/app/bin/app"}
+        result: {output: {name: "app", path: "/opt/app/bin/app", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 493}}
+    status: success
+    calls: []
+  - name: dry run makes the check and plans the process
+    dryRun: true
+    source: |
+      exec ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]:
+          creates: "/opt/app/bin/app"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/opt/app/bin/app"}
+        result: {output: null}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]}
+        state: planned
+        changed: null

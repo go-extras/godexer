@@ -97,6 +97,10 @@ func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, 
 	if s.result.state != "" {
 		ctx = afterLeftOut(ctx)
 	}
+	if s.result.status == skipped { // by creates or removes, like a guard
+		b.end()
+		return done{result: s.result, err: err}
+	}
 	hooks, hookErr := s.hooks(ctx)
 	b.end()
 	lost := sum.lost
@@ -259,14 +263,18 @@ func (s *execution) tries(ctx context.Context) error {
 
 func (s *execution) try(ctx context.Context) error {
 	s.event.Attempt, s.decoding = s.result.attempts, false
-	if s.dry && s.leavesOut() {
-		s.tell(Started)
-		leaveOut(s.command(), s.event.Args, s.result)
-		return s.judgePlanned()
+	if s.dry && s.leavesOut() && s.checked() == nil {
+		return s.planned()
 	}
 	if err := s.body.connect(ctx, s); err != nil {
 		s.result.outcome, s.result.changed = notStarted, new(false)
 		return err
+	}
+	if skip, err := s.check(ctx); err != nil || skip {
+		return err
+	}
+	if s.dry && s.leavesOut() {
+		return s.planned()
 	}
 	s.tell(Started)
 	err := s.body.perform(ctx, s.env, s.result)
@@ -345,6 +353,40 @@ func (s *execution) conclude(env *eval.Env) error {
 	}
 	s.decoding = err != nil
 	return err
+}
+
+// planned leaves out an operation in a dry run.
+func (s *execution) planned() error {
+	s.tell(Started)
+	leaveOut(s.command(), s.event.Args, s.result)
+	return s.judgePlanned()
+}
+
+// checked returns the operation if it checks a path before its process
+// (operations.md, section 3.6), and nil otherwise.
+func (s *execution) checked() *operation {
+	o, _ := s.body.(*operation)
+	if o == nil || !s.Skips || o.unknown || o.session != nil && o.session.unknown {
+		return nil
+	}
+	return o
+}
+
+// check makes the check of creates and removes. A skipped step has no
+// start, as with a guard.
+func (s *execution) check(ctx context.Context) (skip bool, err error) {
+	o := s.checked()
+	if o == nil {
+		return false, nil
+	}
+	if skip, err = o.skips(ctx); err != nil {
+		s.result.outcome, s.result.changed = notStarted, new(false)
+		return false, err
+	}
+	if skip {
+		*s.result = result{status: skipped, outcome: notStarted, changed: new(false), attempts: s.result.attempts, output: rt.Missing}
+	}
+	return skip, nil
 }
 
 // judgePlanned completes the result of an operation that a dry run left
@@ -547,6 +589,28 @@ func (o *operation) prepareModule(env *eval.Env) (map[string]any, error) {
 	}
 	params, _ := o.inner.Get(o.op.Module.Params).(map[string]any)
 	return params, nil
+}
+
+// skips makes the check of the arguments creates and removes of exec, and
+// tells whether the process is skipped (operations.md, section 3.6).
+func (o *operation) skips(ctx context.Context) (bool, error) {
+	for _, name := range []string{"creates", "removes"} {
+		path, ok := o.args[name].(string)
+		if !ok {
+			continue
+		}
+		_, found, err := o.machine.Stat(ctx, path)
+		if known, ok := errors.AsType[*host.Error](err); ok {
+			return false, failure(o.op.Span, known.Code, known.Error())
+		}
+		if err != nil {
+			return false, o.stopped(ctx, err)
+		}
+		if found == (name == "creates") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // evaluate computes the arguments. In a dry run an argument can be unknown

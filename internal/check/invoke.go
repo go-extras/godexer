@@ -47,6 +47,9 @@ func (op *operation) check(c *checker) ir.Step {
 		} else {
 			out.Args = c.arguments(x, cmd)
 			out.Mask = ir.MaskOf(out.Args)
+			out.Skips = slices.ContainsFunc(out.Args.Fields, func(f *ir.Field) bool {
+				return cmd.Name == "exec" && (f.Name == "creates" || f.Name == "removes")
+			})
 			c.using(x, out)
 			one = c.result(x, cmd, out)
 		}
