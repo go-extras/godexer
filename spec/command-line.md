@@ -15,6 +15,20 @@ program [arguments of the scenario]
 
 Everything after the path of the scenario belongs to the scenario. A compiled program accepts the same arguments that the executor accepts after the path.
 
+## The project
+
+The root of the project limits what a scenario can import and read (gdx.md, section 13.2). A command-line tool finds it by the first rule that applies:
+
+1. `--project-root=dir` names it.
+2. It is the nearest directory, from the directory of the entry file upward, that holds a file with the name `godexer.yaml`.
+3. It is the directory of the entry file.
+
+The entry file must lie inside the root.
+
+A scenario that imports files from a directory above its own therefore needs a `godexer.yaml` in a directory that contains them all, or the option. The working directory plays no part: the same command line finds the same root from every directory.
+
+The name of a file is its path from the root. Conformance cases and events use the name. In a diagnostic for a person, a tool can show the path as it is seen from the working directory instead, so that an editor can open it.
+
 ## Options
 
 Every parameter of the entry scenario is an option. Its name is `--` and the name of the parameter exactly as it is declared, with the same upper and lower case. No other spelling is accepted: the parameter `configDir` is `--configDir`.

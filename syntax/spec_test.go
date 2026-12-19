@@ -27,7 +27,7 @@ func TestSpecExamples(t *testing.T) {
 		t.Fatalf("found only %d examples", len(examples))
 	}
 	for _, e := range examples {
-		f, diags := syntax.Parse("spec", e.Src)
+		f, diags := syntax.Parse("main.gdx", e.Src)
 		if want, ok := invalidExamples[e.Src]; ok {
 			if len(diags) == 0 || !strings.Contains(diags.Error(), want) {
 				t.Errorf("line %d: got %v, want an error with %q", e.Line, diags, want)
@@ -39,10 +39,10 @@ func TestSpecExamples(t *testing.T) {
 			continue
 		}
 		if len(syntax.ParseProperties(e.Src)) == 0 || eachLine(e.Src, func(s string) diag.List {
-			_, d := syntax.ParseExpr("spec", s, diag.Pos{})
+			_, d := syntax.ParseExpr("main.gdx", s, diag.Pos{})
 			return d
 		}) || eachLine(e.Src, func(s string) diag.List {
-			_, d := syntax.ParseType("spec", s, diag.Pos{})
+			_, d := syntax.ParseType("main.gdx", s, diag.Pos{})
 			return d
 		}) {
 			continue

@@ -1,0 +1,592 @@
+# Scenarios in several files (gdx.md, section 13).
+cases:
+  - name: module that does not exist
+    files:
+      main.gdx: |
+        import "./nope.gdx" as nope
+
+        nope
+    error: {code: GDX2101, at: "1:8"}
+  - name: path that is not relative
+    files:
+      main.gdx: |
+        import "lib/x.gdx" as x
+
+        x
+      lib/x.gdx: |
+        message "x"
+    error: {code: GDX2106, at: "1:8"}
+  - name: path that leaves the root
+    files:
+      main.gdx: |
+        import "../x.gdx" as x
+
+        x
+    error: {code: GDX2106, at: "1:8"}
+  - name: cycle of imports
+    files:
+      main.gdx: |
+        import "./a.gdx" as a
+
+        a
+      a.gdx: |
+        import "./main.gdx" as main
+
+        message "a"
+    error: {code: GDX2008, at: "1:8", file: "a.gdx"}
+  - name: module that includes itself
+    files:
+      main.gdx: |
+        message "x"
+
+        include "./main.gdx"
+    error: {code: GDX2008, at: "3:9"}
+  - name: error inside a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib
+      lib.gdx: |
+        values:
+            a: 1 + "x"
+
+        message "x"
+    error: {code: GDX2306, at: "2:10", file: "lib.gdx"}
+  - name: unknown argument of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            name: "a"
+            nam: "b"
+      lib.gdx: |
+        param name: string
+
+        message name
+    error: {code: GDX2202, at: "5:5"}
+  - name: required argument of a module not bound
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib
+      lib.gdx: |
+        param name: string
+
+        message name
+    error: {code: GDX2203, at: "3:1"}
+  - name: positional argument without a primary parameter
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib "a"
+      lib.gdx: |
+        param name: string = "x"
+
+        message name
+    error: {code: GDX2201, at: "3:5"}
+  - name: primary argument and its name
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib "a":
+            name: "b"
+      lib.gdx: |
+        primary param name: string
+
+        message name
+    error: {code: GDX2204, at: "4:5"}
+  - name: module without a scenario
+    files:
+      main.gdx: |
+        import "./types.gdx" as types
+
+        types
+      types.gdx: |
+        type Server:
+            name: string
+    error: {code: GDX2103, at: "3:1"}
+  - name: types of two modules with one structure
+    files:
+      main.gdx: |
+        import "./show.gdx" as show
+
+        type Local:
+            name: string
+
+        values:
+            a: Local
+                name: "x"
+
+        show:
+            server: a
+      show.gdx: |
+        import "./types.gdx" as types
+
+        param server: types.Server
+
+        message server.name
+      types.gdx: |
+        type Server:
+            name: string
+    ok: true
+  - name: type that a module does not export
+    files:
+      main.gdx: |
+        import "./types.gdx" as types
+
+        param s: types.Nope
+      types.gdx: |
+        type Server:
+            name: string
+    error: {code: GDX2005, at: "3:16"}
+  - name: result of a module has no process fields
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib "a" as r
+
+        values:
+            c: r.exitCode
+      lib.gdx: |
+        primary param name: string
+
+        message name
+    error: {code: GDX2002, at: "6:10"}
+  - name: forwarded field that can be missing
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param name: string = "x"
+
+        lib:
+            forward args
+      lib.gdx: |
+        param name: string
+
+        message name
+    error: {code: GDX2303, at: "6:13"}
+  - name: name in only that the module does not declare
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param name: string
+        param extra: int = 1
+
+        lib:
+            forward params only [name, extra]
+      lib.gdx: |
+        param name: string
+
+        message name
+    error: {code: GDX2202, at: "7:32"}
+  - name: generated type name declared
+    files:
+      main.gdx: |
+        type Args:
+            a: int
+
+        message "x"
+    error: {code: GDX2006, at: "1:6"}
+  - name: parameter with the name of a structural property
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            description: "x"
+      lib.gdx: |
+        param description: string
+
+        message description
+    error: {code: GDX2203, at: "3:1"}
+  - name: parameter with the name of a structural property through args
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            args:
+                description: "x"
+      lib.gdx: |
+        param description: string
+
+        message description
+    ok: true
+  - name: alias of a module as a value
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        message lib
+      lib.gdx: |
+        param name: string
+
+        message name
+    error: {code: GDX2009, at: "3:9"}
+  - name: generated type as a value
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        values:
+            a: lib.Args
+      lib.gdx: |
+        param name: string
+
+        message name
+    error: {code: GDX2009, at: "4:8"}
+  - name: parameter of the type of its own arguments
+    files:
+      main.gdx: |
+        param a: Args
+
+        message "x"
+    error: {code: GDX2008, at: "1:7"}
+  - name: Output inside its own module
+    files:
+      main.gdx: |
+        param text: string
+
+        output: json.decode[Output](text)
+    error: {code: GDX2009, at: "3:21"}
+  - name: Args inside its own module
+    files:
+      main.gdx: |
+        param name: string
+        param text: string
+
+        output: json.decode[Args](text).name ?? name
+    ok: true
+  - name: module does not see the names of its caller
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        values:
+            text: "x"
+
+        lib
+      lib.gdx: |
+        message text
+    error: {code: GDX2001, at: "1:9", file: "lib.gdx"}
+  - name: empty part in a path
+    files:
+      main.gdx: |
+        import "./a//b.gdx" as b
+
+        b
+      a/b.gdx: |
+        message "b"
+    error: {code: GDX2106, at: "1:8"}
+  - name: path that leaves the root and comes back
+    files:
+      main.gdx: |
+        import "../x/lib.gdx" as lib
+
+        lib "a"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    error: {code: GDX2106, at: "1:8"}
+  - name: one file under two names of its path
+    files:
+      main.gdx: |
+        import "./lib.gdx" as a
+        import "./sub/../lib.gdx" as b
+
+        a "x"
+
+        b "y"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    ok: true
+  - name: syntax error in a module hides errors of the check
+    files:
+      main.gdx: |
+        import "./z.gdx" as z
+
+        values:
+            a: 1 + "x"
+
+        z
+      z.gdx: |
+        param
+    error: {code: GDX1101, at: "1:6", file: "z.gdx"}
+  - name: alias with the name of an operation
+    files:
+      main.gdx: |
+        import "./lib.gdx" as exec
+
+        exec "a"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    error: {code: GDX2006, at: "1:23"}
+  - name: two aliases with one name
+    files:
+      main.gdx: |
+        import "./lib.gdx" as a
+        import "./lib.gdx" as a
+
+        a "x"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    error: {code: GDX2006, at: "2:23"}
+  - name: alias and parameter with one name
+    files:
+      main.gdx: |
+        import "./lib.gdx" as a
+
+        param a: int
+
+        message "x"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    error: {code: GDX2006, at: "3:7"}
+  - name: alias that is not used
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        message "x"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    ok: true
+  - name: operation of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib.run "a"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    error: {code: GDX2004, at: "3:5"}
+  - name: include of a name that is no module
+    files:
+      main.gdx: |
+        include message:
+            text: "x"
+    error: {code: GDX2004, at: "1:9"}
+  - name: include of a path that does not exist
+    files:
+      main.gdx: |
+        include "./nope.gdx":
+            a: 1
+    error: {code: GDX2101, at: "1:9"}
+  - name: include of a module without a scenario
+    files:
+      main.gdx: |
+        import "./types.gdx" as types
+
+        include types
+      types.gdx: |
+        type Server:
+            name: string
+
+        type Page[T]:
+            items: list[T]
+    error: {code: GDX2103, at: "3:9"}
+  - name: generic type of a module
+    files:
+      main.gdx: |
+        import "./types.gdx" as types
+
+        values:
+            page: types.Page[types.Server]
+                items: ["a", "b"]
+
+        message "x"
+      types.gdx: |
+        type Server:
+            name: string
+
+        type Page[T]:
+            items: list[T]
+    error: {code: GDX2301, at: "5:17"}
+  - name: type arguments of a type of a module
+    files:
+      main.gdx: |
+        import "./types.gdx" as types
+
+        param page: types.Page
+
+        message "x"
+      types.gdx: |
+        type Server:
+            name: string
+
+        type Page[T]:
+            items: list[T]
+    error: {code: GDX2305, at: "3:13"}
+  - name: type through two modules
+    files:
+      main.gdx: |
+        import "./b.gdx" as b
+
+        param s: b.types.Server
+
+        message "x"
+      b.gdx: |
+        import "./types.gdx" as types
+
+        param s: types.Server
+
+        message s.name
+      types.gdx: |
+        type Server:
+            name: string
+
+        type Page[T]:
+            items: list[T]
+    error: {code: GDX2005, at: "3:12"}
+  - name: output type of a module without an output
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param a: lib.Output
+
+        message "x"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    error: {code: GDX2005, at: "3:14"}
+  - name: output type of a module
+    files:
+      main.gdx: |
+        import "./v.gdx" as v
+
+        param a: v.Output
+
+        message "$(a.major)"
+      v.gdx: |
+        outputs:
+            major: 1
+    ok: true
+  - name: parameters of a module embedded
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        params:
+            embed lib.Params
+            extra: string
+
+        lib:
+            forward params
+
+        message "$extra $name $n"
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    ok: true
+  - name: arguments of a module embedded
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        params:
+            embed lib.Args
+
+        message name
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    error: {code: GDX2301, at: "4:11"}
+  - name: parameter that an embedded one has already
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        params:
+            embed lib.Params
+            n: int
+
+        message name
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    error: {code: GDX2006, at: "5:5"}
+  - name: type and parameter that contain each other
+    files:
+      main.gdx: |
+        type T:
+            all: Args
+
+        param a: T?
+
+        message "x"
+    error: {code: GDX2008, at: "1:6"}
+  - name: result of a module with an error
+    files:
+      main.gdx: |
+        import "./z.gdx" as z
+
+        z as r
+
+        message r.output.name
+      z.gdx: |
+        output: 1 + "x"
+    error: {code: GDX2306, at: "1:11", file: "z.gdx"}
+  - name: broken module has no contract
+    files:
+      main.gdx: |
+        import "./z.gdx" as z
+
+        z:
+            nope: 1
+      z.gdx: |
+        param a: int
+
+        message b
+    error: {code: GDX2001, at: "3:9", file: "z.gdx"}
+  - name: missing source of a forward
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param name: string
+
+        lib:
+            forward args
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    ok: true

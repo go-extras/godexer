@@ -12,18 +12,22 @@ import (
 )
 
 // Help prints what the declarations of a scenario say. command is the text
-// that starts the scenario, and source is the text of its file.
-func Help(w io.Writer, p *ir.Program, command, source string) {
+// that starts the scenario, and source returns the text of a file by its
+// name.
+func Help(w io.Writer, p *ir.Program, command string, source func(name string) string) {
 	var primary *ir.Param
+	// The plan has the parameters in the order of their evaluation, and
+	// help in the order of their declaration.
+	inputs := make([]*ir.Param, len(p.Inputs))
 	for _, in := range p.Inputs {
+		inputs[slices.Index(p.Params.Type.FieldNames(), in.Var.Name)] = in
 		if in.Primary {
 			primary = in
 		}
 	}
-	// The plan has the parameters in the order of their evaluation.
-	inputs := slices.SortedFunc(slices.Values(p.Inputs), func(a, b *ir.Param) int {
-		return a.Var.Span.Start.Offset - b.Var.Span.Start.Offset
-	})
+	if p.Doc != "" {
+		fmt.Fprintf(w, "%s\n\n", strings.TrimSpace(p.Doc))
+	}
 	usage := "Usage:\n  " + command + " [options]"
 	if primary != nil {
 		form := primary.Var.Name
@@ -59,13 +63,14 @@ func Help(w io.Writer, p *ir.Program, command, source string) {
 // lineBreak is a line break between the parts of an expression.
 var lineBreak = regexp.MustCompile(`\s*\n\s*`)
 
-func describe(w io.Writer, name string, in *ir.Param, source string) {
+func describe(w io.Writer, name string, in *ir.Param, source func(string) string) {
 	notes := []string{in.Var.Type.String()}
 	if in.Default == nil {
 		notes = append(notes, "required")
 	} else {
 		at := in.Default.Base().Span
-		notes = append(notes, "default "+lineBreak.ReplaceAllString(source[at.Start.Offset:at.End.Offset], " "))
+		text := source(at.File)[at.Start.Offset:at.End.Offset]
+		notes = append(notes, "default "+lineBreak.ReplaceAllString(text, " "))
 	}
 	if fileOnly(in) {
 		notes = append(notes, "only with --"+argsFile)

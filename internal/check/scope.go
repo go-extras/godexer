@@ -31,6 +31,7 @@ type binding struct {
 	resolve func() // nil when done
 	later   bool   // declared by a step that has not run yet
 	cyclic  bool   // part of a cycle that was reported
+	alias   bool   // of a module; it has no value
 
 	optional bool       // a parameter with a default
 	all      []*binding // the parameters, for "params"

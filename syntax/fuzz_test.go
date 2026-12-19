@@ -13,7 +13,7 @@ func FuzzFormat(f *testing.F) {
 		f.Add(e.Src)
 	}
 	f.Fuzz(func(t *testing.T, src string) {
-		tree, diags := syntax.Parse("spec", src)
+		tree, diags := syntax.Parse("main.gdx", src)
 		if len(diags) == 0 {
 			checkFormat(t, src, tree)
 		}

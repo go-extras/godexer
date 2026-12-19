@@ -1,0 +1,445 @@
+# Scenarios in several files (gdx.md, section 13).
+cases:
+  - name: defaults of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib "/opt":
+            description: "Cleaning"
+      lib.gdx: |
+        primary param dir: string
+        param keep: int = 5
+
+        message "$dir $keep"
+    world: []
+    status: success
+    calls:
+      - module: lib.gdx
+        args: {dir: "/opt", keep: 5}
+        description: "Cleaning"
+      - operation: message
+        args: {text: "/opt 5"}
+        file: lib.gdx
+  - name: forwarding arguments and parameters
+    files:
+      main.gdx: |
+        import "./child.gdx" as child
+
+        param release: string
+        param timeout: duration = 2m
+
+        child release as a
+
+        child as b:
+            forward args
+
+        child as c:
+            forward params
+
+        child as d:
+            forward params
+            timeout: 5m
+
+        outputs:
+            a: a.output
+            b: b.output
+            c: c.output
+            d: d.output
+      child.gdx: |
+        primary param release: string
+        param timeout: duration = 30s
+
+        output: timeout
+    args: {release: "1.0"}
+    world: []
+    status: success
+    output: {a: {"$duration": "30s"}, b: {"$duration": "30s"}, c: {"$duration": "2m"}, d: {"$duration": "5m"}}
+    calls:
+      - module: child.gdx
+        args: {release: "1.0", timeout: {"$duration": "30s"}}
+      - module: child.gdx
+        args: {release: "1.0", timeout: {"$duration": "30s"}}
+      - module: child.gdx
+        args: {release: "1.0", timeout: {"$duration": "2m"}}
+      - module: child.gdx
+        args: {release: "1.0", timeout: {"$duration": "5m"}}
+  - name: output of a module and of its invocation
+    files:
+      main.gdx: |
+        import "./version.gdx" as version
+
+        version as current:
+            output: len(result.output)
+
+        output: current.output
+      version.gdx: |
+        exec ["git", "rev-parse", "HEAD"] as git
+
+        output: trim(git.stdout)
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["git", "rev-parse", "HEAD"]}
+        result: {exitCode: 0, stdout: "abc123\n", stderr: ""}
+    status: success
+    output: 6
+    calls:
+      - module: version.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["git", "rev-parse", "HEAD"]}
+        file: version.gdx
+  - name: invocation with a false guard
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param run: bool
+
+        lib "/opt" as r:
+            when: run
+
+        outputs:
+            status: r.status
+            outcome: r.outcome
+            changed: r.changed
+      lib.gdx: |
+        primary param dir: string
+        param keep: int = 5
+
+        message "$dir $keep"
+    args: {run: false}
+    world: []
+    status: success
+    output: {status: "skipped", outcome: "notStarted", changed: false}
+    calls: []
+  - name: failure inside a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        message "before"
+
+        lib
+
+        message "after"
+      lib.gdx: |
+        message "start"
+
+        exec ["false"]
+
+        message "never"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["false"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "3:1", file: "lib.gdx", frames: ["main.gdx:5:1"]}
+    calls:
+      - operation: message
+        args: {text: "before"}
+      - module: lib.gdx
+        args: {}
+      - operation: message
+        args: {text: "start"}
+        file: lib.gdx
+      - machine: local
+        operation: exec
+        args: {cmd: ["false"]}
+        file: lib.gdx
+  - name: fail in a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            user: "deploy"
+      lib.gdx: |
+        param user: string
+
+        fail "This module must run as root":
+            when: user != "root"
+    world: []
+    status: failed
+    error: {code: GDX5001, at: "3:1", file: "lib.gdx", frames: ["main.gdx:3:1"], message: "This module must run as root"}
+    calls:
+      - module: lib.gdx
+        args: {user: "deploy"}
+      - operation: fail
+        args: {text: "This module must run as root"}
+        file: lib.gdx
+  - name: default that cannot be evaluated
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib
+      lib.gdx: |
+        param text: string = "x"
+        param n: int = parse[int](text)
+
+        message "n"
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "2:16", file: "lib.gdx", frames: ["main.gdx:3:1"]}
+    calls: []
+  - name: argument of a module that cannot be evaluated
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param text: string
+
+        lib:
+            n: parse[int](text)
+      lib.gdx: |
+        param n: int
+
+        message "n"
+    args: {text: "x"}
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "6:8"}
+    calls: []
+  - name: changed of a module
+    files:
+      main.gdx: |
+        import "./a.gdx" as a
+        import "./b.gdx" as b
+        import "./c.gdx" as c
+
+        a as x
+
+        b as y
+
+        c as z
+
+        outputs:
+            a: x.changed
+            b: y.changed
+            c: z.changed
+      a.gdx: |
+        message "a"
+      b.gdx: |
+        exec ["probe"]:
+            readOnly: true
+
+        exec ["tool"]
+      c.gdx: |
+        exec ["tool"]
+
+        writefile "/etc/motd":
+            content: "hi\n"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["probe"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/motd"}
+        result: {changed: true}
+    status: success
+    output: {a: false, b: null, c: true}
+    calls:
+      - module: a.gdx
+        args: {}
+      - operation: message
+        args: {text: "a"}
+        file: a.gdx
+      - module: b.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["probe"]}
+        file: b.gdx
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool"]}
+        file: b.gdx
+      - module: c.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool"]}
+        file: c.gdx
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/motd"}
+        file: c.gdx
+  - name: module whose only operation did not start
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as r:
+            output: 1
+      lib.gdx: |
+        exec ["nope"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nope"]}
+        failure: {code: "GDX5102"}
+    status: failed
+    error: {code: GDX5102, at: "1:1", file: "lib.gdx", frames: ["main.gdx:3:1"]}
+    calls:
+      - module: lib.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["nope"]}
+        file: lib.gdx
+  - name: module inside a module
+    files:
+      main.gdx: |
+        import "./lib/outer.gdx" as outer
+
+        outer
+      lib/outer.gdx: |
+        import "./inner.gdx" as inner
+
+        inner
+      lib/inner.gdx: |
+        exec ["false"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["false"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "1:1", file: "lib/inner.gdx", frames: ["lib/outer.gdx:3:1", "main.gdx:3:1"]}
+    calls:
+      - module: lib/outer.gdx
+        args: {}
+      - module: lib/inner.gdx
+        args: {}
+        file: lib/outer.gdx
+      - machine: local
+        operation: exec
+        args: {cmd: ["false"]}
+        file: lib/inner.gdx
+  - name: defaults of embedded parameters
+    files:
+      main.gdx: |
+        import "./db.gdx" as db
+
+        params:
+            embed db.Params
+            host: string = "main"
+
+        output: params
+      db.gdx: |
+        param url: string = "http://$server:$port"
+        param port: int = 80 if args.server is missing else 8080
+        param server: string = "db"
+
+        message url
+    args: {server: "x"}
+    world: []
+    status: success
+    output: {url: "http://x:8080", port: 8080, server: "x", host: "main"}
+    calls: []
+  - name: include of a path
+    files:
+      main.gdx: |
+        include "./lib/x.gdx" as x:
+            n: 2
+
+        output: x.output
+      lib/x.gdx: |
+        param n: int
+
+        output: n * 2
+    world: []
+    status: success
+    output: 4
+    calls:
+      - module: lib/x.gdx
+        args: {"n": 2}
+  - name: guard that cannot be evaluated
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param n: int
+
+        lib "a":
+            when: 1 / n > 1
+      lib.gdx: |
+        primary param name: string
+        param n: int = 1
+
+        message "$name $n"
+    args: {"n": 0}
+    world: []
+    status: failed
+    error: {code: GDX4002, at: "6:13"}
+    calls: []
+  - name: output of a module that cannot be evaluated
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib:
+            n: 0
+      lib.gdx: |
+        param n: int
+
+        message "a"
+
+        output: 1 / n
+    world: []
+    status: failed
+    error: {code: GDX4002, at: "5:11", file: "lib.gdx", frames: ["main.gdx:3:1"]}
+    calls:
+      - module: lib.gdx
+        args: {"n": 0}
+      - operation: message
+        args: {text: "a"}
+        file: lib.gdx
+  - name: output of an invocation that cannot be evaluated
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as r:
+            output: 1 / result.output
+      lib.gdx: |
+        output: 0
+    world: []
+    status: failed
+    error: {code: GDX4002, at: "4:15"}
+    calls:
+      - module: lib.gdx
+        args: {}
+  - name: module that is skipped inside
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib as r
+
+        outputs:
+            status: r.status
+            changed: r.changed
+      lib.gdx: |
+        exec ["tool"]:
+            when: false
+    world: []
+    status: success
+    output: {status: "success", changed: false}
+    calls:
+      - module: lib.gdx
+        args: {}

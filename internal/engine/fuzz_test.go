@@ -3,8 +3,10 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +20,6 @@ import (
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
 	"github.com/go-extras/godexer/internal/types"
-	"github.com/go-extras/godexer/syntax"
 )
 
 var word = regexp.MustCompile(`"[^"\n]*"|'[^'\n]*'|[A-Za-z0-9_.]+|[^\sA-Za-z0-9_]+|\s+`)
@@ -27,16 +28,25 @@ var word = regexp.MustCompile(`"[^"\n]*"|'[^'\n]*'|[A-Za-z0-9_.]+|[^\sA-Za-z0-9_
 // other words, and checks that the evaluation of an accepted program gives
 // values of the types that the checker found.
 func FuzzSoundness(f *testing.F) {
-	sources := append(conformance.Sources(f, "../../spec", "check"), conformance.Sources(f, "../../spec", "evaluate")...)
-	sources = append(sources, conformance.Sources(f, "../../spec", "run")...)
+	var programs []conformance.Program
+	for _, stage := range []string{"check", "evaluate", "run"} {
+		programs = append(programs, conformance.Programs(f, "../../spec", stage)...)
+	}
 	var pool []string
-	for i, src := range sources {
-		pool = append(pool, word.FindAllString(src, -1)...)
+	for i, p := range programs {
+		for _, name := range files(p) {
+			text, _ := p.Read(name)
+			pool = append(pool, word.FindAllString(text, -1)...)
+		}
 		f.Add(uint64(i), uint64(i))
 	}
 	f.Fuzz(func(t *testing.T, which, seed uint64) {
 		r := rand.New(rand.NewPCG(which, seed)) //nolint:gosec // the test has to be repeatable
-		words := word.FindAllString(sources[which%uint64(len(sources))], -1)
+		source := programs[which%uint64(len(programs))]
+		names := files(source)
+		changed := names[r.IntN(len(names))]
+		text, _ := source.Read(changed)
+		words := word.FindAllString(text, -1)
 		for range r.IntN(4) {
 			i := r.IntN(len(words))
 			if strings.TrimSpace(words[i]) != "" {
@@ -46,21 +56,31 @@ func FuzzSoundness(f *testing.F) {
 		src := strings.Join(words, "")
 		defer func() {
 			if v := recover(); v != nil || t.Failed() {
-				t.Fatalf("%v\nin the source\n%s", v, src)
+				t.Fatalf("%v\nin %s\n%s", v, changed, src)
 			}
 		}()
-		tree, diags := syntax.Parse("main.gdx", src)
-		if len(diags) > 0 {
-			return
-		}
-		p, diags := check.Check(tree)
+		p, diags := check.Check(conformance.Entry, func(name string) (string, error) {
+			if name == changed {
+				return src, nil
+			}
+			return source.Read(name)
+		})
 		if len(diags) == 0 {
-			evaluate(t, p, r)
+			exercise(t, p, r)
 		}
 	})
 }
 
-func evaluate(t *testing.T, p *ir.Program, r *rand.Rand) {
+// files returns the names of the files of a case in a fixed order.
+func files(p conformance.Program) []string {
+	if len(p.Files) == 0 {
+		return []string{conformance.Entry}
+	}
+	return slices.Sorted(maps.Keys(p.Files))
+}
+
+// exercise runs a program and checks the types of its values.
+func exercise(t *testing.T, p *ir.Program, r *rand.Rand) {
 	args := make(map[string]any)
 	for _, in := range p.Inputs {
 		if in.Default == nil || r.IntN(2) == 0 {
@@ -76,11 +96,6 @@ func evaluate(t *testing.T, p *ir.Program, r *rand.Rand) {
 	}
 	e := &engine.Engine{Host: random{r}, Sleep: func(context.Context, time.Duration) error { return nil }}
 	for _, s := range p.Steps {
-		if op, ok := s.(*ir.Op); ok && op.When != nil {
-			if _, err := eval.Eval(op.When, env); !expected(t, err) {
-				return // without a result
-			}
-		}
 		if _, err := e.Run(t.Context(), &ir.Program{Steps: []ir.Step{s}}, env); !expected(t, err) {
 			if op, ok := s.(*ir.Op); ok && op.Var != nil {
 				sound(t, op.Var.Name, env.Get(op.Var), op.Var.Type)

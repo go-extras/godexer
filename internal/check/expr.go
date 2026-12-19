@@ -51,9 +51,7 @@ func (c *checker) expr(x syntax.Expr) ir.Expr {
 	case *syntax.List:
 		return c.list(x, x.Elems)
 	case *syntax.Paren:
-		v := c.expr(x.X)
-		v.Base().Type = types.Settle(v.Base().Type)
-		return v
+		return c.expr(x.X)
 	case *syntax.Unary:
 		return c.unary(x)
 	case *syntax.Binary:
@@ -88,6 +86,10 @@ func (c *checker) ident(x *syntax.Ident) ir.Expr {
 	}
 	if b == nil {
 		c.reportf(diag.UnknownName, x.Range, "unknown name %q%s", x.Name, suggest(x.Name, c.scope.visible()))
+		return c.invalid(x)
+	}
+	if b.alias {
+		c.reportf(diag.NotVisible, x.Range, "%q is a module and has no value", x.Name)
 		return c.invalid(x)
 	}
 	return c.ref(x, b)
@@ -174,8 +176,19 @@ func (c *checker) scalar(x ir.Expr) bool {
 	return c.filled(x)
 }
 
+// unparen returns what stands inside parentheses.
+func unparen(x syntax.Expr) syntax.Expr {
+	for {
+		p, ok := x.(*syntax.Paren)
+		if !ok {
+			return x
+		}
+		x = p.X
+	}
+}
+
 func (c *checker) unary(x *syntax.Unary) ir.Expr {
-	if lit, ok := x.X.(*syntax.Lit); ok && x.Op == "-" && litKinds[lit.Kind] != types.Null && lit.Kind != syntax.BoolLit {
+	if lit, ok := unparen(x.X).(*syntax.Lit); ok && x.Op == "-" && litKinds[lit.Kind] != types.Null && lit.Kind != syntax.BoolLit {
 		out := c.lit(&syntax.Lit{Range: x.Range, Kind: lit.Kind, Text: lit.Text}, "-"+lit.Text)
 		if isInvalid(out) { // the position is that of the literal, without the sign
 			c.diags[len(c.diags)-1].Span = c.span(lit.Range)

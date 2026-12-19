@@ -43,7 +43,7 @@ func SpecExamples(t testing.TB) []Example {
 func ParseProperties(src string) diag.List {
 	var last diag.List
 	for _, head := range []string{"x:\n", "group \"g\":\n", "include \"g\":\n", "embed \"g\":\n", "slot s:\n", "template t:\n", "handler h:\n"} {
-		if _, last = Parse("spec", head+indent(src)); len(last) == 0 {
+		if _, last = Parse("main.gdx", head+indent(src)); len(last) == 0 {
 			return nil
 		}
 	}

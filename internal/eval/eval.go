@@ -44,13 +44,18 @@ func Eval(x ir.Expr, env *Env) (any, error) {
 	if fault, ok := errors.AsType[*rt.Fault](err); ok {
 		at := x.Base().Span
 		at.Start = x.Base().At
-		return nil, &Error{diag.Diagnostic{Span: at, Code: fault.Code, Message: fault.Error()}}
+		return nil, &Error{Diagnostic: diag.Diagnostic{Span: at, Code: fault.Code, Message: fault.Error()}}
 	}
 	return v, err
 }
 
 // Error is an error of an evaluation.
-type Error struct{ diag.Diagnostic }
+type Error struct {
+	diag.Diagnostic
+	// Frames has the invocations that led to the error, from the innermost
+	// to the one in the entry file.
+	Frames []diag.Span
+}
 
 func (e *Error) Error() string { return e.String() }
 

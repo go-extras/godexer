@@ -19,6 +19,7 @@ type Node interface{ Position() Range }
 // File is a module: definitions, an executable scenario, or both.
 type File struct {
 	Name       string
+	Doc        string // the description of the module
 	Imports    []*Import
 	Extensions []*Extension
 	Decls      []Decl

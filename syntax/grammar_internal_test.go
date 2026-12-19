@@ -312,7 +312,7 @@ func TestGrammarMatchesParser(t *testing.T) {
 	rules := grammar(t)
 	checked, mutants := 0, 0
 	for _, e := range SpecExamples(t) {
-		_, toks, diags := parse("spec", e.Src)
+		_, toks, diags := parse("main.gdx", e.Src)
 		if len(diags) > 0 {
 			continue
 		}
@@ -365,7 +365,7 @@ func mutate(toks []*token) [][]*token {
 
 func compareWithGrammar(t *testing.T, rules map[string]*rule, toks []*token) {
 	t.Helper()
-	p := newParser("spec", toks)
+	p := newParser("main.gdx", toks)
 	p.file()
 	text := func() string {
 		var b strings.Builder

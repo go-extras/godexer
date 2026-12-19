@@ -118,7 +118,18 @@ godexer run hello.gdx /tmp --name=Ann
 
 Every parameter is an option after the path of the scenario. The output of the scenario goes to standard output as JSON; messages and progress go to standard error. The exit code is 1 if the scenario failed, 2 for invalid arguments, and 3 for errors in the scenario ([spec/command-line.md](spec/command-line.md)).
 
-What runs today: parameters, types, values and functions, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail` on the local machine, one after another. Other parts of the language are reported as not supported yet (`GDX2104`).
+A scenario can run another scenario like an operation:
+
+```gdx
+import "./lib/retention.gdx" as retention
+
+retention "/opt/releases":
+    keep: 3
+```
+
+The nearest directory above the scenario with a file `godexer.yaml` is the root of the project, and imports cannot leave it. Without such a file, the root is the directory of the scenario. `--project-root` names another one.
+
+What runs today: parameters, types, values and functions, modules, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail` on the local machine, one after another. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ## CLI logging
 - `godexer run --log-level <trace|debug|info|warn|warning|error> scenario.yaml` selects the runtime log threshold.

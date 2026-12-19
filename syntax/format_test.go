@@ -51,12 +51,12 @@ func dumpValue(b *strings.Builder, v reflect.Value, depth int) {
 // that the result is stable.
 func checkFormat(t *testing.T, src string, f *syntax.File) {
 	t.Helper()
-	out, diags := syntax.Format("spec", src)
+	out, diags := syntax.Format("main.gdx", src)
 	if len(diags) > 0 {
 		t.Errorf("format: %v\n%s", diags, src)
 		return
 	}
-	f2, diags := syntax.Parse("spec", out)
+	f2, diags := syntax.Parse("main.gdx", out)
 	if len(diags) > 0 {
 		t.Errorf("the formatted text does not parse: %v\n--- source\n%s\n--- formatted\n%s", diags, src, out)
 		return
@@ -64,7 +64,7 @@ func checkFormat(t *testing.T, src string, f *syntax.File) {
 	if a, b := dump(f), dump(f2); a != b {
 		t.Errorf("formatting changed the meaning\n--- source\n%s\n--- formatted\n%s\n--- before\n%s\n--- after\n%s", src, out, a, b)
 	}
-	if again, _ := syntax.Format("spec", out); again != out {
+	if again, _ := syntax.Format("main.gdx", out); again != out {
 		t.Errorf("formatting is not stable\n--- first\n%s\n--- second\n%s", out, again)
 	}
 }

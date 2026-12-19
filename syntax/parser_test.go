@@ -226,7 +226,7 @@ values:
         else: match machine
             "x86_64": x.match
 `
-	f, diags := syntax.Parse("spec", src)
+	f, diags := syntax.Parse("main.gdx", src)
 	if len(diags) > 0 {
 		t.Fatal(diags)
 	}
@@ -292,7 +292,7 @@ func BenchmarkPipelineGap(b *testing.B) {
 		src := "output: x\n" + strings.Repeat("\n", n) + "    |> trim\n"
 		b.Run(strconv.Itoa(n), func(b *testing.B) {
 			for b.Loop() {
-				if _, diags := syntax.Parse("spec", src); len(diags) > 0 {
+				if _, diags := syntax.Parse("main.gdx", src); len(diags) > 0 {
 					b.Fatal(diags)
 				}
 			}

@@ -180,13 +180,13 @@ The cases of the later stages have these fields. They use `name`, `source` and `
 |---|---|
 | `name` | The name of the case |
 | `source` | The text of the scenario; or |
-| `files` | A map from path to text, for a case with modules. The entry is `main.gdx` |
+| `files` | A map from the name of a file to its text, for a case with modules. The names are paths from the root of the project. The entry is `main.gdx` |
 | `contracts` | Contract documents in addition to those of this directory |
 | `profile` | A profile, for a case about `GDX2104` |
 | `ok` | `true` if the check finds no error; or |
-| `error` | `code`, `at` as `line:column`, and `file` if the error is not in the entry |
+| `error` | `code`, `at` as `line:column`, and `file` with the name of the file if the error is not in the entry |
 
-`error` is the first diagnostic: by path of the file, then by position, then by code (gdx.md, section 29.7).
+`error` is the first diagnostic: by name of the file, then by position, then by code (gdx.md, section 29.7).
 
 **Evaluate**
 
@@ -211,7 +211,7 @@ A run case replaces the machines with a script.
 | `world` | The script: a list of entries, each for one operation on a machine |
 | `status` | The expected status of the run: `success` or `failed` |
 | `output` | The expected output of the scenario, in the notation of portability.md, section 16 |
-| `error` | For a failed run: `code` and `at`, and `message` for the code `GDX5001` |
+| `error` | For a failed run: `code` and `at`; `file` if the failure is not in the entry file; `frames` if it is inside a module; `message` for the code `GDX5001` |
 | `calls` | The operations that the run performs, in their order |
 
 An entry of `world`:
@@ -225,6 +225,10 @@ An entry of `world`:
 | `failure` | The failure that the machine reports: `code`, and optionally `message`. It can stand next to `result`, for a process that was ended by a signal |
 
 An entry of `calls` has `operation` and `args` with the same meaning, `machine` for an operation of `host`, and `description` if the case compares it.
+
+A module invocation that is entered has an entry of its own in `calls`. In the place of `operation` it has `module`, with the name of the file of the module. Its `args` are the parameters of the module after binding and defaults; as always, a parameter that is not listed is not compared. The entries of the steps of the module follow it. An entry of a step that stands in another file than the entry file has `file`, with the name of that file.
+
+`frames` of an error lists the invocations that led to the failure, from the innermost to the entry file, each as `name:line:column`.
 
 Rules:
 

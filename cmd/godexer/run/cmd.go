@@ -34,6 +34,7 @@ type Command struct {
 	quiet           bool
 	verbose         bool
 	includeBasePath string
+	projectRoot     string
 }
 
 // New creates the run command.
@@ -67,6 +68,7 @@ func New(ctx *shared.Context) *Command {
 	f.BoolVarP(&c.verbose, "verbose", "v", false, "Verbose mode: show debug/trace output (wins over --quiet when both are set)")
 	f.StringVar(&c.includeBasePath, "include-base-path", "",
 		"Base path for include commands (default: directory of the scenario file)")
+	shared.AddProjectRoot(f, &c.projectRoot)
 
 	return c
 }

@@ -229,3 +229,9 @@ cases:
       param n: int
       output: "$(0 if n == 0 else 1 / n) $("a" if n > 0 else "b" if n == 0 else "c")"
     output: 0 b
+  - name: integer literals in parentheses next to a float
+    args: {ratio: {$float: "1.25"}}
+    source: |
+      param ratio: float
+      output: [ratio * (2), ratio + (-2), ratio * -((2)), (2) / ratio]
+    output: [{$float: "2.5"}, {$float: "-0.75"}, {$float: "-2.5"}, {$float: "1.6"}]

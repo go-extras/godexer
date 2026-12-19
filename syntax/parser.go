@@ -23,7 +23,34 @@ func parse(name, src string) (*File, []*token, diag.List) {
 	all := lx.scanFile()
 	p := newParser(name, all)
 	f := p.file()
+	f.Doc = moduleDoc(all)
 	return f, all, p.result(lx.diags)
+}
+
+// moduleDoc returns the first documentation comment, if an empty line
+// follows it (gdx.md, section 3.4).
+func moduleDoc(toks []*token) string {
+	i := slices.IndexFunc(toks, func(t *token) bool { return t.kind == tComment && strings.HasPrefix(t.text, "##") })
+	if i < 0 {
+		return ""
+	}
+	var lines []string
+	next := toks[i].pos.Line
+	for _, t := range toks[i:] {
+		if t.kind == tIndent || t.kind == tDedent {
+			continue
+		}
+		text, isDoc := strings.CutPrefix(t.text, "##")
+		if t.pos.Line != next || t.kind != tComment || !isDoc {
+			if t.pos.Line == next && t.kind != tEOF {
+				return "" // it belongs to the declaration below it
+			}
+			break
+		}
+		lines = append(lines, strings.TrimPrefix(text, " "))
+		next++
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ParseExpr parses one expression. base is the position of src in the file

@@ -20,10 +20,16 @@ type Var struct {
 
 // Program is a checked scenario.
 type Program struct {
-	Name string
+	Name string // of its file
+	Doc  string
+	// EntryPoint is false for a file that has only declarations.
+	EntryPoint bool
 	// Args is the record of the supplied arguments, Params the record of
 	// the resolved parameters.
 	Args, Params *Var
+	// AlsoArgs has the same role as Args in the defaults of the parameters
+	// that the scenario takes over from other modules.
+	AlsoArgs []*Var
 	// Inputs are the parameters in an order in which each default uses
 	// earlier parameters only.
 	Inputs []*Param
@@ -37,6 +43,9 @@ type Param struct {
 	Primary bool
 	Default Expr // nil if the parameter is required
 	Doc     string
+	// Also has the parameters of other modules that this one stands for.
+	// The defaults that come from these modules read them.
+	Also []*Var
 }
 
 // Step is an item of an execution sequence.
@@ -50,8 +59,10 @@ type Let struct {
 
 // Op performs an operation (gdx.md, section 12).
 type Op struct {
-	Name string    // the name of its contract
-	Span diag.Span // the head of the invocation
+	Name string // the name of its contract, or the head for a module
+	// Module is the scenario that the step runs, or nil for an operation.
+	Module *Program
+	Span   diag.Span // the head of the invocation
 	// Result is the result of the operation, which Output uses. Var is the
 	// name that following steps use, or nil.
 	Result *Var

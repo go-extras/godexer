@@ -33,13 +33,13 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 				"--%s is for YAML and JSON scenarios; give the parameters of a .gdx scenario after its path", name)
 		}
 	}
-	s, err := shared.LoadGDX(path)
+	s, err := shared.LoadGDX(path, c.projectRoot)
 	if err != nil {
 		return err
 	}
 	args, err := cmdline.Parse(s.Program, argv, os.ReadFile)
 	if errors.Is(err, cmdline.ErrHelp) {
-		cmdline.Help(cmd.OutOrStdout(), s.Program, cmd.CommandPath()+" "+path, s.Source)
+		cmdline.Help(cmd.OutOrStdout(), s.Program, cmd.CommandPath()+" "+path, s.Text)
 		return nil
 	}
 	if err != nil {
@@ -47,16 +47,16 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	}
 	env, err := eval.Bind(s.Program, args)
 	if err != nil {
-		return shared.NewExitError(shared.ExitArguments, withSource(err, s.Source))
+		return shared.NewExitError(shared.ExitArguments, s.Explain(err))
 	}
 
 	ctx, cancel := c.withTimeout(cmd.Context())
 	defer cancel()
-	show := &progress{w: cmd.ErrOrStderr(), level: level}
+	show := &progress{w: cmd.ErrOrStderr(), level: level, place: s.Place}
 	e := &engine.Engine{Host: host.Local{}, Report: show.report}
 	out, err := e.Run(ctx, s.Program, env)
 	if err != nil {
-		return shared.NewExitError(shared.ExitFailed, withSource(err, s.Source))
+		return shared.NewExitError(shared.ExitFailed, s.Explain(err))
 	}
 	if out != rt.Missing {
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), rt.JSON(out, s.Program.Output.Base().Type)); err != nil {
@@ -64,13 +64,6 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 		}
 	}
 	return nil
-}
-
-func withSource(err error, source string) error {
-	if e, ok := errors.AsType[*eval.Error](err); ok {
-		return &shared.SourceError{Source: source, List: diag.List{e.Diagnostic}}
-	}
-	return err
 }
 
 // withTimeout applies the flag --timeout.
@@ -88,6 +81,7 @@ func (c *Command) withTimeout(ctx context.Context) (context.Context, context.Can
 type progress struct {
 	w     io.Writer
 	level internallogger.Level
+	place func(diag.Span) diag.Span
 }
 
 func (p *progress) report(ev engine.Event) {
@@ -102,7 +96,7 @@ func (p *progress) report(ev engine.Event) {
 	}
 	elapsed, _ := ev.Result["duration"].(time.Duration)
 	p.printf(internallogger.DebugLevel, "%s: %s: %s, %s, %s",
-		ev.Span, ev.Operation, status, changed, elapsed.Round(time.Millisecond))
+		p.place(ev.Span), ev.Operation, status, changed, elapsed.Round(time.Millisecond))
 	level := internallogger.DebugLevel
 	if status == "failed" {
 		level = internallogger.ErrorLevel

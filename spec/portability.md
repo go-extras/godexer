@@ -827,7 +827,8 @@ A diagnostic has a code, a position and a message.
 - The message, a suggestion and the end of a range are not normative.
 - If a file has several errors, an implementation reports them in the order of their positions. If two have the same position, the one with the smaller code comes first. The first one is normative. An implementation should report every error that does not follow from an earlier one.
 - The order in which an implementation examines a file does not matter. The rules of gdx.md, section 29.7, make sure that an error causes no second diagnostic, so every order of work gives the same first diagnostic.
-- In a project of several files, the files are ordered by their paths (section 2.2). The first diagnostic of the first file that has one is normative.
+- In a project of several files, the files are ordered by their names (section 2.2). The name of a file is its path from the root of the project (gdx.md, section 13.2). The first diagnostic of the first file that has one is normative.
+- The stages apply to a project as a whole. If one file has an error of syntax, no file gets a diagnostic of the check.
 - A diagnostic of a later stage is reported only if the earlier stages found no error.
 
 An error during evaluation or execution has the position of the source that failed, as [diagnostics.yaml](diagnostics.yaml) says for its code. A compiled program reports the same position.

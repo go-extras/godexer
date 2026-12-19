@@ -51,7 +51,7 @@ A scenario tells failures apart by `code` or by `name`, never by the message.
 | Situation | `status` | `outcome` | `attempts` | `error` | Optional fields | `output` |
 |---|---|---|---|---|---|---|
 | The guard is false | `skipped` | `notStarted` | 0 | null | Missing | Missing |
-| The description or an argument cannot be evaluated, or an argument is outside its limits | `failed` | `notStarted` | 0 | The error | Missing | Missing |
+| The guard, the description or an argument cannot be evaluated, or an argument is outside its limits | `failed` | `notStarted` | 0 | The error | Missing | Missing |
 | The operation succeeded | `success` | `completed` | 1 | null | Present | Present |
 | The operation failed | `failed` | See section 7 | 1 | The failure | As the operation says | Missing |
 | The operation succeeded, and `output` or `outputs` cannot be evaluated | `failed` | `completed` | 1 | The evaluation error | Present | Missing |

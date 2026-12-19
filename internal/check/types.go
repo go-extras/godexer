@@ -21,7 +21,12 @@ type typeDecl struct {
 	done bool
 }
 
-func (c *checker) declareTypes(f *syntax.File) {
+// generated has the types that every module with parameters has (gdx.md,
+// section 13.13).
+var generated = []string{"Args", "Params", "Output"}
+
+// declareTypes declares the types of a file, without their fields.
+func (c *checker) declareTypes(f *syntax.File) []*typeDecl {
 	var order []*typeDecl
 	for _, d := range f.Decls {
 		d, ok := d.(*syntax.TypeDecl)
@@ -30,16 +35,14 @@ func (c *checker) declareTypes(f *syntax.File) {
 		}
 		name := d.Name.Name
 		_, isBuiltin := types.Builtin[name]
-		if _, dup := c.types[name]; dup || isBuiltin || slices.Contains(generic, name) {
+		if _, dup := c.types[name]; dup || isBuiltin || slices.Contains(slices.Concat(generic, generated), name) {
 			c.reportf(diag.DuplicateDeclaration, d.Name.Range, "the type %q exists already", name)
 			continue
 		}
 		c.types[name] = &typeDecl{node: d}
 		order = append(order, c.types[name])
 	}
-	for _, d := range order {
-		c.resolveDecl(d)
-	}
+	return order
 }
 
 // resolveDecl computes the fields of a declared type.
@@ -144,17 +147,7 @@ func (c *checker) resolveType(t *syntax.Type, formals map[string]types.Type) typ
 
 func (c *checker) namedType(t *syntax.Type, args []types.Type, formals map[string]types.Type) types.Type {
 	name := t.Name.String()
-	arity := func(want int) bool {
-		if len(args) == want {
-			return true
-		}
-		at := t.Name.Range
-		if want < len(args) {
-			at = t.Args[want].Range
-		}
-		c.reportf(diag.InvalidTypeArguments, at, "%s takes %d type arguments, got %d", name, want, len(args))
-		return false
-	}
+	arity := func(want int) bool { return c.arity(t, args, want) }
 	simple, ok := formals[name]
 	if k, isBuiltin := types.Builtin[name]; isBuiltin && !ok {
 		simple, ok = types.Of(k), true
@@ -181,6 +174,15 @@ func (c *checker) namedType(t *syntax.Type, args []types.Type, formals map[strin
 		}
 		return types.Partial(args[0])
 	}
+	if parts := t.Name.Parts; len(parts) > 1 {
+		return c.importedType(t, args)
+	}
+	if typ, ok := c.generatedType(t); ok {
+		if !arity(0) {
+			return types.Type{}
+		}
+		return typ
+	}
 	d, ok := c.types[name]
 	if !ok {
 		known := slices.Concat(slices.Collect(maps.Keys(types.Builtin)), slices.Collect(maps.Keys(c.types)), generic)
@@ -191,6 +193,24 @@ func (c *checker) namedType(t *syntax.Type, args []types.Type, formals map[strin
 	if !arity(len(d.node.Formals)) {
 		return types.Type{}
 	}
+	return c.instance(d, args)
+}
+
+// arity checks the number of type arguments.
+func (c *checker) arity(t *syntax.Type, args []types.Type, want int) bool {
+	if len(args) == want {
+		return true
+	}
+	at := t.Name.Range
+	if want < len(args) {
+		at = t.Args[want].Range
+	}
+	c.reportf(diag.InvalidTypeArguments, at, "%s takes %d type arguments, got %d", t.Name, want, len(args))
+	return false
+}
+
+// instance returns a declared type with its type arguments.
+func (c *checker) instance(d *typeDecl, args []types.Type) types.Type {
 	typ := c.resolveDecl(d)
 	if len(args) == 0 {
 		return typ
@@ -203,4 +223,90 @@ func (c *checker) namedType(t *syntax.Type, args []types.Type, formals map[strin
 	typ = types.Subst(typ, bound)
 	typ.Name += "[" + strings.Join(names, ", ") + "]"
 	return typ
+}
+
+// generatedType returns the type that the module generates from its
+// parameters.
+func (c *checker) generatedType(t *syntax.Type) (types.Type, bool) {
+	name := t.Name.String()
+	if !slices.Contains(generated, name) {
+		return types.Type{}, false
+	}
+	switch {
+	case name == "Output":
+		c.reportf(diag.NotVisible, t.Name.Range, "the type Output cannot be used inside its own module")
+	case c.program.Args == nil:
+		c.parameterCycle(name)
+	case name == "Args":
+		return c.program.Args.Type, true
+	default:
+		return c.program.Params.Type, true
+	}
+	return types.Type{}, true
+}
+
+// parameterCycle reports a parameter whose type contains the type of all
+// parameters.
+func (c *checker) parameterCycle(name string) {
+	first := c.param
+	for _, d := range c.typeStack {
+		d.done = true
+		if d.node.Start.Offset < first.Start.Offset {
+			first = d.node.Name
+		}
+	}
+	c.reportf(diag.DependencyCycle, first.Range, "the type %s contains itself", name)
+}
+
+// importedType returns a type of another module.
+func (c *checker) importedType(t *syntax.Type, args []types.Type) types.Type {
+	parts := t.Name.Parts
+	if c.foreign[parts[0]] {
+		return types.Type{}
+	}
+	unknown := func(i int) types.Type {
+		c.reportf(diag.UnknownType, partOf(t.Name, i), "unknown type %q", t.Name.String())
+		return types.Type{}
+	}
+	m := c.modules[parts[0]]
+	if m == nil {
+		return unknown(0)
+	}
+	want := 0
+	var typ types.Type
+	d, declared := m.checker.types[parts[1]]
+	switch {
+	case len(parts) > 2:
+		return unknown(1)
+	case declared:
+		want = len(d.node.Formals)
+	case parts[1] == "Args":
+		typ = m.checker.program.Args.Type
+	case parts[1] == "Params":
+		typ = m.checker.program.Params.Type
+	case parts[1] == "Output" && m.checker.program.Output != nil:
+		typ = m.checker.program.Output.Base().Type
+	default:
+		return unknown(1)
+	}
+	if !c.arity(t, args, want) {
+		return types.Type{}
+	}
+	if declared {
+		typ = m.checker.instance(d, args)
+	}
+	if typ.Name != "" {
+		typ.Name = parts[0] + "." + typ.Name
+	}
+	return typ
+}
+
+// partOf returns the range of a name from one of its parts on.
+func partOf(name *syntax.QName, i int) syntax.Range {
+	r := name.Range
+	for _, part := range name.Parts[:i] {
+		r.Start.Offset += len(part) + 1
+		r.Start.Col += len(part) + 1
+	}
+	return r
 }

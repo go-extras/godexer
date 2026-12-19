@@ -19,6 +19,7 @@ type Command struct {
 	// varFiles is accepted for future template-level validation but currently unused.
 	varFiles        []string
 	includeBasePath string
+	projectRoot     string
 }
 
 // New creates the validate command.
@@ -44,6 +45,7 @@ Included files with a templated name are not checked. Use '-' as the scenario ar
 
 	f.StringVar(&c.includeBasePath, "include-base-path", "",
 		"Base path for include commands (default: directory of the scenario file)")
+	shared.AddProjectRoot(f, &c.projectRoot)
 
 	return c
 }
@@ -53,7 +55,7 @@ func (c *Command) Cmd() *cobra.Command { return c.cmd }
 
 func (c *Command) run(cmd *cobra.Command, args []string) error {
 	if shared.IsGDX(args[0]) {
-		if _, err := shared.LoadGDX(args[0]); err != nil {
+		if _, err := shared.LoadGDX(args[0], c.projectRoot); err != nil {
 			return err
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), "Scenario is valid.")

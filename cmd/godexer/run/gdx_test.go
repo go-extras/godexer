@@ -141,6 +141,121 @@ Options:
 	}
 }
 
+// A scenario can import files from the whole project. The root does not
+// depend on the working directory.
+func TestRunCmd_GDXProject(t *testing.T) {
+	files := map[string]string{
+		"godexer.yaml": "",
+		"sites/blog/main.gdx": `## Prepares the blog.
+
+import "../../lib/check.gdx" as check
+
+params:
+    embed check.Params
+
+check:
+    forward params
+`,
+		"lib/check.gdx": `import "./stop.gdx" as stop
+
+## Where it looks.
+param dir: string = "/srv"
+
+stop dir
+`,
+		"lib/stop.gdx": "primary param what: string\n\nfail \"stop at $what\"\n",
+	}
+	tests := []struct {
+		name   string
+		from   string // the working directory
+		args   []string
+		remove string
+		stdout string
+		code   int
+		err    string // a pattern
+	}{
+		{
+			name: "from the root", from: ".", args: []string{"sites/blog/main.gdx"}, code: 1,
+			err: `lib/stop.gdx:3:1: error\[GDX5001\]: stop at /srv
+    fail "stop at \$what"
+    \^
+  lib/check.gdx:6:1: in this invocation
+  sites/blog/main.gdx:8:1: in this invocation`,
+		},
+		{
+			name: "from the directory of the scenario", from: "sites/blog", args: []string{"main.gdx", "--dir=/x"}, code: 1,
+			err: `(?s)../../lib/stop.gdx:3:1: error\[GDX5001\]: stop at /x\n.*\n  ../../lib/check.gdx:6:1: in this invocation\n  main.gdx:8:1: in this invocation`,
+		},
+		{
+			name: "root without a project file", from: ".", args: []string{"sites/blog/main.gdx"}, remove: "godexer.yaml", code: 3,
+			err: `sites/blog/main.gdx:3:8: error\[GDX2106\]: the path leaves the root of the project
+    import "../../lib/check.gdx" as check
+           \^`,
+		},
+		{
+			name: "root from the command line", from: "sites", args: []string{"--project-root=..", "blog/main.gdx"}, remove: "godexer.yaml", code: 1,
+			err: `(?s)../lib/stop.gdx:3:1: .*`,
+		},
+		{
+			name: "scenario outside the root", from: ".", args: []string{"--project-root=lib", "sites/blog/main.gdx"}, code: 2,
+			err: `the scenario sites/blog/main.gdx is not in the project root .*lib`,
+		},
+		{
+			name: "module that cannot be read", from: ".", args: []string{"sites/blog/main.gdx"}, remove: "lib/stop.gdx", code: 3,
+			err: `(?s)lib/check.gdx:1:8: error\[GDX2101\]: the file lib/stop.gdx cannot be read: no such file or directory\n.*`,
+		},
+		{
+			name: "help", from: ".", args: []string{"sites/blog/main.gdx", "--help"},
+			stdout: `Prepares the blog.
+
+Usage:
+  run sites/blog/main.gdx [options]
+
+Options:
+  --dir  (string, default "/srv")
+      Where it looks.
+  --args-file path
+      Read arguments from a YAML or JSON file.
+  -h, --help
+      Print this text.
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := t.TempDir()
+			for name, text := range files {
+				if name == tt.remove {
+					continue
+				}
+				path := filepath.Join(root, name)
+				c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+				c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
+			}
+			t.Chdir(filepath.Join(root, tt.from))
+			cmd := newRunCmd().Cmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(tt.args)
+
+			err := cmd.Execute()
+
+			c.Check(stdout.String(), qt.Equals, tt.stdout)
+			if tt.code == 0 {
+				c.Assert(err, qt.IsNil)
+				return
+			}
+			c.Assert(err, qt.ErrorMatches, tt.err)
+			exitErr, ok := errors.AsType[*shared.ExitError](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(exitErr.Code, qt.Equals, tt.code)
+		})
+	}
+}
+
 type closed struct{}
 
 func (closed) Write([]byte) (int, error) { return 0, errors.New("closed pipe") }

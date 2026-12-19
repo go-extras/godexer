@@ -1394,7 +1394,7 @@ cases:
 
       output: n in m
     error: {code: GDX2306, at: "21:11"}
-  - name: a literal in parentheses stays an int
+  - name: a literal inside another expression stays an int
     source: |
       type S:
           a: int
@@ -1416,7 +1416,7 @@ cases:
       param flag: bool
       param ratio: float
 
-      output: ratio * (2)
+      output: ratio * (2 + 0)
     error: {code: GDX2306, at: "21:15"}
   - name: an octal literal stays an int
     source: |
