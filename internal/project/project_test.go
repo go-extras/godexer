@@ -173,3 +173,17 @@ func write(c *qt.C, path, text string) {
 	c.Assert(os.MkdirAll(filepath.Dir(path), 0o755), qt.IsNil)
 	c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
 }
+
+// A backslash is part of a name, not a separator, on every system
+// (spec/gdx.md, section 13.2). On Windows the name is refused.
+func TestDir_Backslash(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	write(c, filepath.Join(root, "sub", "lib.gdx"), "message \"x\"\n")
+	files, err := project.Dir(root)
+	c.Assert(err, qt.IsNil)
+	_, err = files.Open("sub/lib.gdx")
+	c.Assert(err, qt.IsNil)
+	_, err = files.Open(`sub\lib.gdx`)
+	c.Assert(err, qt.IsNotNil)
+}

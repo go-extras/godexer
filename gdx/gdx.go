@@ -41,6 +41,11 @@ type Scenario struct {
 // whose name ends in .yaml, .yml or .json is read in the YAML form
 // (spec/yaml.md). The error lists every problem of the scenario with its
 // position.
+//
+// files decides what a file is. A file is counted once in the size of the
+// project when its fs.FileInfo comes from the operating system and
+// os.SameFile says so; otherwise each name is a file of its own. files is
+// trusted: Load does not check where its symbolic links lead.
 func Load(files fs.FS, entry string) (*Scenario, error) {
 	s, err := project.Load(files, entry, nil)
 	if err != nil {

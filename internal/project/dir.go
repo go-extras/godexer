@@ -26,7 +26,11 @@ func (d dir) Open(name string) (fs.File, error) {
 	if !fs.ValidPath(name) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
-	file, err := filepath.EvalSymlinks(filepath.Join(string(d), filepath.FromSlash(name)))
+	local, err := filepath.Localize(name) // a backslash is no separator on Windows either
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	file, err := filepath.EvalSymlinks(filepath.Join(string(d), local))
 	if err != nil {
 		return nil, err
 	}
