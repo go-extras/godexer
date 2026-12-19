@@ -179,9 +179,21 @@ func (c *checker) str(x *syntax.String) ir.Expr {
 	return out
 }
 
+// data reports a stream, or a value that holds one, in a place where only
+// data can stand (network.md, section 10.3): an operand, an argument of a
+// function, an element, a field or an output. It tells whether there is
+// none.
+func (c *checker) data(x ir.Expr) bool {
+	if isInvalid(x) || !x.Base().Type.Has(types.Stream) {
+		return true
+	}
+	c.reportAtf(diag.ResourceEscape, x.Base().Span, "a stream is not data: only an operation can read it")
+	return false
+}
+
 // scalar checks that a value can be inserted into a string.
 func (c *checker) scalar(x ir.Expr) bool {
-	if !c.known(x) {
+	if !c.known(x) || !c.data(x) {
 		return false
 	}
 	if n := x.Base(); n.Type.Kind != types.Null && !n.Type.NotNull().Satisfies("scalar") {
@@ -212,6 +224,9 @@ func (c *checker) unary(x *syntax.Unary) ir.Expr {
 	}
 	v := c.expr(x.X)
 	out := &ir.Unary{Node: c.node(x, boolType), Op: x.Op, X: v}
+	if !c.data(v) {
+		return c.invalid(x)
+	}
 	if x.Op == "not" {
 		if !c.fit(v, boolType) {
 			return c.invalid(x)
@@ -284,7 +299,7 @@ func (c *checker) binary(x *syntax.Binary) ir.Expr {
 		return c.operation(x, l, r, boolType)
 	}
 	l, r := c.expr(x.X), c.expr(x.Y)
-	if left, right := c.known(l), c.known(r); !left || !right {
+	if !c.operands(l, r) {
 		return c.invalid(x)
 	}
 	t, ok := boolType, false
@@ -318,6 +333,16 @@ func (c *checker) binary(x *syntax.Binary) ir.Expr {
 		return c.invalid(x)
 	}
 	return c.operation(x, l, r, t)
+}
+
+// operands checks that both operands of an operator have a type and are
+// data.
+func (c *checker) operands(l, r ir.Expr) bool {
+	if left, right := c.known(l), c.known(r); !left || !right {
+		return false
+	}
+	left, right := c.data(l), c.data(r)
+	return left && right
 }
 
 func (c *checker) operation(x *syntax.Binary, l, r ir.Expr, t types.Type) ir.Expr {
@@ -457,6 +482,11 @@ func (c *checker) list(x syntax.Node, elems []syntax.Expr) ir.Expr {
 
 // listOf computes the type of a list from its elements.
 func (c *checker) listOf(l *ir.List) ir.Expr {
+	for _, el := range l.Elems {
+		if !c.data(el) {
+			return l // its type is invalid
+		}
+	}
 	if t := c.elements(l, l.Elems); t.Kind != types.Invalid {
 		l.Type = types.ListOf(t)
 	}
@@ -469,7 +499,7 @@ func (c *checker) is(x *syntax.Is) ir.Expr {
 	if x.Type != nil {
 		out.Target = c.typeOf(x.Type)
 	}
-	if !c.known(v) || x.Type != nil && out.Target.Kind == types.Invalid {
+	if !c.known(v) || !c.data(v) || x.Type != nil && out.Target.Kind == types.Invalid {
 		return c.invalid(x)
 	}
 	t := types.Settle(v.Base().Type)
@@ -492,7 +522,7 @@ func (c *checker) selection(x *syntax.Select) ir.Expr {
 		return c.ref(x, all.all[i])
 	}
 	v := c.expr(x.X)
-	if !c.known(v) {
+	if !c.known(v) || v.Base().Type.Kind == types.Stream && !c.data(v) {
 		return c.invalid(x)
 	}
 	out := &ir.Select{Node: c.node(x, types.Of(types.Any)), X: v, Name: name}
@@ -530,6 +560,9 @@ func (c *checker) field(x *ir.Select, at syntax.Range) ir.Expr {
 func (c *checker) index(x *syntax.Index) ir.Expr {
 	v, i := c.expr(x.X), c.expr(x.I)
 	if left, right := c.known(v), c.known(i); !left || !right {
+		return c.invalid(x)
+	}
+	if left, right := v.Base().Type.Is(types.Record) || c.data(v), c.data(i); !left || !right {
 		return c.invalid(x)
 	}
 	out := &ir.Index{Node: c.node(x, types.Of(types.Any)), X: v, I: i}

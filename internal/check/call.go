@@ -43,6 +43,9 @@ func (c *checker) call(x *syntax.Call, lead ir.Expr) ir.Expr {
 		ok = ok && !isInvalid(v)
 		args = append(args, &arg{name: a.Name, x: v})
 	}
+	for _, a := range args {
+		ok = ok && c.data(a.x) // no function takes a stream
+	}
 	explicit := make([]types.Type, len(x.Types))
 	for i, t := range x.Types {
 		explicit[i] = c.typeOf(t)

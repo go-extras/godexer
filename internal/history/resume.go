@@ -178,8 +178,8 @@ func notKept(v any) any {
 			v[k] = notKept(el)
 		}
 	}
-	if v == rt.Redacted {
-		return rt.NotKept
+	if _, isStream := v.(rt.Stream); isStream || v == rt.Redacted {
+		return rt.NotKept // a record keeps where a stream was, not how to read it
 	}
 	return v
 }

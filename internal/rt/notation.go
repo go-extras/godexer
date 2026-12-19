@@ -33,6 +33,8 @@ func Notation(v any, t types.Type) any {
 		return one("$datetime", Format(v))
 	case []byte:
 		return one("$bytes", base64.StdEncoding.EncodeToString(v))
+	case Stream: // never its bytes (network.md, section 10.5)
+		return map[string]any{"$stream": map[string]any{"file": v.File, "session": v.Session}}
 	case []any:
 		out := make([]any, len(v))
 		for i, e := range entries(v, t) {
@@ -63,7 +65,7 @@ var notations = map[string]types.Kind{
 // markers are the keys that an object with one key cannot have as a record.
 var markers = map[string]bool{
 	"$int": true, "$float": true, "$duration": true, "$datetime": true, "$bytes": true,
-	"$map": true, "$missing": true, "$redacted": true, "$unknown": true,
+	"$map": true, "$missing": true, "$redacted": true, "$unknown": true, "$stream": true,
 }
 
 // FromNotation reads the form that Notation writes. A record becomes a map
@@ -108,6 +110,11 @@ func fromNotation(key string, v any) (any, error) {
 		return Redacted, nil
 	case "$unknown":
 		return Unknown, nil
+	case "$stream":
+		fields := dict(v)
+		file, _ := fields["file"].(string)
+		session, _ := fields["session"].(string)
+		return Stream{File: file, Session: session}, nil
 	case "$map":
 		out := make(map[string]any)
 		for k, el := range dict(v) {

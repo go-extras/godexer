@@ -1,0 +1,217 @@
+# The type stream, and bytes as content (network.md, sections 10.2 and 10.3)
+cases:
+  - name: string and bytes as content and as input
+    files:
+      main.gdx: |
+        resources:
+            tool: bytes "./tool"
+            note: text "./note.txt"
+
+        writefile "/usr/local/bin/tool":
+            content: resources.tool
+            permissions: 0o755
+
+        writefile "/etc/note":
+            content: resources.note
+
+        exec ["sh"]:
+            stdin: resources.tool
+
+        sh "cat":
+            stdin: "text"
+      tool: "\x7fELF"
+      note.txt: |
+        x
+    ok: true
+  - name: number as content
+    source: |
+      writefile "/etc/a":
+          content: 42
+    error: {code: GDX2301, at: "2:14"}
+  - name: list as input
+    source: |
+      exec ["cat"]:
+          stdin: ["a"]
+    error: {code: GDX2301, at: "2:12"}
+  - name: stream of a file as content and as input
+    source: |
+      fs.stream "./dist/app.tar.gz" as artifact
+
+      writefile "/opt/app.tar.gz":
+          content: artifact.output
+
+      exec ["tar", "-tzf", "-"]:
+          stdin: artifact.output
+          readOnly: true
+    ok: true
+  - name: stream between two sessions
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build"
+              user: "ci"
+              identity: key
+
+          web: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      web.writefile "/opt/app.tar.gz":
+          content: artifact.output
+    ok: true
+  - name: stream as a value and a choice
+    source: |
+      param fresh: bool
+
+      fs.stream "/a" as a
+
+      fs.stream "/b" as b
+
+      values:
+          picked: a.output if fresh else b.output
+          either: a.output if fresh else "none"
+          kept: a.output
+
+      writefile "/c":
+          content: picked
+
+      writefile "/d":
+          content: either
+
+      writefile "/e":
+          content: kept
+    ok: true
+  - name: stream from match
+    source: |
+      param kind: string
+
+      fs.stream "/a" as a
+
+      writefile "/c":
+          content: match kind
+              "file": a.output
+              else: "empty"
+    ok: true
+  - name: stream as a string
+    source: |
+      fs.stream "/a" as a
+
+      message a.output
+    error: {code: GDX2402, at: "3:9"}
+  - name: stream inserted into a string
+    source: |
+      fs.stream "/a" as a
+
+      message "content: $(a.output)"
+    error: {code: GDX2402, at: "3:21"}
+  - name: stream as an operand
+    source: |
+      fs.stream "/a" as a
+
+      fs.stream "/b" as b
+
+      values:
+          same: a.output == b.output
+    error: {code: GDX2402, at: "6:11"}
+  - name: stream as an argument of a function
+    source: |
+      fs.stream "/a" as a
+
+      values:
+          n: len(a.output)
+    error: {code: GDX2402, at: "4:12"}
+  - name: result with a stream as an argument of a function
+    source: |
+      fs.stream "/a" as a
+
+      values:
+          text: json(a)
+    error: {code: GDX2402, at: "4:16"}
+  - name: stream as an element of a list
+    source: |
+      fs.stream "/a" as a
+
+      values:
+          all: [a.output]
+    error: {code: GDX2402, at: "4:11"}
+  - name: stream as a field of a record
+    source: |
+      fs.stream "/a" as a
+
+      values:
+          r:
+              content: a.output
+    error: {code: GDX2402, at: "5:18"}
+  - name: stream as an output
+    source: |
+      fs.stream "/a" as a
+
+      output: a.output
+    error: {code: GDX2402, at: "3:9"}
+  - name: stream as the output of an operation
+    source: |
+      fs.stream "/a" as a:
+          output: result.output
+    error: {code: GDX2402, at: "2:13"}
+  - name: stream as a field of the outputs
+    source: |
+      fs.stream "/a" as a
+
+      outputs:
+          content: a.output
+    error: {code: GDX2402, at: "4:14"}
+  - name: stream as a type of a parameter
+    source: |
+      param s: stream
+    error: {code: GDX2402, at: "1:10"}
+  - name: stream as a type of a field
+    source: |
+      type Upload:
+          content: stream
+    error: {code: GDX2402, at: "2:14"}
+  - name: stream as the name of a type
+    source: |
+      type stream:
+          path: string
+    error: {code: GDX2006, at: "1:6"}
+  - name: stream as an argument of a module
+    files:
+      main.gdx: |
+        import "./copy.gdx" as copy
+
+        fs.stream "/a" as a
+
+        copy:
+            content: a.output
+      copy.gdx: |
+        param content: string
+
+        writefile "/b":
+            content: content
+    error: {code: GDX2402, at: "6:14"}
+  - name: repeated operation that publishes a stream
+    source: |
+      fs.stream path as files:
+          each: path in ["/a", "/b"]
+    error: {code: GDX2402, at: "1:1"}
+  - name: stream as the subject of match
+    source: |
+      fs.stream "/a" as a
+
+      values:
+          n: match a.output
+              "x": 1
+              else: 2
+    error: {code: GDX2402, at: "4:14"}
+  - name: field of a stream
+    source: |
+      fs.stream "/a" as a
+
+      values:
+          n: a.output.size
+    error: {code: GDX2402, at: "4:8"}

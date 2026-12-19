@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"regexp"
@@ -220,6 +221,11 @@ func (m *random) Exec(context.Context, host.Process) (out host.Exit, err error) 
 func (m *random) ReadFile(context.Context, string) (text string, err error) {
 	err = m.draw(func() { text = m.text() })
 	return text, err
+}
+
+func (m *random) OpenFile(context.Context, string) (r io.ReadCloser, err error) {
+	err = m.draw(func() { r = io.NopCloser(strings.NewReader(m.text())) })
+	return r, err
 }
 
 func (m *random) WriteFile(context.Context, host.File) (changed bool, err error) {

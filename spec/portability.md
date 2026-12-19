@@ -791,10 +791,11 @@ Conformance cases, plans and events hold GDX values in JSON or in YAML. The nota
 | A missing value on its own | `{"$missing": true}` |
 | A sensitive value; in the record of a run, also a value that the record does not hold (command-line.md, "History") | `{"$redacted": true}` |
 | A value that is unknown in a dry run (dry-run.md, section 3) | `{"$unknown": true}` |
+| A stream that is a file on a machine ([network.md](network.md), section 10.5) | `{"$stream": {"file": "…", "session": "…"}}` with the path and the name of the session, or `local` |
 
 Rules:
 
-- A marker is an object with exactly one key, and this key is one of `$int`, `$float`, `$duration`, `$datetime`, `$bytes`, `$map`, `$missing`, `$redacted` and `$unknown`. Every other object is a record.
+- A marker is an object with exactly one key, and this key is one of `$int`, `$float`, `$duration`, `$datetime`, `$bytes`, `$map`, `$missing`, `$redacted`, `$unknown` and `$stream`. Every other object is a record.
 - A record field whose name starts with `$` is written with one more `$` in front. A record can have several such fields, and it never looks like a marker.
 - The object inside `$map` holds the entries of the map. Its keys are the keys of the map as they are, also if they start with `$`.
 - A missing field of a record is left out.
@@ -806,6 +807,8 @@ Two notations are equal if they denote the same value: the two forms of an integ
 The notation gives the fields of a record but not their order. Where the order matters, the type of the record gives it. A data file names a type in the grammar of gdx.md, section 33.2.
 
 A sensitive value never appears in a data file in another form than `{"$redacted": true}`.
+
+`$stream` appears only in what an engine writes: events, the record of a run and the result of a run. A stream is never a parameter, so arguments never hold it.
 
 ---
 

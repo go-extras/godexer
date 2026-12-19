@@ -26,7 +26,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [command-line.md](command-line.md) | How a tool turns the parameters of a scenario into options | Normative for tools |
 | [conformance/](conformance/) | Test cases as data | Tests, not law |
 | [roadmap.md](roadmap.md) | What is planned and what is left out, with reasons | Not normative |
-| [network.md](network.md) | Network operations, and the proposed byte streams | Normative in part; the file says where |
+| [network.md](network.md), [contracts/http.yaml](contracts/http.yaml) | Network operations and byte streams | Normative in part; the file says where |
 
 Not written yet: the format of the checked plan, and the protocol for extensions in a separate process. This document says what they must contain.
 
@@ -238,10 +238,10 @@ An entry of `world`:
 | Key | Meaning |
 |---|---|
 | `machine` | `local` for the machine that runs the engine, or the name of a machine of `machines` |
-| `operation` | An operation of `host`: `exec`, `readfile`, `writefile`, `fs.stat` or `fs.list`; or a network operation by its name, such as `http.get` (network.md) |
+| `operation` | An operation of `host`: `exec`, `readfile`, `writefile`, `fs.stat` or `fs.list`; `fs.open`, the read of a stream from a file of the machine; or a network operation by its name, such as `http.get` (network.md) |
 | `args` | Arguments that the operation must have, in the notation of portability.md, section 16. An argument that is not listed is not compared |
-| `result` | The result fields that the machine returns: `exitCode`, `stdout` and `stderr` for `exec`; `output` for `readfile`, `fs.stat` and `fs.list`; `changed` for `writefile`; for a network operation, see [conformance/README.md](conformance/README.md) |
-| `failure` | The failure that the machine reports: `code`, and optionally `message`. It can stand next to `result`, for a process that was ended by a signal |
+| `result` | The result fields that the machine returns: `exitCode`, `stdout` and `stderr` for `exec`; `output` for `readfile`, `fs.stat` and `fs.list`; `changed` for `writefile`; `content` for `fs.open`, a string or `bytes`; for a network operation, see [conformance/README.md](conformance/README.md) |
+| `failure` | The failure that the machine reports: `code`, and optionally `message`. It can stand next to `result`, for a process that was ended by a signal, and for `fs.open`, whose read then fails after the content |
 | `duration` | How long the operation takes on the clock of the case. Without it, no time |
 
 An entry of `calls` has `operation` and `args` with the same meaning, `machine` for an operation of `host`, and `description` if the case compares it.
@@ -270,6 +270,7 @@ Rules:
 - A composed operation, such as `facts` or `package`, has one entry in `calls`. The calls of `host` that it makes are answered by entries of `world` and are not listed in `calls`.
 - An invocation of `sh` is an `exec` (operations.md, section 3.7). In `world` and in `calls` it is an entry of `exec`, with the `cmd` and the `env` of that section. A command line is the list of its words.
 - The `duration` of a result is never part of a case.
+- A stream (network.md, section 10) is read by the operation that takes it. If its file is on the machine of that operation, the argument of `world` is `{$stream: {file: …}}` and the machine reads the file itself. Otherwise the engine reads the stream through `fs.open` of the machine of the file, and the argument is the content that it read. `fs.stream` itself makes no call of `host`; its entry in `calls` has no `machine` when its session is not open yet.
 
 **Which stages an implementation must pass**
 

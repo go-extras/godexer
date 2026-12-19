@@ -56,6 +56,10 @@ func (op *operation) check(c *checker) ir.Step {
 			})
 			c.using(x, out)
 			one = c.result(x, cmd, out)
+			if output, _ := one.Field("output"); x.Each != nil && output.Type.Has(types.Stream) {
+				// The outputs of the iterations would be a list of streams.
+				c.reportf(diag.ResourceEscape, headOf(x), "a repeated operation cannot publish a stream")
+			}
 		}
 		c.hooks(&x.Common, &out.Execution, one)
 		out.Notify = c.notify(x.Notify)
