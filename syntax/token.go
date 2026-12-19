@@ -48,6 +48,7 @@ type part struct {
 	toks     []*token // nil for text
 	fragment bool     // $[...]
 	indent   string   // indentation of a fragment
+	origins  []Origin // of the text
 }
 
 // block is the source of a block literal.

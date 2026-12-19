@@ -127,6 +127,9 @@ type construction struct {
 	fields  []*syntax.Field
 	at      syntax.Range // the place of the error for a missing field
 	unknown string       // the code for an unknown field, if it is special
+	// given has values that were checked before, by the names of their
+	// fields.
+	given map[string]ir.Expr
 }
 
 func (c *checker) build(x *construction) *ir.Record {
@@ -143,7 +146,10 @@ func (c *checker) build(x *construction) *ir.Record {
 			ok = false
 			continue
 		}
-		v := c.value(f.Value, &field.Type)
+		v := x.given[f.Key]
+		if v == nil || given[f.Key] != nil {
+			v = c.value(f.Value, &field.Type)
+		}
 		if given[f.Key] != nil { // reported as a duplicate
 			c.finish(v)
 			continue

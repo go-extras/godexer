@@ -47,6 +47,9 @@ type CommandArg struct {
 	Required bool
 	Default  *types.Constant // nil if there is none
 	Sink     string          // Accept, Expose, or "" for a public sink
+	// Literal says how a string literal in the place of the argument is
+	// read: LiteralCommand, LiteralScript, or "" as a string.
+	Literal string
 	// Session is the session type of a setting that is a session, or "".
 	Session string
 	// Fields has the limits of the fields if the argument is a record.
@@ -59,6 +62,12 @@ type CommandArg struct {
 const (
 	Accept = "accept"
 	Expose = "expose"
+)
+
+// The ways in which a string literal can be read (gdx.md, section 30.4).
+const (
+	LiteralCommand = "command"
+	LiteralScript  = "script"
 )
 
 // limits are what a contract says about the value of an argument.
@@ -125,6 +134,7 @@ type (
 		Minimum   any       `yaml:"minimum"`
 		Maximum   any       `yaml:"maximum"`
 		Sensitive any       `yaml:"sensitive"` // a sink class, or true for a result
+		Literal   string    `yaml:"literal"`
 	}
 
 	commandText struct {
@@ -339,7 +349,14 @@ func constant(v any, t types.Type) (any, error) {
 }
 
 func (f fieldText) argument(name string, t types.Type) (*CommandArg, error) {
-	out := &CommandArg{Name: name, Type: t, Required: f.Required, limits: f.limits}
+	out := &CommandArg{Name: name, Type: t, Required: f.Required, limits: f.limits, Literal: f.Literal}
+	switch {
+	case f.Literal == LiteralCommand && t.String() != "list[string]",
+		f.Literal == LiteralScript && t.String() != "string":
+		return nil, fmt.Errorf("literal: %s does not fit the type %s", f.Literal, t)
+	case f.Literal != "" && f.Literal != LiteralCommand && f.Literal != LiteralScript:
+		return nil, fmt.Errorf("literal: unknown value %q", f.Literal)
+	}
 	out.Sink, _ = f.Sensitive.(string)
 	var err error
 	if f.Default.Kind != 0 {

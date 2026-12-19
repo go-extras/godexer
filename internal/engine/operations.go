@@ -159,7 +159,9 @@ var operations = map[string]func(context.Context, *call) error{
 }
 
 // Supports reports whether the engine has an implementation of an operation.
-func Supports(name string) bool { return operations[name] != nil }
+// sh has none of its own: the plan holds it as an exec (operations.md,
+// section 3.7).
+func Supports(name string) bool { return operations[name] != nil || name == "sh" }
 
 // arg returns the value of an argument, or the zero value if it is missing.
 func arg[T any](c *call, name string) T {

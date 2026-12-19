@@ -4,7 +4,12 @@
 // types and schemas are the job of the checker.
 package syntax
 
-import "github.com/go-extras/godexer/diag"
+import (
+	"sort"
+	"unicode/utf8"
+
+	"github.com/go-extras/godexer/diag"
+)
 
 // Range is the source range of a node.
 type Range struct {
@@ -464,6 +469,23 @@ type (
 		X        Expr
 		Fragment bool   // $[...]: a list of text fragments
 		Indent   string // added to each line of the fragments
+		// At is the dollar sign of an insertion.
+		At diag.Pos
+		// Origins tie the bytes of Text to the source, in the order of
+		// Text. A command line and a script report errors inside the text
+		// (gdx.md, section 33.16).
+		Origins []Origin
+	}
+
+	// Origin is the source of the text of a StringPart from the offset At
+	// in Text on, up to the next origin. Without Fixed, the text is the
+	// same as the source from Pos on. With Fixed, it was made by an escape
+	// that starts at Pos. Text that the source does not have, such as the
+	// space that joins two lines of a folded block, has an invalid Pos.
+	Origin struct {
+		At    int
+		Pos   diag.Pos
+		Fixed bool
 	}
 
 	// List is [a, b].
@@ -581,6 +603,23 @@ func (*Select) expr() {}
 func (*Index) expr()  {}
 func (*Call) expr()   {}
 func (*Pipe) expr()   {}
+
+// PosOf returns the position in the source of the byte i of the text, or an
+// invalid position if the source has no such character.
+func (p *StringPart) PosOf(i int) diag.Pos {
+	n := sort.Search(len(p.Origins), func(k int) bool { return p.Origins[k].At > i }) - 1
+	if n < 0 {
+		return diag.Pos{}
+	}
+	o := p.Origins[n]
+	if o.Fixed || !o.Pos.IsValid() {
+		return o.Pos
+	}
+	pos := o.Pos
+	pos.Offset += i - o.At
+	pos.Col += utf8.RuneCountInString(p.Text[o.At:i])
+	return pos
+}
 
 // Plain returns the value of a string without interpolation.
 func (s *String) Plain() (text string, ok bool) {

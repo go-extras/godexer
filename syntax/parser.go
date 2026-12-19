@@ -1811,7 +1811,7 @@ func (p *parser) str() *String {
 	s := &String{Range: Range{t.pos, t.end}}
 	for _, part := range t.parts {
 		if part.toks == nil {
-			s.Parts = append(s.Parts, StringPart{Text: part.text})
+			s.Parts = append(s.Parts, StringPart{Text: part.text, Origins: part.origins})
 			continue
 		}
 		p.enter()
@@ -1829,7 +1829,7 @@ func (p *parser) str() *String {
 		if x == nil {
 			x = &Lit{Range{part.pos, part.end}, NullLit, "null"}
 		}
-		s.Parts = append(s.Parts, StringPart{X: x, Fragment: part.fragment, Indent: part.indent})
+		s.Parts = append(s.Parts, StringPart{X: x, Fragment: part.fragment, Indent: part.indent, At: part.pos})
 	}
 	return s
 }
