@@ -1,0 +1,16 @@
+## Greets people and counts them.
+
+## Who is greeted.
+param names: list[string]
+
+## The greeting.
+param greeting: string = "Hello"
+
+exec ["echo", "$greeting, $name!"] as said:
+    each: name in names
+    description: "Greeting $name"
+    output: trim(result.stdout)
+
+outputs:
+    lines: said.items
+    count: len(names)

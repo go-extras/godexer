@@ -417,6 +417,24 @@ cases:
       param p: string
       output: json.decode[any]("{\"a\":[1,2]}", at: p)
     error: {code: GDX4005, at: "2:9"}
+  - name: computed indent below the limit
+    args: {"n": -1}
+    source: |
+      param n: int
+      output: json([1], indent: n)
+    error: {code: GDX4005, at: "2:9"}
+  - name: computed indent above the limit
+    args: {"n": 17}
+    source: |
+      param n: int
+      output: json([1], indent: n)
+    error: {code: GDX4005, at: "2:9"}
+  - name: computed indent at the limit
+    args: {"n": 16}
+    source: |
+      param n: int
+      output: json([1], indent: n)
+    output: "[\n                1\n]"
   - name: a pointer with a wrong escape
     args: {"p": "/~2"}
     source: |
