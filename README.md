@@ -207,6 +207,8 @@ group "Server":
 
 `godexer run` takes the secret from `--secret-file deployKey=./deploy.key`, from `--secret-env`, from the environment as `GDX_SECRET_deployKey`, from `godexer.yaml`, or asks for it on a terminal. [spec/sessions.md](spec/sessions.md) and [spec/secrets.md](spec/secrets.md) have the rules.
 
+`godexer run --history runs/ scenario.gdx` keeps a record of the run in `runs/`: who ran which scenario, when, the steps with their status and whether they changed something, and the error. Secrets are never recorded. `godexer history runs/` lists the runs, and `godexer history runs/ --last` shows the last one.
+
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
 What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).

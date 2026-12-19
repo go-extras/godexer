@@ -5,6 +5,7 @@ import (
 	"github.com/spf13/cobra"
 
 	fmtcmd "github.com/go-extras/godexer/cmd/godexer/fmt"
+	historycmd "github.com/go-extras/godexer/cmd/godexer/history"
 	runcmd "github.com/go-extras/godexer/cmd/godexer/run"
 	"github.com/go-extras/godexer/cmd/godexer/shared"
 	testcmd "github.com/go-extras/godexer/cmd/godexer/test"
@@ -30,6 +31,7 @@ func New() *cobra.Command {
 		fmtcmd.New(ctx).Cmd(),
 		validatecmd.New(ctx).Cmd(),
 		testcmd.New(ctx).Cmd(),
+		historycmd.New(ctx).Cmd(),
 		versioncmd.New(ctx).Cmd(),
 	)
 
