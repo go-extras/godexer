@@ -4758,6 +4758,35 @@ exec ["deploy", release] as deployment:
 
 Successful recovery actions do not erase the original error.
 
+The hooks are the means of recovery. There are no separate rescue blocks and no checkpoints:
+
+| Need | In GDX |
+|---|---|
+| Rescue and always for several steps | A group with `on failure` and `always` |
+| Rescue after which the run goes on | A module invocation with `allowFail` and `on failure` (a group has no policy) |
+| The old version of a file for a rollback | `writefile` with `backup` ([operations.md](operations.md), section 4.2); the hook puts the copy back |
+| Rollback in phases | One group or module for each phase, each with its own `on failure` |
+
+```gdx
+fs.stat "/etc/nginx/nginx.conf" as before
+
+writefile "/etc/nginx/nginx.conf" as conf:
+    content: config
+    backup: "/etc/nginx/nginx.conf.bak"
+
+exec ["systemctl", "restart", "nginx"]:
+    on failure:
+        exec ["mv", "/etc/nginx/nginx.conf.bak", "/etc/nginx/nginx.conf"]:
+            when: conf.changed == true and before.output != null
+
+        exec ["rm", "/etc/nginx/nginx.conf"]:
+            when: conf.changed == true and before.output == null
+
+        exec ["systemctl", "restart", "nginx"]
+```
+
+A backup is made only when a file that exists changes. The hook therefore puts the copy back only if the file was there before the run; a file that the run created is removed. An older copy that a run left behind is never used: when the file changes, its copy is written again first.
+
 [execution.md](execution.md), section 4, defines when the hooks run, what `result` is in them, and what a failure inside a hook means for the run.
 
 ## 27.4. Lifecycle

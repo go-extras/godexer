@@ -1,0 +1,402 @@
+# Backups of files and rollbacks (operations.md, section 4.2; gdx.md,
+# section 27.3; execution.md, sections 4 and 6)
+cases:
+  - name: dry run writes no backup
+    dryRun: true
+    source: |
+      writefile "/etc/app.conf":
+          content: "port=9090\n"
+          backup: "/etc/app.conf.bak"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app.conf", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 416}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "port=8080\n"}
+    status: success
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n", backup: "/etc/app.conf.bak"}
+        state: planned
+        changed: true
+        diff: {before: "port=8080\n", after: "port=9090\n"}
+  - name: backup of a file whose content changes
+    source: |
+      writefile "/etc/app.conf":
+          content: "port=9090\n"
+          backup: "/etc/app.conf.bak"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app.conf", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 416}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "port=8080\n"}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf.bak"}
+        result: {output: null}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf.bak", content: "port=8080\n", permissions: 416}
+        result: {changed: true}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n"}
+        result: {changed: true}
+    status: success
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n", backup: "/etc/app.conf.bak"}
+  - name: no backup of a file with the same content
+    source: |
+      writefile "/etc/app.conf" as conf:
+          content: "port=8080\n"
+          backup: "/etc/app.conf.bak"
+
+      output: conf.changed
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app.conf", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "port=8080\n"}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=8080\n"}
+        result: {changed: false}
+    status: success
+    output: false
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=8080\n", backup: "/etc/app.conf.bak"}
+  - name: no backup of a new file
+    source: |
+      writefile "/etc/app.conf":
+          content: "port=9090\n"
+          backup: "/etc/app.conf.bak"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: null}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n"}
+        result: {changed: true}
+    status: success
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n", backup: "/etc/app.conf.bak"}
+  - name: backup of a link is for its owner only
+    source: |
+      writefile "/etc/app.conf":
+          content: "b"
+          backup: "/root/app.conf.old"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app.conf", kind: "link", size: 0, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 511}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "a"}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/root/app.conf.old"}
+        result: {output: null}
+      - machine: local
+        operation: writefile
+        args: {path: "/root/app.conf.old", content: "a", permissions: 384}
+        result: {changed: true}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "b"}
+        result: {changed: true}
+    status: success
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "b", backup: "/root/app.conf.old"}
+  - name: backup with the path of the file
+    source: |
+      writefile "/etc/app.conf":
+          content: "b"
+          backup: "/etc/app.conf"
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "1:1"}
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "b", backup: "/etc/app.conf"}
+  - name: failed backup leaves the file alone
+    source: |
+      writefile "/etc/app.conf" as conf:
+          content: "b"
+          backup: "/backup/app.conf"
+          policy:
+              allowFail: true
+
+      output: conf.changed
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app.conf", kind: "file", size: 1, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "a"}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/backup/app.conf"}
+        result: {output: null}
+      - machine: local
+        operation: writefile
+        args: {path: "/backup/app.conf", content: "a", permissions: 420}
+        failure: {code: GDX5201}
+    status: success
+    output: false
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "b", backup: "/backup/app.conf"}
+  - name: backup is never written through a link
+    source: |
+      writefile "/etc/app.conf" as conf:
+          content: "b"
+          backup: "/etc/app.conf.bak"
+          policy:
+              allowFail: true
+
+      outputs:
+          changed: conf.changed
+          code: conf.error.code if conf.failed else ""
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app.conf", kind: "file", size: 1, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "a"}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf.bak"}
+        result: {output: {name: "app.conf.bak", path: "/etc/app.conf.bak", kind: "link", size: 8, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 511}}
+    status: success
+    output: {changed: false, code: "GDX5203"}
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "b", backup: "/etc/app.conf.bak"}
+  - name: lost connection before the backup leaves the file unchanged
+    source: |
+      writefile "/etc/app.conf" as conf:
+          content: "b"
+          backup: "/etc/app.conf.bak"
+          policy:
+              allowFail: true
+
+      output: conf.changed
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        failure: {code: GDX5304}
+    status: success
+    output: false
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "b", backup: "/etc/app.conf.bak"}
+  - name: rollback of a configuration when the restart fails
+    source: |
+      writefile "/etc/app.conf" as conf:
+          content: "port=9090\n"
+          backup: "/etc/app.conf.bak"
+
+      exec ["systemctl", "restart", "app"]:
+          on failure:
+              exec ["mv", "/etc/app.conf.bak", "/etc/app.conf"]:
+                  when: conf.changed == true
+
+              exec ["systemctl", "restart", "app"]
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app.conf", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "port=8080\n"}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf.bak"}
+        result: {output: null}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf.bak", content: "port=8080\n", permissions: 420}
+        result: {changed: true}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n"}
+        result: {changed: true}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+        result: {exitCode: 1, stdout: "", stderr: "failed"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["mv", "/etc/app.conf.bak", "/etc/app.conf"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "5:1"}
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n", backup: "/etc/app.conf.bak"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["mv", "/etc/app.conf.bak", "/etc/app.conf"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+  - name: rollback is left out if nothing changed
+    source: |
+      writefile "/etc/app.conf" as conf:
+          content: "port=9090\n"
+          backup: "/etc/app.conf.bak"
+
+      exec ["systemctl", "restart", "app"]:
+          on failure:
+              exec ["mv", "/etc/app.conf.bak", "/etc/app.conf"]:
+                  when: conf.changed == true
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app.conf", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "port=9090\n"}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n"}
+        result: {changed: false}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "5:1"}
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n", backup: "/etc/app.conf.bak"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+  - name: rescue and always of a group
+    source: |
+      group "Deploy":
+          on failure:
+              message "rolling back"
+
+          always:
+              message "cleaning up"
+
+          steps:
+              exec ["deploy-phase-1"]
+
+              exec ["deploy-phase-2"]
+
+      message "not reached"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy-phase-1"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy-phase-2"]}
+        result: {exitCode: 3, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "11:9"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy-phase-1"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy-phase-2"]}
+      - operation: message
+        args: {text: "rolling back"}
+      - operation: message
+        args: {text: "cleaning up"}
+  - name: rescue that lets the run go on
+    files:
+      main.gdx: |
+        import "./deploy.gdx" as deploy
+
+        deploy as rollout:
+            policy:
+                allowFail: true
+
+            on failure:
+                message "rolling back"
+
+        message "deploy: $(rollout.status)"
+      deploy.gdx: |
+        exec ["deploy-phase-1"]
+
+        exec ["deploy-phase-2"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy-phase-1"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy-phase-2"]}
+        result: {exitCode: 3, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - module: deploy.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy-phase-1"]}
+        file: deploy.gdx
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy-phase-2"]}
+        file: deploy.gdx
+      - operation: message
+        args: {text: "rolling back"}
+      - operation: message
+        args: {text: "deploy: failed"}

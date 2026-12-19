@@ -254,6 +254,26 @@ go build -o deploy ./cmd/deploy
 
 The code holds the files of the scenario, which are checked again when it first runs. A program that only loads scenarios at run time uses the package [gdx](gdx) directly: `gdx.Load(os.DirFS("scenarios"), "deploy.gdx")`. [example/compiled](example/compiled) has a compiled scenario with its test.
 
+A failure can be repaired in the hooks `on failure` and `always` of an operation, a group or a module invocation. `writefile` with `backup: "/etc/app.conf.bak"` keeps the old content before it changes, so a hook can put it back:
+
+```gdx
+fs.stat "/etc/app.conf" as before
+
+writefile "/etc/app.conf" as conf:
+    content: config
+    backup: "/etc/app.conf.bak"
+
+exec ["systemctl", "restart", "app"]:
+    on failure:
+        exec ["mv", "/etc/app.conf.bak", "/etc/app.conf"]:
+            when: conf.changed == true and before.output != null
+
+        exec ["rm", "/etc/app.conf"]:
+            when: conf.changed == true and before.output == null
+```
+
+A backup is made only when an existing file changes, so the hooks restore the copy only if the file was there before, and remove a file that the run created.
+
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
 What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).

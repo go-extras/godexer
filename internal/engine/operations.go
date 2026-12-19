@@ -244,8 +244,14 @@ func writeFile(ctx context.Context, c *call) error {
 	if v, ok := c.args["permissions"].(int64); ok {
 		f.Permissions = new(int(v))
 	}
-	if c.dry {
+	if c.dry { // a dry run writes neither the file nor its backup
 		return compareFile(ctx, c, f)
+	}
+	if backup, ok := c.args["backup"].(string); ok {
+		if err := keepOld(ctx, c.host, f, backup); err != nil {
+			c.changed = new(false) // the file was not written
+			return err
+		}
 	}
 	changed, err := c.host.WriteFile(ctx, f)
 	if known, ok := errors.AsType[*host.Error](err); err == nil || ok && known.Code != diag.ConnectionLost {
@@ -302,6 +308,40 @@ func compareFile(ctx context.Context, c *call, f host.File) error {
 		c.changed = new(int(info.Permissions)&0o7777 != *f.Permissions)
 	}
 	return nil
+}
+
+// keepOld copies the content of a file that writefile is about to replace
+// to the path backup (operations.md, section 4.2). The copy is written like
+// any file, so a reader never sees a part of it.
+func keepOld(ctx context.Context, h host.Host, f host.File, backup string) error {
+	if backup == f.Path {
+		return &host.Error{Code: diag.InvalidArgument, Msg: "the backup has the path of the file"}
+	}
+	info, found, err := h.Stat(ctx, f.Path)
+	if err != nil || !found || info.Kind != "file" && info.Kind != "link" {
+		return err // writefile reports what is wrong with the path
+	}
+	old, err := h.ReadFile(ctx, f.Path)
+	if known, ok := errors.AsType[*host.Error](err); ok && known.Code == diag.FileNotFound {
+		return nil // a link to nothing
+	}
+	if err != nil || old == f.Content {
+		return err
+	}
+	// A copy is never written through a link: the link could lead to the
+	// file itself, and then no old copy would remain.
+	switch there, found, err := h.Stat(ctx, backup); {
+	case err != nil:
+		return err
+	case found && there.Kind != "file":
+		return &host.Error{Code: diag.WrongFileKind, Msg: "the backup " + backup + " is not a regular file"}
+	}
+	mode := 0o600 // the permissions of the target of a link are not known
+	if info.Kind == "file" {
+		mode = info.Permissions
+	}
+	_, err = h.WriteFile(ctx, host.File{Path: backup, Content: old, Permissions: &mode, Private: f.Private})
+	return err
 }
 
 func stat(ctx context.Context, c *call) error {

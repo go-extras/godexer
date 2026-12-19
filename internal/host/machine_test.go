@@ -180,20 +180,6 @@ func TestLocal_Exec_OutputStaysOpen(t *testing.T) {
 	c.Assert(runtime.NumGoroutine() <= before, qt.IsTrue)
 }
 
-func TestLocal_ReadFile_Canceled(t *testing.T) {
-	c := qt.New(t)
-	path := t.TempDir() + "/pipe"
-	c.Assert(syscall.Mkfifo(path, 0o600), qt.IsNil)
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	_, err := host.Local{}.ReadFile(ctx, path)
-	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
-	// Let the read end.
-	f, err := os.OpenFile(path, os.O_WRONLY, 0)
-	c.Assert(err, qt.IsNil)
-	c.Assert(f.Close(), qt.IsNil)
-}
-
 func TestWriteFile_Links(t *testing.T) { onEach(t, testLinks) }
 
 func testLinks(t *testing.T, m host.Machine) {
@@ -284,7 +270,7 @@ func testFileFailures(t *testing.T, m host.Machine) {
 	write(t, dir+"/binary", "\xff", 0o644)
 	write(t, dir+"/secret", "x", 0)
 	for _, err := range []error{
-		os.Symlink("loop", dir+"/loop"), syscall.Mkfifo(dir+"/pipe", 0o600),
+		os.Symlink("loop", dir+"/loop"), syscall.Mkfifo(dir+"/pipe", 0o600), os.Symlink("pipe", dir+"/to-pipe"),
 		os.Mkdir(dir+"/locked", 0o500),
 	} {
 		if err != nil {
@@ -314,6 +300,8 @@ func testFileFailures(t *testing.T, m host.Machine) {
 		{"read a directory", read, "", diag.WrongFileKind, false},
 		{"read through a file", read, "binary/x", diag.WrongFileKind, false},
 		{"read bytes", read, "binary", diag.NotText, false},
+		{"read a pipe", read, "pipe", diag.WrongFileKind, false},
+		{"read a link to a pipe", read, "to-pipe", diag.WrongFileKind, false},
 		{"read without permission", read, "secret", diag.PermissionDenied, true},
 		{"write without a directory", save, "nope/x", diag.FileNotFound, false},
 		{"write a directory", save, "", diag.WrongFileKind, false},

@@ -220,6 +220,7 @@ var reasons = []struct{ text, code string }{
 	{"operation not permitted", diag.PermissionDenied},
 	{"not a directory", diag.WrongFileKind},
 	{"is a directory", diag.WrongFileKind},
+	{"not a regular file", diag.WrongFileKind},
 }
 
 // said finds the reason why a script ended with a failure.
@@ -240,7 +241,12 @@ func said(out Exit) error {
 
 // ReadFile implements Host.
 func (m *posix) ReadFile(ctx context.Context, path string) (string, error) {
-	text, err := m.file(ctx, "cat "+quote(operand(path)), "")
+	text, err := m.file(ctx, "f="+quote(operand(path))+`
+if [ -e "$f" ] && [ ! -f "$f" ] && [ ! -d "$f" ]; then
+	echo "$f: not a regular file" >&2
+	exit 1
+fi
+cat "$f"`, "")
 	if err != nil {
 		return "", err
 	}

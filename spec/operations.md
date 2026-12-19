@@ -140,6 +140,7 @@ If the run is canceled, or the deadline of the operation passes, while the proce
 `readfile` returns the whole content of a file as text. Its output is a `string`.
 
 - A symbolic link is followed.
+- The path names a regular file. A directory, a named pipe, a device or another kind of entry is `GDX5203`, and the engine does not read from it: a read from a pipe or a device can wait for ever.
 - The content must be valid UTF-8. It is returned as it is: no byte order mark is removed and no line end is changed. Content that is not valid UTF-8 is the failure `GDX5205`.
 - `changed` is `false`.
 
@@ -163,6 +164,20 @@ More rules:
 - A file that replaces another keeps its owner and its group. If the engine cannot keep them, the operation fails with `GDX5202` and the old file stays.
 - Other attributes of the old file, such as extended attributes and hard links, are not kept.
 - After a failure the target is as it was before, and no temporary file is left.
+
+With `backup`, the old content is kept before it is replaced. This is for a rollback: a hook can put the copy back if a later step fails (gdx.md, section 27.3).
+
+1. `backup` must not be `path` (`GDX4005`).
+2. The engine calls `fs.stat` on `path`. If nothing is there, or it is not a regular file or a symbolic link, no copy is made, and rules 1 to 8 above decide.
+3. Otherwise the engine calls `readfile` on `path`. A link to nothing gives no copy. A content that is not text fails the operation with the error of `readfile`.
+4. If the content is the content to write, no copy is made.
+5. Otherwise the engine calls `fs.stat` on `backup`. If something is there that is not a regular file, a symbolic link included, the operation fails with `GDX5203`. A copy is never written through a link, because the link could lead to `path` itself, and then no old copy would remain.
+6. Then the engine calls `writefile` with `backup` as the path, the old content, and the permissions of the old file; for a symbolic link `0o600`. A copy of sensitive content is sensitive. Then it writes `path`.
+7. A failure in rules 2 to 6 fails the operation before `path` is written, and `changed` is `false`, whatever the failure is.
+
+The copy is replaced every time the content changes, so it holds the content before the last change. The engine does not remove it.
+
+A dry run writes no copy. `writefile` compares as section 4.5 says, and `backup` adds no call.
 
 Replacing a file needs the right to write its directory. The permissions of the old file do not protect it from being replaced. The engine reads the old file to compare it, whatever its size is; if it may not read the file, the operation fails with `GDX5202`.
 
