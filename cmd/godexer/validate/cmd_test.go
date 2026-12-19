@@ -237,6 +237,7 @@ func TestValidateCmd_Limits(t *testing.T) {
 		{name: "lower option wins", manifest: "limits:\n  file: 1GiB\n", flags: []string{"--max-file-size", "10MiB"}, code: 3, err: `(?s).*error\[GDX2107\].*`},
 		{name: "bad option", flags: []string{"--max-file-size", "10MB"}, code: 2, err: `--max-file-size: "10MB" is not a size.*`},
 		{name: "zero option", flags: []string{"--max-project-size", "0"}, code: 2, err: `--max-project-size: the size "0" is zero`},
+		{name: "empty option", flags: []string{"--max-file-size="}, code: 2, err: `--max-file-size: .*`},
 		{name: "bad godexer.yaml", manifest: "limits:\n  file: big\n", code: 2, err: `.*godexer.yaml: limits.file: "big" is not a size.*`},
 	}
 	for _, tt := range tests {

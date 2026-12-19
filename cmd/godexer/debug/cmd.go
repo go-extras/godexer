@@ -59,8 +59,8 @@ type launchArgs struct {
 	ProjectRoot string   `json:"projectRoot"`
 	// MaxFileSize and MaxProjectSize are the limits of size, as the
 	// options of "godexer run" give them.
-	MaxFileSize    string `json:"maxFileSize"`
-	MaxProjectSize string `json:"maxProjectSize"`
+	MaxFileSize    *string `json:"maxFileSize"`
+	MaxProjectSize *string `json:"maxProjectSize"`
 	// Env has environment variables in which the secrets are looked up
 	// before those of the process. The processes of the scenario do not
 	// get them.

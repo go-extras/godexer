@@ -59,6 +59,7 @@ func TestReadManifestLimits(t *testing.T) {
 		{"unknown limit", "limits:\n  files: 1MiB\n", cmdline.ManifestLimits{}, `limits.files: unknown limit; use file or project`},
 		{"bad size", "limits:\n  file: 1MB\n", cmdline.ManifestLimits{}, `limits.file: "1MB" is not a size.*`},
 		{"zero", "limits:\n  project: 0\n", cmdline.ManifestLimits{}, `limits.project: the size "0" is zero`},
+		{"number above int64", "limits:\n  project: 18446744073709551615\n", cmdline.ManifestLimits{}, `limits.project: the size "18446744073709551615" is larger than .*`},
 		{"no size", "limits:\n  file: [1]\n", cmdline.ManifestLimits{}, `limits.file: a size is a string .*`},
 		{"not YAML", "limits: [", cmdline.ManifestLimits{}, "yaml: .*"},
 	}

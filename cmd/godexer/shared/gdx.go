@@ -45,20 +45,34 @@ type LoadOptions struct {
 	// ProjectRoot is the root of the project, or "" to find it.
 	ProjectRoot string
 	// MaxFileSize and MaxProjectSize are the limits of size as a person
-	// wrote them, such as 512MiB. "" takes the limit of godexer.yaml, or
-	// else the default.
-	MaxFileSize    string
-	MaxProjectSize string
+	// wrote them, such as 512MiB. nil takes the limit of godexer.yaml, or
+	// else the default. An empty size that was given is an error.
+	MaxFileSize    *string
+	MaxProjectSize *string
 }
+
+// sizeFlag keeps the value of a flag of size, and whether it was given.
+type sizeFlag struct{ to **string }
+
+func (f sizeFlag) Set(v string) error { *f.to = &v; return nil }
+
+func (f sizeFlag) String() string {
+	if f.to == nil || *f.to == nil {
+		return ""
+	}
+	return **f.to
+}
+
+func (sizeFlag) Type() string { return "size" }
 
 // AddLoadFlags adds the flags that say how a .gdx scenario is loaded.
 func AddLoadFlags(f *pflag.FlagSet, o *LoadOptions) {
 	f.StringVar(&o.ProjectRoot, "project-root", "",
 		"Directory that a .gdx scenario can import files from (default: the nearest directory above the scenario with a "+
 			projectFile+", or else the directory of the scenario)")
-	f.StringVar(&o.MaxFileSize, "max-file-size", "",
+	f.Var(sizeFlag{&o.MaxFileSize}, "max-file-size",
 		"Largest file of a .gdx project, such as 512MiB (default: limits.file of "+projectFile+", or else 256MiB)")
-	f.StringVar(&o.MaxProjectSize, "max-project-size", "",
+	f.Var(sizeFlag{&o.MaxProjectSize}, "max-project-size",
 		"Largest size of all files of a .gdx project together, such as 2GiB (default: limits.project of "+projectFile+", or else 1GiB)")
 }
 
@@ -146,16 +160,17 @@ func (s *Scenario) limits(opts LoadOptions) (project.Limits, error) {
 		out = project.Limits{File: manifest.File, Project: manifest.Project}
 	}
 	for _, o := range []struct {
-		flag, text string
-		to         *int64
+		flag string
+		text *string
+		to   *int64
 	}{
 		{"--max-file-size", opts.MaxFileSize, &out.File},
 		{"--max-project-size", opts.MaxProjectSize, &out.Project},
 	} {
-		if o.text == "" {
+		if o.text == nil {
 			continue
 		}
-		size, err := cmdline.ParseSize(o.text)
+		size, err := cmdline.ParseSize(*o.text)
 		if err != nil {
 			return out, fmt.Errorf("%s: %w", o.flag, err)
 		}

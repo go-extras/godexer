@@ -75,6 +75,10 @@ func ReadManifestLimits(data []byte) (ManifestLimits, error) {
 			text = v
 		case int:
 			text = strconv.Itoa(v)
+		case int64: // a large number on a 32-bit system
+			text = strconv.FormatInt(v, 10)
+		case uint64: // a number above the largest int64
+			text = strconv.FormatUint(v, 10)
 		default:
 			errs = append(errs, fmt.Errorf("limits.%s: a size is a string such as 512MiB, or a number of bytes", key))
 			continue
