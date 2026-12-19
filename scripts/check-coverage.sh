@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Runs the tests with coverage and fails below the threshold.
+# Runs the tests with coverage and fails below the threshold. A statement
+# counts as covered by the tests of any package: the conformance cases of the
+# language run in one package and test several.
 set -euo pipefail
 
-threshold="${COVERAGE_THRESHOLD:-70.0}"
+threshold="${COVERAGE_THRESHOLD:-76.0}"
 profile="${COVERAGE_PROFILE:-coverage.out}"
 
-go test -covermode=atomic -coverprofile="$profile" ./...
+go test -covermode=atomic -coverpkg=./... -coverprofile="$profile" ./...
 
 coverage="$(go tool cover -func="$profile" | awk '/^total:/ {gsub(/%/, "", $3); print $3}')"
 

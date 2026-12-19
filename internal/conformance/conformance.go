@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/go-extras/godexer/diag"
 )
 
 // Error is the first error that a source must produce.
@@ -43,7 +45,23 @@ func Run[T any](t *testing.T, root, stage string, name func(T) string, fn func(*
 	}
 }
 
-func load[T any](t *testing.T, path string) []T {
+// Sources returns the sources of all cases of a stage.
+func Sources(t testing.TB, root, stage string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(root, "conformance", stage, "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, path := range files {
+		for _, c := range load[EvaluateCase](t, path) {
+			out = append(out, c.Source)
+		}
+	}
+	return out
+}
+
+func load[T any](t testing.TB, path string) []T {
 	t.Helper()
 	text, err := os.ReadFile(path)
 	if err != nil {
@@ -58,4 +76,31 @@ func load[T any](t *testing.T, path string) []T {
 		t.Fatalf("%s: %v", path, err)
 	}
 	return file.Cases
+}
+
+// CheckCase is a case of the check stage.
+type CheckCase struct {
+	Name   string `yaml:"name"`
+	Source string `yaml:"source"`
+	OK     bool   `yaml:"ok"`
+	Error  *Error `yaml:"error"`
+}
+
+// EvaluateCase is a case of the evaluate stage. Args and Output are in the
+// notation of spec/portability.md, section 16.
+type EvaluateCase struct {
+	Name   string         `yaml:"name"`
+	Source string         `yaml:"source"`
+	Args   map[string]any `yaml:"args"`
+	Output any            `yaml:"output"`
+	Error  *Error         `yaml:"error"`
+	OK     bool           `yaml:"ok"` // of a check case that Sources reads
+}
+
+// Expect compares the first diagnostic with the one that a case requires.
+func (e *Error) Expect(t *testing.T, d diag.Diagnostic) {
+	t.Helper()
+	if d.Code != e.Code || d.Span.Start.String() != e.At {
+		t.Errorf("got %s %s, want %s at %s", d.Code, d, e.Code, e.At)
+	}
 }

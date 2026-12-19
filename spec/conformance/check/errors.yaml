@@ -1,0 +1,2690 @@
+# The first diagnostic of sources with errors. The sections are those of gdx.md.
+cases:
+  - name: list without common type
+    source: |
+      values:
+          a: [1, "a"]
+    error: {code: GDX2301, at: "2:12"}
+  - name: nested literal does not adapt
+    source: |
+      values:
+          a: [[1], [2.5]]
+    error: {code: GDX2301, at: "2:14"}
+  - name: branches without common type
+    source: |
+      param c: bool
+
+      values:
+          a: 1 if c else "x"
+    error: {code: GDX2301, at: "4:20"}
+  - name: match cases without common type
+    source: |
+      param s: string
+
+      values:
+          a: match s
+              "x": 1
+              else: "y"
+    error: {code: GDX2301, at: "6:15"}
+  - name: records with different fields
+    source: |
+      values:
+          a:
+              - name: "x"
+                port: 1
+              - name: "y"
+    error: {code: GDX2301, at: "5:11"}
+  - name: innermost part of a default
+    source: |
+      param ports: list[int] = [80, "x"]
+    error: {code: GDX2301, at: "1:31"}
+  - name: octal literal is no float
+    source: |
+      param r: float = 0o7
+    error: {code: GDX2301, at: "1:18"}
+  - name: int and float operands
+    source: |
+      param n: int
+      param r: float
+
+      values:
+          a: n + r
+    error: {code: GDX2306, at: "5:10"}
+  - name: is null does not make present
+    source: |
+      type T:
+          d?: string?
+
+      param t: T
+
+      values:
+          n: len(t.d) if not (t.d is null) else 0
+    error: {code: GDX2303, at: "7:12"}
+  - name: type test that cannot be true
+    source: |
+      param n: int
+
+      values:
+          b: n is string
+    error: {code: GDX2306, at: "4:10"}
+  - name: empty list
+    source: |
+      values:
+          a: []
+    error: {code: GDX2307, at: "2:8"}
+  - name: empty list as an argument
+    source: |
+      values:
+          n: len([])
+    error: {code: GDX2307, at: "2:12"}
+  - name: emptyMap without a type
+    source: |
+      values:
+          m: emptyMap()
+    error: {code: GDX2307, at: "2:8"}
+  - name: explicit type argument missing
+    source: |
+      values:
+          a: parse("1")
+    error: {code: GDX2305, at: "2:8"}
+  - name: explicit type argument missing in a pipeline
+    source: |
+      values:
+          a: "1" |> parse
+    error: {code: GDX2305, at: "2:15"}
+  - name: type argument for a function without one
+    source: |
+      values:
+          a: trim[string](" x")
+    error: {code: GDX2305, at: "2:13"}
+  - name: too many type arguments
+    source: |
+      values:
+          a: parse[int, string]("1")
+    error: {code: GDX2305, at: "2:19"}
+  - name: inferred type breaks the constraint
+    source: |
+      values:
+          a: sort([true, false])
+    error: {code: GDX2305, at: "2:8"}
+  - name: argument error comes first
+    source: |
+      values:
+          a: join(nope, 1, 2)
+    error: {code: GDX2001, at: "2:13"}
+  - name: too many arguments
+    source: |
+      values:
+          a: join(["a"], ",", "x")
+    error: {code: GDX2201, at: "2:25"}
+  - name: unknown argument name
+    source: |
+      values:
+          a: join(["a"], sep: ",")
+    error: {code: GDX2202, at: "2:20"}
+  - name: missing argument
+    source: |
+      values:
+          a: join(["a"])
+    error: {code: GDX2203, at: "2:8"}
+  - name: argument bound twice
+    source: |
+      values:
+          a: join(["a"], ",", separator: ";")
+    error: {code: GDX2204, at: "2:25"}
+  - name: no signature fits
+    source: |
+      values:
+          a: len(1)
+    error: {code: GDX2301, at: "2:8"}
+  - name: pipeline stage does not fit
+    source: |
+      values:
+          a: 1 |> trim
+    error: {code: GDX2302, at: "2:13"}
+  - name: unknown function
+    source: |
+      values:
+          a: nope(alsoNope)
+    error: {code: GDX2003, at: "2:8"}
+  - name: unknown field in a construction
+    source: |
+      type Server:
+          name: string
+          port: int = 22
+
+      values:
+          a: Server
+              name: "x"
+              prot: 1
+    error: {code: GDX2002, at: "8:9"}
+  - name: required field not given
+    source: |
+      type Server:
+          name: string
+          port: int = 22
+
+      values:
+          a: Server
+              port: 80
+    error: {code: GDX2203, at: "6:8"}
+  - name: "required field not given, no type name"
+    source: |
+      type Server:
+          name: string
+          port: int = 22
+
+      output: Server =
+          port: 80
+    error: {code: GDX2203, at: "6:5"}
+  - name: unknown and missing field at one position
+    source: |
+      type Server:
+          name: string
+          port: int = 22
+
+      output: Server =
+          nam: "x"
+    error: {code: GDX2002, at: "6:5"}
+  - name: key given twice
+    source: |
+      values:
+          a:
+              x: 1
+              x: 2
+    error: {code: GDX2204, at: "4:9"}
+  - name: value of a typed map
+    source: |
+      values:
+          a: map[int]
+              x: "s"
+    error: {code: GDX2301, at: "3:12"}
+  - name: predeclared name as a parameter
+    source: |
+      param args: string
+    error: {code: GDX2006, at: "1:7"}
+  - name: parameter and value with one name
+    source: |
+      param a: int
+
+      values:
+          a: 1
+    error: {code: GDX2006, at: "4:5"}
+  - name: type with a built-in name
+    source: |
+      type list:
+          a: int
+    error: {code: GDX2006, at: "1:6"}
+  - name: type parameter with a built-in name
+    source: |
+      type Page[string]:
+          total: int
+    error: {code: GDX2007, at: "1:11"}
+  - name: type parameter twice
+    source: |
+      type Page[T, T]:
+          items: list[T]
+    error: {code: GDX2006, at: "1:14"}
+  - name: cycle of record types
+    source: |
+      type A:
+          b: B
+
+      type B:
+          a: list[A]
+    error: {code: GDX2008, at: "1:6"}
+  - name: record type that contains itself
+    source: |
+      type N:
+          next: N?
+    error: {code: GDX2008, at: "1:6"}
+  - name: embedded field collides
+    source: |
+      type A:
+          x: int
+
+      type B:
+          embed A
+          x: string
+    error: {code: GDX2006, at: "6:5"}
+  - name: embedded parameters with an optional field
+    source: |
+      type O:
+          a?: string
+
+      params:
+          embed O
+    error: {code: GDX2301, at: "5:11"}
+  - name: constant argument below the minimum
+    source: |
+      param items: list[int]
+
+      values:
+          a: take(items, -1)
+    error: {code: GDX4005, at: "4:8"}
+  - name: constant argument above the maximum
+    source: |
+      param x: any
+
+      values:
+          a: json(x, indent: 99)
+    error: {code: GDX4005, at: "4:8"}
+  - name: constant argument that is no version
+    source: |
+      param v: string
+
+      values:
+          a: version.lt(v, "x")
+    error: {code: GDX4005, at: "4:8"}
+  - name: constant pattern that is not valid
+    source: |
+      param t: string
+
+      values:
+          a: regex.matches(t, '(')
+    error: {code: GDX2310, at: "4:25"}
+  - name: constant division by zero
+    source: |
+      values:
+          a: 1 / 0
+    error: {code: GDX4002, at: "2:10"}
+  - name: constant error in a branch
+    source: |
+      param c: bool
+
+      values:
+          a: 1 if c else 1 / 0
+    error: {code: GDX4002, at: "4:22"}
+  - name: "output that can be missing, unhandled"
+    source: |
+      type T:
+          d?: string
+
+      param t: T
+
+      output: t.d
+    error: {code: GDX2303, at: "6:9"}
+  - name: null as a default
+    source: |
+      param a: string = null
+    error: {code: GDX2304, at: "1:19"}
+  - name: null as an operand
+    source: |
+      values:
+          a: null + 1
+    error: {code: GDX2304, at: "2:8"}
+  - name: null as an argument
+    source: |
+      values:
+          a: trim(null)
+    error: {code: GDX2304, at: "2:13"}
+  - name: params as a whole in a default
+    source: |
+      param a: string = json(params)
+    error: {code: GDX2008, at: "1:7"}
+  - name: value in a default
+    source: |
+      param a: int = v
+
+      values:
+          v: 1
+    error: {code: GDX2009, at: "1:16"}
+  - name: index of a wrong type
+    source: |
+      param m: map[int]
+
+      values:
+          a: m[1]
+    error: {code: GDX2301, at: "4:10"}
+  - name: index on a number
+    source: |
+      param n: int
+
+      values:
+          a: n[0]
+    error: {code: GDX2306, at: "4:9"}
+  - name: field read on a map
+    source: |
+      param m: map[int]
+
+      values:
+          a: m.x
+    error: {code: GDX2002, at: "4:10"}
+  - name: no second diagnostic for a name with an error
+    source: |
+      values:
+          a: b + 1
+          b: 1 + "x"
+    error: {code: GDX2306, at: "3:10"}
+
+  # Forwarding, collect, match, narrowing, types and constants
+  - name: forward of a value that is no record
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          t: T
+              forward m
+              b: 1
+    error: {code: GDX2205, at: "23:17"}
+  - name: forward of a record that can be null
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          t: T
+              forward os
+              b: 1
+    error: {code: GDX2304, at: "23:17"}
+  - name: forward except an unknown field
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          t: T
+              forward s except [x]
+              b: 1
+    error: {code: GDX2205, at: "23:27"}
+  - name: forward only a field that the target does not have
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          t: T
+              forward s only [a, c]
+              b: 1
+    error: {code: GDX2202, at: "23:28"}
+  - name: forward of a missing field to a required one
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          t: T
+              forward s
+    error: {code: GDX2303, at: "23:17"}
+  - name: forward of a field with another type
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      type U:
+          c: int
+
+      values:
+          u: U
+              forward s
+    error: {code: GDX2301, at: "26:17"}
+  - name: a required field that the source does not give
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      type U:
+          z: int
+
+      values:
+          u: U
+              forward s
+    error: {code: GDX2203, at: "25:8"}
+  - name: collect over a number
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: collect
+          each: x in n
+          item: x
+    error: {code: GDX2301, at: "22:16"}
+  - name: collect over a value of the type any
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: collect
+          each: x in v
+          item: x
+    error: {code: GDX2301, at: "22:16"}
+  - name: collect with an item that can be missing
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: collect
+          each: x in xs
+          item: m["$x"]
+    error: {code: GDX2303, at: "23:11"}
+  - name: collect with a key that is no string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: collect
+          each: x in xs
+          key: x
+          item: x
+    error: {code: GDX2301, at: "23:10"}
+  - name: collect with an item of another type
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: list[string] = collect
+          each: x in xs
+          item: x
+    error: {code: GDX2301, at: "23:11"}
+  - name: a name of an iteration outside of it
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          a: collect
+              each: x in xs
+              item: x
+          b: x
+    error: {code: GDX2001, at: "25:8"}
+  - name: an iteration variable that hides a parameter
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: collect
+          each: n in xs
+          item: 1
+    error: {code: GDX2007, at: "22:11"}
+  - name: two iteration variables with one name
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: collect
+          each: i, i in xs
+          item: 1
+    error: {code: GDX2006, at: "22:14"}
+  - name: match over a float
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: match ratio
+          1: 2
+          else: 3
+    error: {code: GDX2301, at: "21:15"}
+  - name: match over a value that can be null
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: match note
+          "a": 2
+          else: 3
+    error: {code: GDX2304, at: "21:15"}
+  - name: a pattern of another type
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: match n
+          1: 2
+          "a": 4
+          else: 3
+    error: {code: GDX2301, at: "23:5"}
+  - name: is missing does not narrow if it is true
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: m["a"] + 1 if m["a"] is missing else 2
+    error: {code: GDX2303, at: "21:9"}
+  - name: narrowing does not reach another key
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: m["b"] if m["a"] is present else 2
+    error: {code: GDX2303, at: "21:9"}
+  - name: narrowing does not reach a computed key
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: m["$n"] if m["$n"] is present else 2
+    error: {code: GDX2303, at: "21:9"}
+  - name: narrowing does not survive the place
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          a: len(note) if note has value else 0
+          b: len(note)
+    error: {code: GDX2304, at: "23:12"}
+  - name: or narrows its right side if the left is false
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: note == null or len(note) > 0 or note
+    error: {code: GDX2301, at: "21:42"}
+  - name: or does not narrow the result
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: len(note) if note != null or flag else 0
+    error: {code: GDX2304, at: "21:13"}
+  - name: a test of a call does not narrow
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: first(xs) + 1 if first(xs) is present else 0
+    error: {code: GDX2303, at: "21:9"}
+  - name: a comparison with a value does not narrow
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: len(note) if note == "a" else 0
+    error: {code: GDX2304, at: "21:13"}
+  - name: not in front of a number
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: not n
+    error: {code: GDX2301, at: "21:13"}
+  - name: and with a value of the type any
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: flag and v
+    error: {code: GDX2301, at: "21:18"}
+  - name: minus of a string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: -"a"
+    error: {code: GDX2306, at: "21:9"}
+  - name: a list in a string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: "a $(xs) b"
+    error: {code: GDX2301, at: "21:14"}
+  - name: a value that can be missing in a string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: "$(m["a"])"
+    error: {code: GDX2303, at: "21:12"}
+  - name: equality of an int and a float
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: n == ratio
+    error: {code: GDX2306, at: "21:11"}
+  - name: equality of an int and a string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: n == "1"
+    error: {code: GDX2306, at: "21:11"}
+  - name: null with a value that cannot be null
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: n == null
+    error: {code: GDX2306, at: "21:11"}
+  - name: equality of a value that can be missing
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: m["a"] == 1
+    error: {code: GDX2303, at: "21:9"}
+  - name: order of truth values
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: flag < true
+    error: {code: GDX2306, at: "21:14"}
+  - name: order of null
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: null < 1
+    error: {code: GDX2304, at: "21:9"}
+  - name: membership in a list of another type
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: "a" in xs
+    error: {code: GDX2306, at: "21:13"}
+  - name: membership in a list in brackets
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: n in [1, "a"]
+    error: {code: GDX2301, at: "21:18"}
+  - name: membership in a string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: "a" in "abc"
+    error: {code: GDX2306, at: "21:13"}
+  - name: a number as the key of a map
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: n in m
+    error: {code: GDX2306, at: "21:11"}
+  - name: a literal in parentheses stays an int
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: ratio * (2)
+    error: {code: GDX2306, at: "21:15"}
+  - name: an octal literal stays an int
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: ratio * 0o2
+    error: {code: GDX2306, at: "21:15"}
+  - name: a branch of a conditional is no literal
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: ratio * (1 if flag else 2)
+    error: {code: GDX2306, at: "21:15"}
+  - name: mixed numbers in a function
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: max(n, ratio)
+    error: {code: GDX2301, at: "21:16"}
+  - name: type before presence
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: trim(m["a"])
+    error: {code: GDX2301, at: "21:14"}
+  - name: operand types before presence
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: m["a"] + "x"
+    error: {code: GDX2306, at: "21:16"}
+  - name: a field of a record that can be null
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: os.a
+    error: {code: GDX2304, at: "21:9"}
+  - name: an unknown field of a record that can be null
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: os.x
+    error: {code: GDX2002, at: "21:12"}
+  - name: an unknown field in brackets
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: s["x"]
+    error: {code: GDX2002, at: "21:11"}
+  - name: an index of a list that is a string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: xs["a"]
+    error: {code: GDX2301, at: "21:12"}
+  - name: an index of any that is a float
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: v[ratio]
+    error: {code: GDX2301, at: "21:11"}
+  - name: a parameter that does not exist
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: params.nn
+    error: {code: GDX2002, at: "21:16"}
+  - name: an unknown type
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: list[Foo] = []
+    error: {code: GDX2005, at: "21:14"}
+  - name: a list without an element type
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: list = []
+    error: {code: GDX2305, at: "21:9"}
+  - name: a list with two types
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: list[int, string] = []
+    error: {code: GDX2305, at: "21:19"}
+  - name: a type with arguments that takes none
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: T[int] = []
+    error: {code: GDX2305, at: "21:11"}
+  - name: a session as data
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      param z: list[session[ssh]]
+    error: {code: GDX2402, at: "21:15"}
+  - name: a secret as data
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: secret[string] = ""
+    error: {code: GDX2402, at: "21:9"}
+  - name: a cycle of values
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          z: y
+          a: b + 1
+          b: a + 1
+          y: a
+    error: {code: GDX2008, at: "23:5"}
+  - name: a value before it is bound
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          a: b
+
+      values:
+          b: 1
+    error: {code: GDX2009, at: "22:8"}
+  - name: result without an operation
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: result.x
+    error: {code: GDX2009, at: "21:9"}
+  - name: an overflow in a constant
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: 9223372036854775807 + 1
+    error: {code: GDX4001, at: "21:29"}
+  - name: an integer literal outside the range
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: 9223372036854775808
+    error: {code: GDX2308, at: "21:9"}
+  - name: a negative literal outside the range
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: -9223372036854775809
+    error: {code: GDX2308, at: "21:10"}
+  - name: a constant index outside a list
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: [1, 2][2]
+    error: {code: GDX4004, at: "21:15"}
+  - name: a constant conversion that fails
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: parse[int]("x")
+    error: {code: GDX4006, at: "21:9"}
+  - name: a constant part of an expression
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: n + 1 / 0
+    error: {code: GDX4002, at: "21:15"}
+  - name: a constant argument in a pipeline
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: xs |> chunk(0)
+    error: {code: GDX4005, at: "21:15"}
+  - name: a pattern in a constant call
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: regex.matches("a", '(')
+    error: {code: GDX2310, at: "21:28"}
+  - name: a pattern that is not evaluated
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: false and regex.matches("a", '(')
+    error: {code: GDX2310, at: "21:38"}
+  - name: a constant pointer that is none
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: json.decode[int]("1", at: "a")
+    error: {code: GDX4005, at: "21:9"}
+  - name: a name in the default of a field
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      type Z:
+          a: int = n
+    error: {code: GDX2208, at: "22:14"}
+  - name: an unknown name in the default of a field
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      type Z:
+          a: int = nn
+    error: {code: GDX2001, at: "22:14"}
+  - name: a default of a field with another type
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      type Z:
+          a: int = "x"
+    error: {code: GDX2301, at: "22:14"}
+  - name: an unknown name in a list
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: [1, nn, "a"]
+    error: {code: GDX2001, at: "21:13"}
+  - name: convert from a list to a string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: convert[string](xs)
+    error: {code: GDX2301, at: "21:25"}
+  - name: bind of a list
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: bind[T](xs)
+    error: {code: GDX2301, at: "21:17"}
+  - name: bind to a number
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: bind[int](v)
+    error: {code: GDX2301, at: "21:14"}
+  - name: sortBy an unknown field
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          l:
+              - a: 1
+
+      output: sortBy(l, "b")
+    error: {code: GDX2002, at: "25:19"}
+  - name: sortBy of a list of numbers
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: sortBy(xs, "a")
+    error: {code: GDX2305, at: "21:9"}
+  - name: an empty list without a type in a record
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          a:
+              b: []
+    error: {code: GDX2307, at: "23:12"}
+  - name: an empty list in a function
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: first(reverse([]))
+    error: {code: GDX2307, at: "21:23"}
+  - name: a block in the place of a list
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: list[int] =
+          a: 1
+    error: {code: GDX2301, at: "22:5"}
+  - name: a block list in the place of a string
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: string =
+          - "a"
+    error: {code: GDX2301, at: "22:5"}
+  - name: null in a block list
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: list[int] =
+          - 1
+          - null
+    error: {code: GDX2304, at: "23:7"}
+  - name: a text in the place of a number in a map
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: map[list[int]] =
+          a: [1]
+          b: [2, "x"]
+    error: {code: GDX2301, at: "23:12"}
+  - name: embed of a map
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      type Z:
+          embed map[int]
+    error: {code: GDX2301, at: "22:11"}
+  - name: a cycle of types in the middle
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      type A:
+          b: B
+
+      type C:
+          b: B
+
+      type B:
+          c: list[C?]
+    error: {code: GDX2008, at: "24:6"}
+  - name: a parameter that an embedded type declares
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      type P:
+          n: int
+
+      params:
+          embed P
+    error: {code: GDX2006, at: "25:11"}
+  - name: an unknown field of a block comes first
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      values:
+          t: T
+              a: 1
+              b: 2
+              e: nn
+    error: {code: GDX2002, at: "25:9"}
+  - name: two errors in one call
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: trim(nn, mm)
+    error: {code: GDX2001, at: "21:14"}
+  - name: a type argument of an unknown type
+    source: |
+      type S:
+          a: int
+          b?: int
+          c: string
+
+      type T:
+          a: int
+          b: int
+          d: int = 1
+
+      param s: S
+      param os: S? = null
+      param n: int
+      param v: any
+      param m: map[int]
+      param xs: list[int]
+      param note: string? = null
+      param flag: bool
+      param ratio: float
+
+      output: parse[Foo]("1")
+    error: {code: GDX2005, at: "21:15"}
+  - name: a number in a record is no element
+    source: |
+      values:
+          list:
+              - x: 1.5
+              - x: 2
+    error: {code: GDX2301, at: "4:11"}

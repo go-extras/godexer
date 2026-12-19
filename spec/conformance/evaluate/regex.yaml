@@ -1,0 +1,256 @@
+# Regular expressions: portability.md, section 14.
+cases:
+  - name: examples of the specification
+    source: |
+      output: [(regex.find("nginx/1.26.0", '([0-9]+)\.([0-9]+)') ?? []) == ["1.26", "1", "26"], regex.findAll("a1b22", '[0-9]+') == [["1"], ["22"]], regex.replace("abxd", 'x*', "-") == "-a-b-d-", regex.replace("2026-03-01", '(\d+)-(\d+)-(\d+)', '$3.$2.$1') == "01.03.2026", regex.split("a  b \t c", '\s+') == ["a", "b", "c"]]
+    output: [true, true, true, true, true]
+  - name: matches
+    source: |
+      output: [regex.matches("a\n", '^a$'), regex.matches("a\nb", '(?m)^b$'), regex.matches("a\nb", '^b$'), regex.matches("a\nc", 'a.c'), regex.matches("a\nc", '(?s)a.c'), regex.matches("STRAsse", '(?i)straSSE'), regex.matches("\u212a", '(?i)k'), regex.matches("BX", '(?i)[a-c]x'), regex.matches("\u0665", '\d'), regex.matches("\u00e9", '\w'), regex.matches("\u00a0", '\s'), regex.matches("\u000b", '\s'), regex.matches("a foo.", '\bfoo\b'), regex.matches("afoo", '\bfoo\b'), regex.matches("fo", '\Bo'), regex.matches("1", '[^\d]'), regex.matches("a-b.c@", '[\w.-]+@'), regex.matches("\ud83d\ude00", '^.$'), regex.matches("A\ud83d\ude00", '\x41\x{1F600}'), regex.matches("aab", 'a{2,3}b'), regex.matches("aaa", '^a{2}$'), regex.matches("abc", '(a|ab)c'), regex.matches("abba", '^(?:a|b)+$'), regex.matches("]", '[\]]'), regex.matches("b", '[a\-z]'), regex.matches("-", '[-a]'), regex.matches("", '')]
+    output: [false, true, false, false, true, true, false, true, false, false, false, false, true, false, true, false, true, true, true, true, false, true, true, true, false, true, true]
+  - name: alternatives from left to right
+    source: |
+      output: "$((regex.find("abcd", '(ab|a)(bcd|c)?') ?? []) |> join(","))"
+    output: "abc,ab,c"
+  - name: greedy and lazy
+    source: |
+      output: regex.findAll("<a><b>", '<.+?>') == [["<a>"], ["<b>"]] and regex.findAll("<a><b>", '<.+>') == [["<a><b>"]]
+    output: true
+  - name: a group without part in the match
+    source: |
+      output: regex.findAll("ab", '(a)|(b)')
+    output: [["a", "a", ""], ["b", "", "b"]]
+  - name: a group inside a repetition
+    source: |
+      output: regex.findAll("abc", '(\w)+')
+    output: [["abc", "c"]]
+  - name: empty matches
+    source: |
+      output: regex.findAll("aab", 'a*')
+    output: [["aa"], [""]]
+  - name: replace with names of groups
+    source: |
+      output: regex.replace("ab", '(a)(b)', '${2}1$$$0')
+    output: "b1$ab"
+  - name: split
+    source: |
+      output: [regex.split(",a,,b,", ','), regex.split("ab", 'x*'), regex.split("", ',')]
+    output: [["", "a", "", "b", ""], ["ab"], [""]]
+  - name: escape
+    source: |
+      output: [regex.escape("a.b*c[d]{2}(^$$|\\)+?-") == 'a\.b\*c\[d\]\{2\}\(\^\$\|\\\)\+\?-', regex.matches("a.b", regex.escape("a.b")), regex.matches("axb", regex.escape("a.b"))]
+    output: [true, true, false]
+  - name: no match
+    source: |
+      output: regex.find("a", 'b') is missing
+    output: true
+  - name: pattern (
+    args: {"p": "("}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern a)
+    args: {"p": "a)"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern [a"
+    args: {"p": "[a"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern a**"
+    args: {"p": "a**"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern a{2}{3}"
+    args: {"p": "a{2}{3}"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern ^*"
+    args: {"p": "^*"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern (a*)*"
+    args: {"p": "(a*)*"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern (a|)+"
+    args: {"p": "(a|)+"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern (?=a)
+    args: {"p": "(?=a)"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern (?<n>a)"
+    args: {"p": "(?<n>a)"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern (?P<n>a)"
+    args: {"p": "(?P<n>a)"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern a(?i)b
+    args: {"p": "a(?i)b"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern \pL
+    args: {"p": "\\pL"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern [[:alpha:]]"
+    args: {"p": "[[:alpha:]]"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern \A
+    args: {"p": "\\A"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern \z
+    args: {"p": "\\z"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern \Qa\E
+    args: {"p": "\\Qa\\E"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern a*+"
+    args: {"p": "a*+"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern \1
+    args: {"p": "\\1"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern [b-a]"
+    args: {"p": "[b-a]"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern a{3,2}"
+    args: {"p": "a{3,2}"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern a{1001}"
+    args: {"p": "a{1001}"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern \y
+    args: {"p": "\\y"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern {"
+    args: {"p": "{"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern a{,2}"
+    args: {"p": "a{,2}"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern ]"
+    args: {"p": "]"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: "pattern [a-\\d]"
+    args: {"p": "[a-\\d]"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern \b+
+    args: {"p": "\\b+"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: pattern \
+    args: {"p": "\\"}
+    source: |
+      param p: string
+      output: regex.matches("a", p)
+    error: {code: GDX4011, at: "2:9"}
+  - name: replacement $
+    args: {"r": "$"}
+    source: |
+      param r: string
+      output: regex.replace("a", '(a)', r)
+    error: {code: GDX4005, at: "2:9"}
+  - name: replacement $a
+    args: {"r": "$a"}
+    source: |
+      param r: string
+      output: regex.replace("a", '(a)', r)
+    error: {code: GDX4005, at: "2:9"}
+  - name: replacement $2
+    args: {"r": "$2"}
+    source: |
+      param r: string
+      output: regex.replace("a", '(a)', r)
+    error: {code: GDX4005, at: "2:9"}
+  - name: "replacement ${1"
+    args: {"r": "${1"}
+    source: |
+      param r: string
+      output: regex.replace("a", '(a)', r)
+    error: {code: GDX4005, at: "2:9"}
+  - name: "replacement ${x}"
+    args: {"r": "${x}"}
+    source: |
+      param r: string
+      output: regex.replace("a", '(a)', r)
+    error: {code: GDX4005, at: "2:9"}
+  - name: "replacement ${9}"
+    args: {"r": "${9}"}
+    source: |
+      param r: string
+      output: regex.replace("a", '(a)', r)
+    error: {code: GDX4005, at: "2:9"}

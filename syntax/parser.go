@@ -1485,10 +1485,11 @@ func (p *parser) coalesce() Expr {
 	defer p.leave()
 	start := p.tok
 	x := p.logical("or", func() Expr { return p.logical("and", p.not) })
+	at := p.tok.pos
 	if !p.accept("??") {
 		return x
 	}
-	b := &Binary{Op: "??", X: x, Y: p.coalesce()}
+	b := &Binary{Op: "??", At: at, X: x, Y: p.coalesce()}
 	b.Range = p.since(start)
 	return b
 }
@@ -1497,8 +1498,8 @@ func (p *parser) logical(op string, operand func() Expr) Expr {
 	start := p.tok
 	x := operand()
 	for p.tok.isWord(op) {
-		p.next()
-		b := &Binary{Op: op, X: x, Y: operand()}
+		at := p.next().pos
+		b := &Binary{Op: op, At: at, X: x, Y: operand()}
 		b.Range = p.since(start)
 		x = b
 	}
@@ -1541,22 +1542,23 @@ func (p *parser) comparison() Expr {
 	start := p.tok
 	x := p.sum()
 	var out Expr
+	at := p.tok.pos
 	switch op := p.compareOp(); {
 	case op != "":
 		p.next()
 		if op == "not in" {
 			p.next()
 		}
-		b := &Binary{Op: op, X: x, Y: p.sum()}
+		b := &Binary{Op: op, At: at, X: x, Y: p.sum()}
 		b.Range = p.since(start)
 		out = b
 	case p.tok.isWord("is"):
 		p.next()
-		out = p.is(start, x)
+		out = p.is(start, &Is{At: at, X: x})
 	case p.tok.isWord("has"):
 		p.next()
 		p.word("value")
-		out = &Is{Range: p.since(start), X: x, Test: "value"}
+		out = &Is{Range: p.since(start), At: at, X: x, Test: "value"}
 	default:
 		return x
 	}
@@ -1566,8 +1568,8 @@ func (p *parser) comparison() Expr {
 	return out
 }
 
-func (p *parser) is(start *token, x Expr) Expr {
-	e := &Is{X: x}
+// is completes a test after the word "is".
+func (p *parser) is(start *token, e *Is) Expr {
 	switch {
 	case p.tok.isWord("missing"), p.tok.isWord("present"), p.tok.isWord("null"):
 		e.Test = p.next().text
@@ -1584,7 +1586,8 @@ func (p *parser) arithmetic(ops []string, operand func() Expr) Expr {
 	start := p.tok
 	x := operand()
 	for p.tok.kind == tOp && slices.Contains(ops, p.tok.text) {
-		b := &Binary{Op: p.next().text, X: x, Y: operand()}
+		op := p.next()
+		b := &Binary{Op: op.text, At: op.pos, X: x, Y: operand()}
 		b.Range = p.since(start)
 		x = b
 	}
@@ -1616,12 +1619,13 @@ func (p *parser) postfix() Expr {
 	for {
 		switch {
 		case p.tok.isOp("."):
-			p.next()
-			x = &Select{X: x, Name: p.label("a field name")}
+			at := p.next().pos
+			x = &Select{At: at, X: x, Name: p.label("a field name")}
 			x.(*Select).Range = p.since(start)
 		case p.tok.isOp("["):
-			p.next().tight = true
-			i := &Index{X: x, I: p.expr()}
+			open := p.next()
+			open.tight = true
+			i := &Index{At: open.pos, X: x, I: p.expr()}
 			p.op("]")
 			i.Range = p.since(start)
 			x = i

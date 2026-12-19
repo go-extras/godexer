@@ -11,6 +11,8 @@ stages runs only their directories.
 | Directory | Stage | Result |
 |---|---|---|
 | `syntax` | Parsing and formatting | Accepted or rejected, canonical text |
+| `check` | Names, types and constants | Accepted or rejected |
+| `evaluate` | Parameters, values and expressions, without operations | The output, or an error |
 
 ## Files
 
@@ -33,3 +35,25 @@ accepted.
 `error` is the first error in the order of positions. An implementation can
 report more errors after it. Their number, and the text of all messages, are
 its own choice.
+
+## Cases of the `check` stage
+
+| Key | Meaning |
+|---|---|
+| `name` | Unique within the file |
+| `source` | Text of a `.gdx` file. It has no syntax errors |
+| `ok` | `true` if the source must be accepted |
+| `error` | As above. Its position depends on no order of work: see [gdx.md](../gdx.md), section 29.7 |
+
+## Cases of the `evaluate` stage
+
+| Key | Meaning |
+|---|---|
+| `name` | Unique within the file |
+| `source` | Text of a `.gdx` file that the check accepts |
+| `args` | The supplied arguments by name, in the notation of [portability.md](../portability.md), section 16 |
+| `output` | The output in the same notation. `{$missing: true}` if the scenario declares none |
+| `error` | The error that ends the evaluation, with its code and position |
+
+The notation does not keep the order of the fields of a record. Cases where
+the order matters compare the text that `json` or `yaml` returns.
