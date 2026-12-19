@@ -82,6 +82,30 @@ func TestRunCmd_Resume(t *testing.T) {
 	c.Check(string(log), qt.Equals, "first\nthird\n")
 }
 
+func TestRunCmd_ResumeProgress(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	scenario := `exec ["sh", "-c", "echo first >> log"]:
+    description: "First " + "step"
+
+exec ["test", "-e", "ok"]:
+    description: "Needs ok"
+`
+	c.Assert(os.WriteFile("main.gdx", []byte(scenario), 0o600), qt.IsNil)
+	code, _ := execute(t, "--history", "runs", "main.gdx")
+	c.Assert(code, qt.Equals, shared.ExitFailed)
+	c.Assert(os.WriteFile("ok", nil, 0o600), qt.IsNil)
+
+	code, stderr := execute(t, "--history", "runs", "--resume", "last", "main.gdx")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+	// A taken step shows the description of the earlier run.
+	c.Check(stderr, qt.Matches, `- First step \.\.\. taken\n- Needs ok \.\.\. done\n2 operations, 1 done, 1 taken in [0-9.]+[µm]?s\n`)
+	list, err := history.List("runs")
+	c.Assert(err, qt.IsNil)
+	c.Assert(list, qt.HasLen, 2)
+	c.Check(list[1].Steps[0].Description, qt.Equals, "First step")
+}
+
 func TestRunCmd_ResumeRefused(t *testing.T) {
 	tests := []struct {
 		name string

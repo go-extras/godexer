@@ -52,6 +52,7 @@ type Place struct {
 // Entry is an execution in the record of the earlier run.
 type Entry struct {
 	Status, Outcome string
+	Description     string // as the earlier run computed it
 	Changed         *bool // nil if it is not known
 	Attempts        int
 	Duration        time.Duration
@@ -160,6 +161,7 @@ func (s *execution) ask(ctx context.Context, prior *Entry, sc scope) (done, bool
 func (s *execution) take(ctx context.Context, prior *Entry) done {
 	s.result = takenResult(prior)
 	s.event.Taken = true
+	s.event.Description = prior.Description // nothing is evaluated (resume.md, section 4)
 	return s.over(ctx)
 }
 

@@ -115,8 +115,8 @@ func Earlier(rec *Record, place func(diag.Span) diag.Span) (engine.Earlier, erro
 
 func entry(s *Step) (*engine.Entry, error) {
 	e := &engine.Entry{
-		Status: s.Status, Outcome: s.Outcome, Changed: s.Changed, Attempts: s.Attempts,
-		Tolerated: s.Tolerated, Repeatable: s.Repeatable,
+		Status: s.Status, Outcome: s.Outcome, Description: s.Description, Changed: s.Changed,
+		Attempts: s.Attempts, Tolerated: s.Tolerated, Repeatable: s.Repeatable,
 	}
 	if s.Duration != "" {
 		d, err := rt.Parse(s.Duration, types.Duration)
