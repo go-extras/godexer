@@ -13,7 +13,7 @@ import (
 
 func generate(t *testing.T, files gdx.Files, main bool) (string, error) {
 	t.Helper()
-	s, err := project.Load(files, "main.gdx", nil)
+	s, err := project.Load(files, "main.gdx", nil, project.Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
