@@ -218,7 +218,7 @@ The command is a debug adapter: it speaks the Debug Adapter Protocol on standard
 | `env` | Environment variables that come before those of the tool, for example `GDX_SECRET_` variables |
 | `stopOnEntry` | `true` to pause before the first step |
 
-The scenario runs on the machine of the tool, as with `godexer run`, after the same checks of the scenario, the arguments and the secrets. An error in them is the error of the `launch` request. A secret is never asked for on a terminal, because standard input belongs to the protocol. The progress of the run, its output and its error go to the debug console.
+The scenario runs on the machine of the tool, as with `godexer run`, after the same checks of the scenario, the arguments and the secrets. An error in them is the error of the `launch` request. The editor can end the session while the launch prepares; a command that gives a secret is then stopped. A secret is never asked for on a terminal, because standard input belongs to the protocol. The progress of the run, its output and its error go to the debug console.
 
 - The run pauses only before a step: an operation, a module invocation, a group, a `match` step or a block of values. A step with `each` pauses before each of its iterations, in the scope of the iteration, and not at all when its collection is empty. Step over goes from one iteration to the next.
 - A breakpoint is on a line where a step starts. A breakpoint on another line is not verified and is never hit. Its condition is a boolean expression, checked and evaluated in the scope of the step. A condition that cannot be evaluated pauses the run, and the debug console says why.

@@ -37,8 +37,9 @@ type Target struct {
 }
 
 // Launch prepares a scenario from the arguments of a launch request. output
-// gets the progress of the run.
-type Launch func(args json.RawMessage, output io.Writer) (*Target, error)
+// gets the progress of the run. The preparation stops at the end of ctx,
+// when the editor ends the session.
+type Launch func(ctx context.Context, args json.RawMessage, output io.Writer) (*Target, error)
 
 // threadID is the only thread of the protocol.
 const threadID = 1
@@ -46,8 +47,10 @@ const threadID = 1
 // Serve speaks the protocol on in and out until the editor disconnects or
 // in ends. It returns after the end of the run.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, launch Launch) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	a := &adapter{
-		ctx: ctx, launch: launch, out: out, ending: make(chan struct{}),
+		ctx: ctx, cancel: cancel, launch: launch, out: out, ending: make(chan struct{}),
 		breakpoints: make(map[string][]breakpoint), paths: make(map[string]string),
 	}
 	defer func() { a.end(); a.wait() }()
@@ -75,8 +78,14 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, launch Launch) erro
 }
 
 type adapter struct {
-	ctx    context.Context //nolint:containedctx // the context of Serve, which starts the run later
+	// ctx is the context of the session: the launch and the run start
+	// later than Serve. cancel ends it.
+	ctx    context.Context //nolint:containedctx // see above
+	cancel context.CancelFunc
 	launch Launch
+	// preparing has the preparation of the launch, which does not block
+	// the requests that end the session.
+	preparing sync.WaitGroup
 	out    io.Writer
 	writes sync.Mutex
 	seq    int
@@ -88,9 +97,9 @@ type adapter struct {
 	paths       map[string]string       // the canonical paths of files of the scenario
 	breakpoints map[string][]breakpoint // by the canonical path of a file
 	nextID      int
+	launched    bool
 	configured  bool
 	stopOnEntry bool
-	cancel      context.CancelFunc
 	runDone     chan struct{} // closed at the end of the run; nil before it
 	// ending is closed when the editor ends the session.
 	ending     chan struct{}
@@ -187,7 +196,9 @@ func (a *adapter) initialize(r *dap.InitializeRequest) {
 	}})
 }
 
-// launchRun prepares the scenario. The run starts after the configuration.
+// launchRun prepares the scenario while the adapter reads the next
+// requests, so that the editor can end the session during a long
+// preparation. The run starts after the configuration.
 func (a *adapter) launchRun(r *dap.LaunchRequest) {
 	var opts struct {
 		StopOnEntry bool `json:"stopOnEntry"`
@@ -196,7 +207,19 @@ func (a *adapter) launchRun(r *dap.LaunchRequest) {
 		a.fail(&r.Request, "the arguments of the launch request are not valid: "+err.Error())
 		return
 	}
-	t, err := a.launch(r.Arguments, &output{a: a, category: "console"})
+	a.mu.Lock()
+	again := a.launched
+	a.launched = true
+	a.mu.Unlock()
+	if again {
+		a.fail(&r.Request, "the scenario is already launched")
+		return
+	}
+	a.preparing.Go(func() { a.prepare(r, opts.StopOnEntry) })
+}
+
+func (a *adapter) prepare(r *dap.LaunchRequest, stopOnEntry bool) {
+	t, err := a.launch(a.ctx, r.Arguments, &output{a: a, category: "console"})
 	if err != nil {
 		a.fail(&r.Request, err.Error())
 		return
@@ -206,7 +229,7 @@ func (a *adapter) launchRun(r *dap.LaunchRequest) {
 		lines[canonical(t.Path(name))] = set
 	}
 	a.mu.Lock()
-	a.target, a.lines, a.stopOnEntry = t, lines, opts.StopOnEntry
+	a.target, a.lines, a.stopOnEntry = t, lines, stopOnEntry
 	a.mu.Unlock()
 	a.send(&dap.LaunchResponse{Response: response(&r.Request)})
 	a.send(&dap.InitializedEvent{Event: event("initialized")})
@@ -222,13 +245,12 @@ func (a *adapter) start() {
 	if t == nil || !a.configured || a.runDone != nil || a.ended() {
 		return
 	}
-	ctx, cancel := context.WithCancel(a.ctx)
 	done := make(chan struct{})
-	a.cancel, a.runDone = cancel, done
+	a.runDone = done
 	t.Engine.Debug = a.hook
 	go func() {
 		defer close(done)
-		out, err := t.Engine.Run(ctx, t.Program, t.Env)
+		out, err := t.Engine.Run(a.ctx, t.Program, t.Env)
 		code := 0
 		switch {
 		case err != nil:
@@ -255,18 +277,18 @@ func (a *adapter) ended() bool {
 	}
 }
 
-// end stops the run and lets a paused step go on.
+// end stops the preparation and the run, and lets a paused step go on.
 func (a *adapter) end() {
 	a.endingOnce.Do(func() { close(a.ending) })
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.cancel != nil {
 		a.cancel()
 	}
 }
 
-// wait waits for the end of the run, if it started.
+// wait waits for the end of the preparation and of the run, if they
+// started.
 func (a *adapter) wait() {
+	a.preparing.Wait()
 	a.mu.Lock()
 	done := a.runDone
 	a.mu.Unlock()

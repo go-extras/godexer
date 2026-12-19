@@ -3,6 +3,7 @@
 package debugcmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +63,7 @@ type launchArgs struct {
 }
 
 // Launch prepares a scenario from the arguments of a launch request.
-func Launch(raw json.RawMessage, output io.Writer) (*debugger.Target, error) {
+func Launch(ctx context.Context, raw json.RawMessage, output io.Writer) (*debugger.Target, error) {
 	var args launchArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("the arguments of the launch request are not valid: %w", err)
@@ -87,7 +88,7 @@ func Launch(raw json.RawMessage, output io.Writer) (*debugger.Target, error) {
 	}
 	secrets := &cmdline.Secrets{
 		Options: line.Secrets, Manifest: manifest, Root: s.Root(),
-		Getenv: getenv(args.Env), ReadFile: os.ReadFile, Run: cmdline.RunProgram,
+		Getenv: getenv(args.Env), ReadFile: os.ReadFile, Run: cmdline.RunProgramContext(ctx),
 	}
 	values, err := secrets.Values(s.Program)
 	if err != nil {

@@ -621,3 +621,51 @@ func TestDebug_EndBeforeTheRun(t *testing.T) {
 		})
 	}
 }
+
+func TestDebug_EndDuringTheLaunch(t *testing.T) {
+	tests := []struct {
+		name string
+		end  string
+	}{
+		{name: "terminate", end: "terminate"},
+		{name: "disconnect", end: "disconnect"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			files := map[string]string{
+				"main.gdx":     "secret token: string\n\nmessage \"a\"\n",
+				"godexer.yaml": "secrets:\n  token:\n    command: [\"sleep\", \"60\"]\n",
+			}
+			for name, text := range files {
+				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600), qt.IsNil)
+			}
+			c.Setenv("GDX_SECRET_token", "")
+			os.Unsetenv("GDX_SECRET_token")
+			cl := start(c)
+			cl.call("initialize", map[string]any{"adapterID": "godexer"})
+			launch := cl.send("launch", map[string]any{"program": filepath.Join(dir, "main.gdx")})
+			started := time.Now()
+			end := cl.send(tt.end, nil)
+			// The answers come in any order; the launch fails because its
+			// secret command was killed.
+			for got := map[int]bool{}; !got[launch] || !got[end]; {
+				r, ok := cl.next().(dap.ResponseMessage)
+				if !ok {
+					continue
+				}
+				seq := r.GetResponse().RequestSeq
+				got[seq] = true
+				c.Check(r.GetResponse().Success, qt.Equals, seq == end, qt.Commentf("%#v", r))
+				if seq == launch {
+					c.Check(r.GetResponse().Message, qt.Matches, `the secret token: sleep failed: .*`)
+				}
+			}
+			c.Assert(time.Since(started) < 5*time.Second, qt.IsTrue, qt.Commentf("%v", time.Since(started)))
+			if tt.end != "disconnect" {
+				cl.call("disconnect", nil)
+			}
+		})
+	}
+}
