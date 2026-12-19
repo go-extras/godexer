@@ -49,6 +49,10 @@ type Stop struct {
 	// Env is the scope of the step. Read it only while Engine.Debug runs;
 	// the engine does not change it then.
 	Env *eval.Env
+	// Iteration is set before an iteration of a repeated step. Frames[0] is
+	// then the frame of the iteration, and Env has its variables. A
+	// repeated step stops before each iteration and not before the step.
+	Iteration bool
 }
 
 // frames is a stack of frames in a context.
@@ -69,20 +73,47 @@ func (r *run) enterFrame(ctx context.Context, f *Frame) context.Context {
 	return context.WithValue(ctx, framesKey{}, &frames{Frame: *f, outer: outer})
 }
 
-// stop calls the debugger before a step.
+// stop calls the debugger before a step. A repeated step stops before
+// each iteration instead.
 func (r *run) stop(ctx context.Context, s ir.Step, env *eval.Env) {
-	if r.Debug == nil {
+	if r.Debug == nil || repeated(s) {
 		return
 	}
 	at := spanOf(s)
 	if let, ok := s.(*ir.Let); ok && len(let.Vars) > 0 {
 		at = let.Vars[0].Span
 	}
+	r.Debug(ctx, &Stop{Span: at, Frames: framesIn(ctx), Env: env})
+}
+
+// stopIteration calls the debugger before an iteration of a repeated step.
+// ctx has the frame of the iteration and env its variables.
+func (r *run) stopIteration(ctx context.Context, x *ir.Execution, env *eval.Env) {
+	if r.Debug == nil {
+		return
+	}
+	r.Debug(ctx, &Stop{Span: x.Span, Frames: framesIn(ctx), Env: env, Iteration: true})
+}
+
+// framesIn returns the frames of a context, the innermost first.
+func framesIn(ctx context.Context) []Frame {
 	var list []Frame
 	for f, _ := ctx.Value(framesKey{}).(*frames); f != nil; f = f.outer {
 		list = append(list, f.Frame)
 	}
-	r.Debug(ctx, &Stop{Span: at, Frames: list, Env: env})
+	return list
+}
+
+// repeated reports whether a step runs once for each element of a
+// collection.
+func repeated(s ir.Step) bool {
+	switch s := s.(type) {
+	case *ir.Op:
+		return s.Each != nil
+	case *ir.Group:
+		return s.Each != nil
+	}
+	return false
 }
 
 // enter returns the context of the steps of a group or of a module.

@@ -71,7 +71,7 @@ func (a *adapter) hook(ctx context.Context, s *engine.Stop) {
 	}
 	a.mu.Lock()
 	a.paused, a.refs = nil, nil
-	a.mode, a.depth = next, len(s.Frames)
+	a.mode, a.depth = next, depthOf(s)
 	a.mu.Unlock()
 }
 
@@ -95,7 +95,7 @@ func (a *adapter) decide(s *engine.Stop) (reason string, hit []int) {
 	if hit = a.hits(s); len(hit) > 0 {
 		return "breakpoint", hit
 	}
-	depth := len(s.Frames)
+	depth := depthOf(s)
 	if a.mode == into || a.mode == over && depth <= a.depth || a.mode == out && depth < a.depth {
 		return "step", nil
 	}
@@ -130,6 +130,17 @@ func (a *adapter) hits(s *engine.Stop) []int {
 }
 
 var boolType = types.Of(types.Bool)
+
+// depthOf returns the depth of a stop for the stepping. A stop before an
+// iteration belongs to the frame of the repeated step, so that step over
+// goes from one iteration to the next and from the step before to the
+// first iteration.
+func depthOf(s *engine.Stop) int {
+	if s.Iteration {
+		return len(s.Frames) - 1
+	}
+	return len(s.Frames)
+}
 
 // resume lets the paused step go on.
 func (a *adapter) resume(next mode) {

@@ -134,6 +134,7 @@ func (r *run) repeat(ctx context.Context, x *ir.Execution, create func() body, e
 		inner.Set(x.Each.Value, elements[i].value)
 		ev.Key, _ = elements[i].key.(string)
 		at := r.iteration(ctx, x, i, elements[i].key, env)
+		r.stopIteration(at, x, inner)
 		return r.once(at, x, create(), inner, ev, func() { started(); began() })
 	})
 	lost, err := firstFailure(jobs)

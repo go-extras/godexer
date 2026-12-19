@@ -84,6 +84,14 @@ message "after":
         message "cleanup"
 `
 
+const repeatScenario = `message "before"
+
+message "n $n":
+    each: n in [1, 2, 3]
+
+message "after"
+`
+
 const handlerScenario = `param family: string = "debian"
 
 handler reload:
@@ -143,7 +151,11 @@ func TestDebug(t *testing.T) {
 					resume: "stepIn", reason: "step", stack: []string{"lib lib.gdx:3", "scenario main.gdx main.gdx:16"},
 					vars: map[string]string{"who": `"Ann"`}, eval: map[string]string{"name": `error: (?s).*unknown name "name".*`, "params.who": `"Ann"`},
 				},
-				{resume: "stepOut", reason: "step", stack: []string{"scenario main.gdx main.gdx:18"}},
+				{
+					resume: "stepOut", reason: "step", stack: []string{"iteration [0] main.gdx:18", "scenario main.gdx main.gdx:18"},
+					vars: map[string]string{"n": "1"},
+				},
+				{resume: "next", reason: "step", stack: []string{"iteration [1] main.gdx:18", "scenario main.gdx main.gdx:18"}, vars: map[string]string{"n": "2"}},
 				{resume: "continue"},
 			},
 			output: `(?s)hello Ann.*inside 2.*lib Ann.*done 2.*"bye Ann"\n`,
@@ -201,6 +213,40 @@ func TestDebug(t *testing.T) {
 				{resume: "continue", reason: "breakpoint", stack: []string{`group "Both" main.gdx:17`, "scenario main.gdx main.gdx:13"}},
 				{resume: "continue", reason: "breakpoint", stack: []string{`group "Both" main.gdx:18`, "scenario main.gdx main.gdx:13"}},
 				{resume: "continue", reason: "breakpoint", stack: []string{"handler reload main.gdx:4", "scenario main.gdx main.gdx:3"}},
+				{resume: "continue"},
+			},
+		},
+		{
+			name: "condition on an iteration variable", files: map[string]string{"main.gdx": repeatScenario},
+			breakpoints: []bp{{file: "main.gdx", line: 3, condition: "n == 2", verified: true}},
+			stops: []stop{
+				{
+					resume: "configurationDone", reason: "breakpoint",
+					stack: []string{"iteration [1] main.gdx:3", "scenario main.gdx main.gdx:3"}, vars: map[string]string{"n": "2"},
+				},
+				{resume: "continue"},
+			},
+			output: `(?s)before.*n 1.*n 2.*n 3.*after.*`,
+		},
+		{
+			name: "breakpoint in every iteration", files: map[string]string{"main.gdx": repeatScenario},
+			breakpoints: []bp{{file: "main.gdx", line: 3, verified: true}},
+			stops: []stop{
+				{resume: "configurationDone", reason: "breakpoint", vars: map[string]string{"n": "1"}},
+				{resume: "continue", reason: "breakpoint", vars: map[string]string{"n": "2"}},
+				{resume: "continue", reason: "breakpoint", vars: map[string]string{"n": "3"}},
+				{resume: "continue"},
+			},
+		},
+		{
+			name: "step over the iterations", files: map[string]string{"main.gdx": repeatScenario},
+			breakpoints: []bp{{file: "main.gdx", line: 1, verified: true}},
+			stops: []stop{
+				{resume: "configurationDone", reason: "breakpoint", stack: []string{"scenario main.gdx main.gdx:1"}},
+				{resume: "next", reason: "step", stack: []string{"iteration [0] main.gdx:3", "scenario main.gdx main.gdx:3"}},
+				{resume: "next", reason: "step", stack: []string{"iteration [1] main.gdx:3", "scenario main.gdx main.gdx:3"}},
+				{resume: "next", reason: "step", stack: []string{"iteration [2] main.gdx:3", "scenario main.gdx main.gdx:3"}},
+				{resume: "next", reason: "step", stack: []string{"scenario main.gdx main.gdx:6"}},
 				{resume: "continue"},
 			},
 		},

@@ -220,7 +220,7 @@ The command is a debug adapter: it speaks the Debug Adapter Protocol on standard
 
 The scenario runs on the machine of the tool, as with `godexer run`, after the same checks of the scenario, the arguments and the secrets. An error in them is the error of the `launch` request. A secret is never asked for on a terminal, because standard input belongs to the protocol. The progress of the run, its output and its error go to the debug console.
 
-- The run pauses only before a step: an operation, a module invocation, a group, a `match` step or a block of values.
+- The run pauses only before a step: an operation, a module invocation, a group, a `match` step or a block of values. A step with `each` pauses before each of its iterations, in the scope of the iteration, and not at all when its collection is empty. Step over goes from one iteration to the next.
 - A breakpoint is on a line where a step starts. A breakpoint on another line is not verified and is never hit. Its condition is a boolean expression, checked and evaluated in the scope of the step. A condition that cannot be evaluated pauses the run, and the debug console says why.
 - Step over pauses before the next step of the same frame or of an outer one. Step into pauses before the next step, which can be the first step of a group, a module, a case, a handler or a hook. Step out pauses before the next step of an outer frame.
 - The stack has the logical frames of gdx.md, section 28.3: the scenario, module invocations, groups, iterations, the chosen case of a `match` step, handlers and hooks. Each frame shows the step where it is.
