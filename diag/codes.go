@@ -30,6 +30,17 @@ const (
 	ReservedName     = "GDX1205"
 )
 
+// Codes of the YAML form (spec/yaml.md).
+const (
+	MalformedYAML      = "GDX1301"
+	UnsupportedYAML    = "GDX1302"
+	DuplicateYAMLKey   = "GDX1303"
+	UnexpectedKey      = "GDX1304"
+	UnexpectedNode     = "GDX1305"
+	AmbiguousScalar    = "GDX1306"
+	UnsupportedVersion = "GDX1307"
+)
+
 // Codes for names.
 const (
 	UnknownName          = "GDX2001"

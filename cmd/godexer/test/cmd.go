@@ -58,7 +58,7 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	passed, failed := 0, 0
 	for _, path := range args {
 		if !shared.IsGDX(path) {
-			return shared.NewExitErrorf(shared.ExitArguments, "%s is not a .gdx file", path)
+			return shared.NewExitErrorf(shared.ExitArguments, "%s is not a GDX scenario: a .gdx file, or a YAML or JSON file with the key \"version\"", path)
 		}
 		s, err := shared.LoadGDX(path, c.projectRoot)
 		if err != nil {

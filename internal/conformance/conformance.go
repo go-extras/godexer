@@ -111,6 +111,49 @@ func (p Program) Read(name string) (string, error) {
 	return "", fs.ErrNotExist
 }
 
+// YAMLCase is a case of the yaml stage (spec/yaml.md, section 12).
+type YAMLCase struct {
+	Name   string            `yaml:"name"`
+	Source string            `yaml:"source"`
+	GDX    *string           `yaml:"gdx"`
+	Error  *Error            `yaml:"error"`
+	Files  map[string]string `yaml:"files"`
+	OK     bool              `yaml:"ok"`
+}
+
+// The entry files of a case of the yaml stage.
+const (
+	YAMLEntry = "main.yaml"
+	GDXEntry  = Entry
+)
+
+// Entry returns the name of the entry file of a case with files.
+func (c YAMLCase) Entry() string {
+	if _, ok := c.Files[YAMLEntry]; ok || c.Files == nil {
+		return YAMLEntry
+	}
+	return GDXEntry
+}
+
+// Read returns the text of a file of a case.
+func (c YAMLCase) Read(name string) (string, error) {
+	if c.Files == nil && name == YAMLEntry {
+		return c.Source, nil
+	}
+	if text, ok := c.Files[name]; ok {
+		return text, nil
+	}
+	return "", fs.ErrNotExist
+}
+
+// ReadGDX returns the text of the GDX twin of a case with a source.
+func (c YAMLCase) ReadGDX(name string) (string, error) {
+	if name == GDXEntry && c.GDX != nil {
+		return *c.GDX, nil
+	}
+	return "", fs.ErrNotExist
+}
+
 // CheckCase is a case of the check stage.
 type CheckCase struct {
 	Program `yaml:",inline"`
@@ -203,8 +246,15 @@ type Answer struct {
 // Expect compares the first diagnostic with the one that a case requires.
 func (e *Error) Expect(t *testing.T, d diag.Diagnostic) {
 	t.Helper()
-	if d.Code != e.Code || d.Span.Start.String() != e.At || d.Span.File != cmp.Or(e.File, Entry) {
-		t.Errorf("got %s %s, want %s at %s:%s", d.Code, d, e.Code, cmp.Or(e.File, Entry), e.At)
+	e.ExpectIn(t, d, Entry)
+}
+
+// ExpectIn is Expect for a case whose entry file is entry. A position "" is
+// not compared (spec/yaml.md, section 9.4).
+func (e *Error) ExpectIn(t *testing.T, d diag.Diagnostic, entry string) {
+	t.Helper()
+	if d.Code != e.Code || e.At != "" && d.Span.Start.String() != e.At || d.Span.File != cmp.Or(e.File, entry) {
+		t.Errorf("got %s %s, want %s at %s:%s", d.Code, d, e.Code, cmp.Or(e.File, entry), e.At)
 	}
 	if e.Message != "" && d.Message != e.Message {
 		t.Errorf("got the message %q, want %q", d.Message, e.Message)

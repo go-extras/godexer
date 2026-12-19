@@ -70,6 +70,14 @@ func TestTestCmd(t *testing.T) {
 		},
 		{name: "scenario with errors", source: "message text\n", code: shared.ExitScenario},
 		{name: "other file", file: "t.yaml", source: "commands: []\n", code: shared.ExitArguments},
+		{
+			name: "YAML form", file: "t.yaml", args: []string{"-v"}, code: shared.ExitFailed,
+			source: "version: 2\ntemplates:\n  greeting:\n    params:\n      name: {type: string}\n    text: Hello, ${{ name }}!\n" +
+				"tests:\n  Greeting:\n    template: greeting\n    input: {name: Ada}\n    expect: Hello, Ada!\n" +
+				"  Wrong:\n    template: greeting\n    input: {name: Ben}\n    expect: Hello\n",
+			out:    "ok   t.yaml:8:3: Greeting\n1 passed, 1 failed\n",
+			errOut: "FAIL t.yaml:12:3: Wrong\n  got:\n    \"Hello, Ben!\"\n  want:\n    \"Hello\"\n",
+		},
 		{name: "unknown flag", source: template + passing, args: []string{"--nope"}, code: shared.ExitArguments},
 		{name: "no file", noFile: true, code: shared.ExitArguments},
 		{

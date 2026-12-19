@@ -114,6 +114,8 @@ func TestLoad(t *testing.T) {
 		{name: "errors", files: gdx.Files{"main.gdx": "mesage \"a\"\n"}, entry: "main.gdx", err: `(?s)main.gdx:1:1: error\[GDX2004\]: unknown operation "mesage".*`},
 		{name: "no entry", files: gdx.Files{}, entry: "main.gdx", err: `failed to read scenario: file does not exist`},
 		{name: "missing module", files: gdx.Files{"main.gdx": "import \"./m.gdx\" as m\n"}, entry: "main.gdx", err: `(?s).*GDX.*`},
+		{name: "YAML form", files: gdx.Files{"main.yaml": "version: 2\nimports:\n  m: ./lib/m.gdx\nsteps:\n  - m:\n", "lib/m.gdx": "message \"hi\"\n"}, entry: "main.yaml"},
+		{name: "errors in the YAML form", files: gdx.Files{"main.json": `{"version": 2, "steps": [{"mesage": "a"}]}`}, entry: "main.json", err: `(?s)main.json:1:28: error\[GDX2004\].*`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

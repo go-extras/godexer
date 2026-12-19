@@ -1,5 +1,6 @@
 // Package syntax parses and formats scenarios written in GDX, the language
-// specified in spec/gdx.md. It checks structure only: names,
+// specified in spec/gdx.md. It also reads the YAML form of a scenario
+// (spec/yaml.md) into the same tree. It checks structure only: names,
 // types and schemas are the job of the checker.
 package syntax
 
