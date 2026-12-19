@@ -39,6 +39,8 @@ type Command struct {
 	dryRun          bool
 	exitCode        bool
 	events          string
+	resume          string
+	resumeUnknown   string
 }
 
 // New creates the run command.
@@ -77,6 +79,9 @@ func New(ctx *shared.Context) *Command {
 	f.BoolVar(&c.dryRun, "dry-run", false, "Change nothing and report what a run of a .gdx scenario would do")
 	f.BoolVar(&c.exitCode, "exit-code", false, "With --dry-run: exit with 4 if a run would do something")
 	f.StringVar(&c.events, "events", "text", "How a .gdx scenario shows its progress on standard error: text or json")
+	f.StringVar(&c.resume, "resume", "", "Continue the failed run with this id, or the last one, from its record in --history")
+	f.StringVar(&c.resumeUnknown, "resume-unknown", "",
+		"With --resume: perform again (repeat) or count as done (done) the steps whose outcome is unknown")
 
 	return c
 }
@@ -103,8 +108,8 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	if gdx {
 		return c.runGDX(cmd, scenarioPath, args[1:], level)
 	}
-	if c.history != "" {
-		return shared.NewExitErrorf(shared.ExitArguments, "--history is for .gdx scenarios")
+	if c.history != "" || c.resume != "" || c.resumeUnknown != "" {
+		return shared.NewExitErrorf(shared.ExitArguments, "--history and --resume are for .gdx scenarios")
 	}
 	if c.events != "text" {
 		return shared.NewExitErrorf(shared.ExitArguments, "--events is for .gdx scenarios")

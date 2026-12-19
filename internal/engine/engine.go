@@ -42,6 +42,9 @@ type Engine struct {
 	// that run at the same time can call it at the same time. It can be nil;
 	// a run without it has no frames to keep.
 	Debug func(ctx context.Context, s *Stop)
+	// Resume continues an earlier run from its record; nil for a run from the
+	// beginning (resume.md). A dry run cannot continue a run.
+	Resume *Resume
 }
 
 // EventKind says what happened.
@@ -98,6 +101,20 @@ type Event struct {
 	Diff    *Diff
 	Handler string
 	Failure error
+
+	// In has the executions around the step (resume.md, section 3).
+	In []Location
+	// At the end of a step: Tolerated says that allowFail covered its
+	// failure, and Repeatable that the operation is safe to perform again
+	// (resume.md, section 8.2).
+	Tolerated, Repeatable bool
+	// The fields of a resumed run (resume.md, section 10). Taken says that
+	// the result came from the record, and Done that a step with an unknown
+	// outcome counts as done. Undecided says that the step failed with
+	// GDX5401 itself. Anew says that nothing inside the execution was taken:
+	// it is a performed operation, or a group or a module invocation that
+	// started again.
+	Taken, Done, Undecided, Anew bool
 }
 
 // Diff is the old and the new content of a file that a dry run compared.
@@ -119,20 +136,43 @@ func (e *Engine) Run(ctx context.Context, p *ir.Program, env *eval.Env) (any, er
 // tells whether work is left: whether a step is planned or unknown. The
 // output can be rt.Unknown or hold it.
 func (e *Engine) DryRun(ctx context.Context, p *ir.Program, env *eval.Env) (out any, left bool, err error) {
+	if e.Resume != nil {
+		return rt.Missing, false, errors.New("a dry run cannot continue an earlier run")
+	}
 	env.AllowUnknown()
 	return e.run(ctx, p, env, true)
 }
 
 func (e *Engine) run(ctx context.Context, p *ir.Program, env *eval.Env, dry bool) (any, bool, error) {
 	r := &run{Engine: e, dry: dry}
+	if e.Resume != nil {
+		env.AllowNotKept()
+	}
 	if err := r.bindSessions(p, env); err != nil {
 		return rt.Missing, false, err
 	}
 	ctx = r.enterFrame(ctx, &Frame{Kind: FrameScenario, Name: p.Name, Span: diag.Span{File: p.Name}, Index: -1})
 	ctx, stop := e.cleanable(ctx, nil)
 	defer stop()
-	sum, out, err := r.program(ctx, p, env)
+	sum, out, err := r.program(ctx, p, env, true)
 	return out, sum.left, err
+}
+
+// Machines names the machines of the required sessions of the entry
+// scenario, by the names of the sessions (command-line.md, "History").
+func (e *Engine) Machines(p *ir.Program) map[string]string {
+	out := make(map[string]string)
+	for _, n := range p.Needs {
+		if n.Session == "" {
+			continue
+		}
+		if m := e.Sessions[n.Var.Name]; m != nil {
+			out[n.Var.Name] = m.Name()
+		} else if e.Host != nil {
+			out[n.Var.Name] = e.Host.Name()
+		}
+	}
+	return out
 }
 
 // bindSessions gives the required sessions of the entry scenario their
@@ -181,7 +221,8 @@ func (r *run) report(ev *Event) {
 	}
 }
 
-func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (effects, any, error) {
+// program runs an entry file, or a module if entry is false.
+func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env, entry bool) (effects, any, error) {
 	sessions, err := r.enter(p.Head, env)
 	defer func() { r.leave(sessions) }()
 	if err != nil {
@@ -195,7 +236,7 @@ func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (effect
 	if err != nil {
 		return sum, rt.Missing, err
 	}
-	out, err := sum.output(p.Output, env)
+	out, err := sum.output(p.Output, env, !entry)
 	return sum, out, err
 }
 
@@ -220,14 +261,19 @@ func (e *effects) add(more effects) {
 }
 
 // output evaluates the output of a sequence that has ended. A failure of it
-// does not mean that the sequence was not started.
-func (e *effects) output(x ir.Expr, env *eval.Env) (any, error) {
+// does not mean that the sequence was not started. If waits is true, a value
+// that a resumed run did not keep makes the output not kept, instead of an
+// error (resume.md, section 7.2).
+func (e *effects) output(x ir.Expr, env *eval.Env, waits bool) (any, error) {
 	if x == nil {
 		return rt.Missing, nil
 	}
 	out, err := eval.Eval(x, env)
-	if errors.Is(err, eval.ErrUnknown) {
+	switch {
+	case errors.Is(err, eval.ErrUnknown):
 		return rt.Unknown, nil
+	case waits && eval.NotKept(err):
+		return rt.NotKept, nil
 	}
 	if err != nil {
 		e.began, e.lost = true, false
@@ -374,7 +420,7 @@ func (r *run) branch(ctx context.Context, s *ir.Choice, env *eval.Env, res *resu
 		ctx = r.enterFrame(ctx, &Frame{Kind: FrameCase, Name: "match", Span: s.Span, Index: -1, Caller: env})
 		sum, err := r.sequence(ctx, b.Steps, inner)
 		if err == nil {
-			res.output, err = sum.output(b.Output, inner)
+			res.output, err = sum.output(b.Output, inner, true)
 		}
 		res.duration = time.Since(start)
 		return sum, err

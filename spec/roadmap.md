@@ -33,6 +33,7 @@ The largest risk is a specification that runs ahead of the implementation. The n
 | Batches, rolling runs, failure limits | `each`, `concurrency`, `maxFailures` | Function `chunk` | | A `serial` keyword |
 | Unreachable hosts | Failed iteration, `outcome` | | Report | A separate host state |
 | Running a part | Parameters, `when`, small modules | | Runs any module file | Tags |
+| Continuing after a failure | Results, `changed`, `recovery` | Capability `reconciliation` | `--history`, `--resume` | A start step by name, a file of failed hosts |
 | Secrets at rest | `secret` declarations only | | Secret providers | Encrypted text in scenarios |
 | Sharing modules | `extension`, `import` | Extensions made of GDX modules | Fetching, vendoring, lock file | Fetching during a run |
 | Requirements on the target | | Session types | | An agent, an interpreter |
@@ -130,6 +131,28 @@ Left out as a language feature. A tag in Ansible is an untyped switch that every
 - Small modules. Every file is a module, and the executor can run any of them directly.
 
 Open point: if this proves too heavy in practice, the tool could accept the names of top-level groups to run. That needs no change of the language.
+
+### Continuing after a failure
+
+The first answer is the one that Ansible gives: run the scenario again. `writefile` and the operations that describe a state compare before they change, and a process can have a guard. This always works, and it needs no record.
+
+For a long run Ansible adds three aids. A retry file lists the hosts that failed, for `--limit`. `--start-at-task` begins at a task that the person names. `--step` asks before every task. None of them keeps what the first run learned: a registered variable of a task that is left out is not defined, a handler that was notified and did not run is lost, and a task that changed something in the first run reports no change in the second.
+
+GDX keeps a record of every run with `--history`, and `--resume` continues a failed run from it ([resume.md](resume.md)). One option does the work of the three aids:
+
+- The run goes on at the step that failed. Nobody has to name it.
+- The results of the steps before it come from the record. A later step reads the values of the first run, `changed` is what it was, and a handler that the first run still owed runs.
+- An iteration that came to its end is not performed again, and a machine whose steps are all done is not contacted. No list of hosts is needed.
+- A step whose outcome is unknown is performed again only if that is safe, or if the person says so.
+
+The design is small on purpose:
+
+- A record is used only with the same program and the same arguments. After an edit the scenario runs from the beginning, as it does today.
+- The resumed run trusts the record and looks at no machine twice. A second look would see the changes of the first run and take the path of a run that has nothing to do.
+- A group or a module invocation with hooks starts again as a whole, because its hooks cleaned up after the failure.
+- A sensitive value is never written. A resumed run that needs one stops.
+
+Open: to continue after an edit of the scenario; a record that is written while the run goes on, for a tool that is killed; a question on a terminal for each step with an unknown outcome; and a path that a process creates or removes, as one more reason to call the process safe to perform again.
 
 ### Secrets at rest
 

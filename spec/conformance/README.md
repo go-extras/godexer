@@ -77,3 +77,7 @@ the script.
 
 A case with `dryRun: true` makes a dry run. [dry-run.md](../dry-run.md),
 section 10, defines what `world` and `calls` hold in such a case.
+
+A case with `earlier` makes two runs: an earlier run, and a run that
+continues it from its record. [resume.md](../resume.md), section 12, defines
+the keys of such a case.

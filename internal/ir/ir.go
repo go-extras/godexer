@@ -255,6 +255,9 @@ type (
 		Node
 		X    Expr
 		Name string
+		// NameAt is the position of the name of the field, if it is
+		// written after a dot.
+		NameAt diag.Pos
 	}
 
 	// Index reads an element of a list or a map.

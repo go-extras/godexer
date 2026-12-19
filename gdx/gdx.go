@@ -8,13 +8,16 @@ package gdx
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 
 	"github.com/go-extras/godexer/internal/engine"
 	"github.com/go-extras/godexer/internal/eval"
+	"github.com/go-extras/godexer/internal/history"
 	"github.com/go-extras/godexer/internal/host"
 	internallogger "github.com/go-extras/godexer/internal/logger"
 	"github.com/go-extras/godexer/internal/progress"
@@ -57,7 +60,21 @@ type Options struct {
 	Log io.Writer
 	// Abort ends the cleanup of a canceled run when it is closed.
 	Abort <-chan struct{}
+	// Resume is the record of an earlier run that failed, as the JSON
+	// object of spec/command-line.md, "History". The run continues that run
+	// (spec/resume.md). nil runs the scenario from the beginning.
+	Resume []byte
+	// ResumeUnknown decides about the steps whose outcome in the earlier run
+	// is unknown: "repeat", "done", or "" for no decision.
+	ResumeUnknown string
+	// Record gets the record of the run as JSON when the run ends. A later
+	// run can continue it with Resume. nil keeps no record.
+	Record func(record []byte)
 }
+
+// ErrRefused says that the record of Options.Resume cannot be continued.
+// Nothing ran.
+var ErrRefused = history.ErrRefused
 
 // Run runs the scenario on the local machine. args is a JSON object with
 // the arguments; nil gives none. The result is the output of the scenario
@@ -88,7 +105,16 @@ func (s *Scenario) Run(ctx context.Context, args []byte, opts Options) ([]byte, 
 	if opts.Log != nil {
 		e.Report = progress.New(opts.Log, internallogger.InfoLevel, s.s.Place).Report
 	}
+	record, err := s.record(e, given, opts)
+	if err != nil {
+		return nil, err
+	}
 	out, err := e.Run(ctx, p, env)
+	if record != nil {
+		if data, problem := json.Marshal(record.Finish(err)); problem == nil {
+			opts.Record(data)
+		}
+	}
 	if err != nil {
 		return nil, s.wrap(err)
 	}
@@ -96,6 +122,43 @@ func (s *Scenario) Run(ctx context.Context, args []byte, opts Options) ([]byte, 
 		return nil, nil
 	}
 	return []byte(rt.JSON(out, p.Output.Base().Type)), nil
+}
+
+// record prepares the record of a run and the continuation of an earlier
+// run. It returns nil if nobody gets the record.
+func (s *Scenario) record(e *engine.Engine, given map[string]any, opts Options) (*history.Recorder, error) {
+	if opts.Resume == nil && opts.Record == nil {
+		return nil, nil
+	}
+	name, _ := os.Hostname()
+	record := history.Start(s.s.Entry, os.Getenv("USER"), name, nil)
+	record.Describe(history.Digest(s.s.Entry, s.s.Files()), given, e.Machines(s.s.Program))
+	if opts.Resume != nil {
+		var earlier history.Record
+		if err := history.Decode(opts.Resume, &earlier); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrRefused, err)
+		}
+		if err := history.Check(&earlier, history.Digest(s.s.Entry, s.s.Files()), given, e.Machines(s.s.Program)); err != nil {
+			return nil, err
+		}
+		found, err := history.Earlier(&earlier, nil)
+		if err != nil {
+			return nil, err
+		}
+		e.Resume = &engine.Resume{Earlier: found, Decision: opts.ResumeUnknown}
+		record.Continue(&earlier)
+	}
+	if opts.Record == nil {
+		return nil, nil
+	}
+	prev := e.Report
+	e.Report = func(ev engine.Event) {
+		if prev != nil {
+			prev(ev)
+		}
+		record.Report(ev)
+	}
+	return record, nil
 }
 
 func secret(v string, t types.Type) any {

@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [dry-run.md](dry-run.md), [secrets.md](secrets.md), [sessions.md](sessions.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md), [network.md](network.md) (proposed) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [dry-run.md](dry-run.md), [resume.md](resume.md), [secrets.md](secrets.md), [sessions.md](sessions.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md), [network.md](network.md) (proposed) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -37,6 +37,7 @@
 | Operations | `operations.md` defines the primitive operations, the result record, the failure codes and the end of a run |
 | Modules | Defined the files of a project, import cycles, what a module exports, and the result of a module invocation |
 | Execution | `execution.md` defines repetition, groups, selection, policies, hooks, deadlines and cancellation |
+| Resumed runs | `resume.md` defines how a run continues an earlier run from its record |
 | Sensitive values | `secrets.md` defines the levels of sensitivity, the sinks, redaction, and where a tool gets secrets |
 | Sessions | `sessions.md` defines the lifetime of a session, the session types `local`, `ssh` and `sudo`, the operations of `host` on another machine, and lost connections |
 | Dry run | `dry-run.md` defines which steps a dry run performs, unknown values, the prediction of handlers and the report |
@@ -2874,6 +2875,8 @@ It does not implicitly modify the policies of individual internal operations.
 
 Automatic replay of an entire scenario is prohibited unless the module explicitly supports safe replay or reconciliation.
 
+A resumed run is not such a replay. A person asks for it, and the steps that the earlier run finished are taken from its record. A module starts again from its first step only where [resume.md](resume.md), section 5.2, says so.
+
 ## 13.13. What a module exports
 
 Through its alias, an importing file can use these parts of a module.
@@ -4962,6 +4965,8 @@ target.file path:
 The last example requires a file provider supporting reconciliation.
 
 [sessions.md](sessions.md), section 6, defines the failures of a session with their codes, what happens when a connection is lost, and what `recovery` then decides.
+
+[resume.md](resume.md), section 8, says what happens to an operation with an unknown outcome when a person continues the run that it ended.
 
 ## 26.4. Recovery decision table
 

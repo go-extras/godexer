@@ -188,6 +188,23 @@ type RunCase struct {
 	Calls    []*Call `yaml:"calls"`
 	// DryRun makes the case a dry run (spec/dry-run.md, section 10).
 	DryRun bool `yaml:"dryRun"`
+	// Earlier makes the case a resumed run, and Unknown is its decision
+	// for steps with an unknown outcome (spec/resume.md, section 12).
+	Earlier *Earlier `yaml:"earlier"`
+	Unknown string   `yaml:"unknown"`
+}
+
+// Earlier is the run that a resumed run continues.
+type Earlier struct {
+	World    []*Answer `yaml:"world"`
+	CancelAt any       `yaml:"cancelAt"`
+	// Error is compared if it is given.
+	Error *Error `yaml:"error"`
+	// Args replaces the arguments of the case if it is given.
+	Args map[string]any `yaml:"args"`
+	// Earlier makes the earlier run a resumed run itself.
+	Earlier *Earlier `yaml:"earlier"`
+	Unknown string   `yaml:"unknown"`
 }
 
 // Machine is a scripted machine (spec/sessions.md, section 9).

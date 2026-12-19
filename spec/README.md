@@ -14,6 +14,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [operations.md](operations.md) | The primitive operations and the state operations, the result of an operation, failures, the end of a run | Normative |
 | [execution.md](execution.md) | Repetition, groups, selection, policies, hooks, deadlines and cancellation | Normative |
 | [dry-run.md](dry-run.md) | Dry runs: what is performed, unknown values, the prediction of handlers, the report | Normative |
+| [resume.md](resume.md) | Resumed runs: which steps are taken from the record of an earlier run, values that are not kept, unknown outcomes | Normative |
 | [secrets.md](secrets.md) | Sensitive values: levels, sinks, redaction, sources of secrets | Normative |
 | [sessions.md](sessions.md) | Sessions: lifetime, the session types, operations on another machine, lost connections | Normative |
 | [events.md](events.md) | The format of the event stream, version 1 | Normative for a stream of events |
@@ -149,6 +150,7 @@ A run reports events. [events.md](events.md) gives them a format: JSON, one obje
 - The events of one frame are in order. Events of frames that run concurrently can interleave; a test compares them frame by frame.
 - Durations and timestamps are in the events but are not compared by tests.
 - In a dry run, the end of a step also says whether the step is planned or unknown, and carries the diff of a file that would change (dry-run.md, section 9).
+- In a resumed run, the end of a step says whether its result was taken from the record of the earlier run (resume.md, section 4). A taken operation has no start.
 
 ## Extensions in a separate process
 
@@ -219,13 +221,14 @@ A run case replaces the machines with a script.
 |---|---|
 | `name`, `source`, `files`, `args` | As above |
 | `world` | The script: a list of entries, each for one operation on a machine |
-| `status` | The expected status of the run: `success` or `failed` |
+| `status` | The expected status of the run: `success` or `failed`; `refused` for a resumed run whose record cannot be used |
 | `output` | The expected output of the scenario, in the notation of portability.md, section 16 |
 | `error` | For a failed run: `code` and `at`; `file` if the failure is not in the entry file; `frames` if it is inside a module; `message` for the code `GDX5001` |
 | `calls` | The operations that the run performs, in their order |
 | `cancelAt` | The time on the clock of the case at which the run is canceled |
 | `machines`, `sessions` | The scripted machines of the case by name, and the machines of the required sessions of the entry scenario (sessions.md, section 9) |
 | `dryRun` | `true` for a dry run. dry-run.md, section 10, gives the keys that such a case adds to the entries of `calls` |
+| `earlier`, `unknown` | For a resumed run: the earlier run that the case continues, and the decision for steps with an unknown outcome (resume.md, section 12) |
 
 An entry of `world`:
 
@@ -260,7 +263,7 @@ Rules:
 - The script stands for the machine, not for the engine. It returns what a machine observes, such as the exit code of a process. The engine under test applies `okCodes` and `readOnly`, evaluates `output`, and decides how the run goes on.
 - `message`, `sleep` and `fail` are performed by the engine and have no entry in `world`. `sleep` does not wait in a test.
 - An operation is answered by the first entry that was not used before and that has its machine, its operation and its arguments. An operation without such an entry fails the case. So does an entry that is not used.
-- `calls` lists every operation that started, also `message`, `sleep` and `fail`. An operation that was skipped is not listed.
+- `calls` lists every operation that started, also `message`, `sleep` and `fail`. An operation that was skipped is not listed. Neither is one that a resumed run took from the record.
 - A composed operation, such as `facts` or `package`, has one entry in `calls`. The calls of `host` that it makes are answered by entries of `world` and are not listed in `calls`.
 - An invocation of `sh` is an `exec` (operations.md, section 3.7). In `world` and in `calls` it is an entry of `exec`, with the `cmd` and the `env` of that section. A command line is the list of its words.
 - The `duration` of a result is never part of a case.

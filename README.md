@@ -296,6 +296,8 @@ A dry run trusts `readOnly: true`. An `exec` with it runs in a dry run too, so t
 
 `godexer run --history runs/ scenario.gdx` keeps a record of the run in `runs/`: who ran which scenario, when, the steps with their status and whether they changed something, and the error. Secrets are never recorded. `godexer history runs/` lists the runs, and `godexer history runs/ --last` shows the last one.
 
+`godexer run --history runs/ --resume last scenario.gdx` continues the last run after a failure. The steps that it finished are taken from its record and are not performed again, and the progress shows them as `taken`; the run goes on at the step that failed. The scenario files and the arguments must be the same as in that run. A step whose outcome is unknown, for example because the connection was lost, is performed again only if that is safe; otherwise the run stops and asks for `--resume-unknown=repeat` or `--resume-unknown=done`. A value that the record does not keep, such as a sensitive output, cannot be used by a resumed run. [spec/resume.md](spec/resume.md) has the rules.
+
 An inventory of hosts is typed data: a list of records in a YAML or JSON file that `--args-file` passes, or the output of a program that `json.decode` reads. The scenario selects the hosts, for example by a group, and opens a session for each. [example/inventory](example/inventory) shows a static and a dynamic inventory.
 
 `godexer compile` turns a scenario into Go code. By default the code has a function with a struct for the parameters and a Go type for the output:

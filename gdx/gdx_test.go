@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"testing"
 	"time"
 
@@ -170,4 +171,41 @@ func TestDuration(t *testing.T) {
 	}
 	var d gdx.Duration
 	qt.Check(t, json.Unmarshal([]byte(`"5 seconds"`), &d), qt.ErrorMatches, `.*is not a valid duration`)
+}
+
+func TestRun_Resume(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	s, err := gdx.Load(gdx.Files{"main.gdx": `exec ["sh", "-c", "echo first >> log"]
+
+exec ["test", "-e", "ok"]
+
+exec ["sh", "-c", "echo third >> log"]
+`}, "main.gdx")
+	c.Assert(err, qt.IsNil)
+	var record []byte
+	keep := func(data []byte) { record = data }
+	_, err = s.Run(t.Context(), nil, gdx.Options{Record: keep})
+	c.Assert(err, qt.Not(qt.IsNil))
+	c.Assert(os.WriteFile("ok", nil, 0o600), qt.IsNil)
+
+	failed := record
+	_, err = s.Run(t.Context(), nil, gdx.Options{Resume: failed, Record: keep})
+	c.Assert(err, qt.IsNil)
+	log, err := os.ReadFile("log")
+	c.Assert(err, qt.IsNil)
+	c.Check(string(log), qt.Equals, "first\nthird\n")
+	var rec struct {
+		Resumes string `json:"resumes"`
+		Status  string `json:"status"`
+	}
+	c.Assert(json.Unmarshal(record, &rec), qt.IsNil)
+	c.Check(rec.Status, qt.Equals, "success")
+	c.Check(rec.Resumes, qt.Not(qt.Equals), "")
+
+	// A run that succeeded has nothing left.
+	_, err = s.Run(t.Context(), nil, gdx.Options{Resume: record})
+	c.Check(errors.Is(err, gdx.ErrRefused), qt.IsTrue)
+	_, err = s.Run(t.Context(), []byte(`{}`), gdx.Options{Resume: []byte(`{"version": 7}`)})
+	c.Check(errors.Is(err, gdx.ErrRefused), qt.IsTrue)
 }

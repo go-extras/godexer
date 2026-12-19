@@ -31,6 +31,9 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	if err := c.checkFlags(cmd); err != nil {
 		return err
 	}
+	if err := c.checkResume(); err != nil {
+		return err
+	}
 	s, err := shared.LoadGDX(path, c.projectRoot)
 	if err != nil {
 		return err
@@ -63,7 +66,7 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 
 	ctx, cancel := c.withTimeout(cmd.Context())
 	defer cancel()
-	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, cancels()...)
 	defer stop()
 	var show progress.Reporter = progress.New(cmd.ErrOrStderr(), level, s.Place)
 	if c.events == "json" {
@@ -73,9 +76,11 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	if c.dryRun {
 		return c.dryRunGDX(ctx, cmd, s, env, e, show)
 	}
-	var record *history.Recorder
-	if c.history != "" {
-		record = history.Start(path, currentUser(), hostName(), s.Place)
+	record, err := c.recording(cmd.ErrOrStderr(), path, s, line.Args, e)
+	if err != nil {
+		return err
+	}
+	if record != nil {
 		e.Report = func(ev engine.Event) { show.Report(ev); record.Report(ev) }
 	}
 	out, err := e.Run(ctx, s.Program, env)
@@ -84,6 +89,7 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 		if _, problem := history.Write(c.history, record.Finish(err)); problem != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "the record of the run could not be written: %v\n", problem)
 		}
+		nameUndecided(cmd.ErrOrStderr(), record)
 	}
 	if err != nil {
 		if c.events == "json" { // the stream has the error
@@ -185,10 +191,22 @@ func secondSignal(ctx context.Context) <-chan struct{} {
 	out := make(chan struct{})
 	context.AfterFunc(ctx, func() {
 		signals := make(chan os.Signal, 1)
-		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+		signal.Notify(signals, append(cancels(), os.Interrupt)...)
 		<-signals
 		close(out)
 	})
+	return out
+}
+
+// cancels returns the signals that cancel a run besides the interrupt, which
+// main handles: the termination signal, and the hang-up signal unless the
+// tool was started with it ignored. A run whose terminal went away then ends
+// in order and leaves its record.
+func cancels() []os.Signal {
+	out := []os.Signal{syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		out = append(out, syscall.SIGHUP)
+	}
 	return out
 }
 

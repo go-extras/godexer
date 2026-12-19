@@ -1,0 +1,577 @@
+# Resumed runs (resume.md). A case makes the run of "earlier" first, and
+# then continues it from its record.
+cases:
+  - name: failed step is performed and the steps before it are taken
+    source: |
+      exec ["build"] as build:
+          output: trim(result.stdout)
+
+      exec ["upload", build.output]
+
+      exec ["publish", build.output]
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["build"]}
+          result: {exitCode: 0, stdout: "app-1.2.tar\n", stderr: ""}
+        - machine: local
+          operation: exec
+          args: {cmd: ["upload", "app-1.2.tar"]}
+          result: {exitCode: 1, stdout: "", stderr: "no route\n"}
+      error: {code: GDX5101, at: "4:1"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["upload", "app-1.2.tar"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["publish", "app-1.2.tar"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["upload", "app-1.2.tar"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["publish", "app-1.2.tar"]}
+  - name: skipped step and tolerated failure are taken
+    source: |
+      param fast: bool
+
+      exec ["test-suite"]:
+          when: not fast
+
+      exec ["stop", "app"] as stop:
+          policy:
+              allowFail: true
+
+      exec ["start", "app"]
+
+      output: stop.failed
+    args: {fast: true}
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["stop", "app"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+        - machine: local
+          operation: exec
+          args: {cmd: ["start", "app"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "10:1"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["start", "app"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["start", "app"]}
+  - name: taken step notifies the handler that did not run
+    source: |
+      handler reload:
+          exec ["reload"]
+
+      writefile "/etc/app.conf":
+          content: "port = 80\n"
+          notify: reload
+
+      exec ["check"]
+    earlier:
+      world:
+        - machine: local
+          operation: writefile
+          args: {path: "/etc/app.conf", content: "port = 80\n"}
+          result: {changed: true}
+        - machine: local
+          operation: exec
+          args: {cmd: ["check"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "8:1"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["check"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["reload"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["check"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["reload"]}
+  - name: machine whose steps are all taken is not contacted
+    source: |
+      param servers: list[string]
+
+      secret key: ssh.identity
+
+      group "Server":
+          each: server in servers
+
+          sessions:
+              remote: ssh
+                  host: server
+                  user: "deploy"
+                  identity: key
+
+          steps:
+              remote.exec ["install"]
+
+              remote.exec ["restart"]
+    args: {servers: ["web1", "web2"]}
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      web1: {type: "ssh", settings: {host: "web1", user: "deploy"}}
+      web2: {type: "ssh", settings: {host: "web2", user: "deploy"}}
+    earlier:
+      world:
+        - machine: web1
+          operation: exec
+          args: {cmd: ["install"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+        - machine: web1
+          operation: exec
+          args: {cmd: ["restart"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+        - machine: web2
+          operation: exec
+          args: {cmd: ["install"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+        - machine: web2
+          operation: exec
+          args: {cmd: ["restart"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "17:9"}
+    world:
+      - machine: web2
+        operation: exec
+        args: {cmd: ["restart"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - open: web2
+      - machine: web2
+        operation: exec
+        args: {cmd: ["restart"]}
+      - close: web2
+  - name: module is entered again and its finished steps are taken
+    files:
+      main.gdx: |
+        import "./deploy.gdx" as deploy
+
+        deploy "web"
+      deploy.gdx: |
+        primary param name: string
+
+        exec ["install", name]
+
+        exec ["start", name]
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["install", "web"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+        - machine: local
+          operation: exec
+          args: {cmd: ["start", "web"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "5:1", file: "deploy.gdx", frames: ["main.gdx:3:1"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["start", "web"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - module: deploy.gdx
+        args: {name: "web"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["start", "web"]}
+        file: deploy.gdx
+  - name: hook step that failed is performed after its taken operation
+    source: |
+      exec ["deploy"]:
+          always:
+              exec ["cleanup"]
+
+      message "after"
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["deploy"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+        - machine: local
+          operation: exec
+          args: {cmd: ["cleanup"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "3:9"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["cleanup"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["cleanup"]}
+      - operation: message
+        args: {text: "after"}
+  - name: hooks of a performed operation are not taken
+    source: |
+      exec ["deploy"]:
+          on failure:
+              exec ["rollback"]
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["deploy"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+        - machine: local
+          operation: exec
+          args: {cmd: ["rollback"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "1:1"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rollback"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rollback"]}
+  - name: group with a hook starts again and keeps what it changed
+    source: |
+      handler reload:
+          exec ["reload"]
+
+      group "Site":
+          steps:
+              writefile "/etc/app.conf":
+                  content: "port = 80\n"
+                  notify: reload
+
+              exec ["check"]
+
+          always:
+              message "site done"
+    earlier:
+      world:
+        - machine: local
+          operation: writefile
+          args: {path: "/etc/app.conf", content: "port = 80\n"}
+          result: {changed: true}
+        - machine: local
+          operation: exec
+          args: {cmd: ["check"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "10:9"}
+    world:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port = 80\n"}
+        result: {changed: false}
+      - machine: local
+        operation: exec
+        args: {cmd: ["check"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["reload"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port = 80\n"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["check"]}
+      - operation: message
+        args: {text: "site done"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["reload"]}
+  - name: unknown outcome without a decision is not tolerated
+    files:
+      main.gdx: |
+        import "./migrate.gdx" as migrate
+
+        migrate:
+            policy:
+                allowFail: true
+
+        message "after"
+      migrate.gdx: |
+        exec ["dump"]
+
+        exec ["alter"]
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["dump"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+        - machine: local
+          operation: exec
+          args: {cmd: ["alter"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+          duration: {"$duration": "9s"}
+      cancelAt: {"$duration": "3s"}
+      error: {code: GDX5004, at: "3:1", file: "migrate.gdx", frames: ["main.gdx:3:1"]}
+    world: []
+    status: failed
+    error: {code: GDX5401, at: "3:1", file: "migrate.gdx", frames: ["main.gdx:3:1"]}
+    calls:
+      - module: migrate.gdx
+        args: {}
+  - name: unknown outcome that counts as done
+    source: |
+      exec ["prepare"]
+
+      exec ["migrate"] as m
+
+      exec ["finish"]
+
+      output: m.succeeded
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["prepare"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+        - machine: local
+          operation: exec
+          args: {cmd: ["migrate"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+          duration: {"$duration": "9s"}
+      cancelAt: {"$duration": "3s"}
+      error: {code: GDX5004, at: "3:1"}
+    unknown: done
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["finish"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["finish"]}
+  - name: unknown outcome of an operation that is safe to perform again
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.writefile "/etc/motd" as w:
+          content: "hi\n"
+
+      output: w.changed
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    earlier:
+      world:
+        - machine: web01
+          operation: writefile
+          args: {path: "/etc/motd"}
+          failure: {code: "GDX5304"}
+      error: {code: GDX5304, at: "9:1"}
+    world:
+      - machine: web01
+        operation: writefile
+        args: {path: "/etc/motd"}
+        result: {changed: false}
+    status: success
+    output: null
+    calls:
+      - open: web01
+      - machine: web01
+        operation: writefile
+        args: {path: "/etc/motd"}
+      - close: web01
+  - name: unknown outcome of exec with creates is performed again
+    source: |
+      exec ["tar", "-xzf", "app.tgz", "-C", "/opt/app"] as unpack:
+          creates: "/opt/app/bin/app"
+
+      output: unpack.status
+    earlier:
+      world:
+        - machine: local
+          operation: fs.stat
+          args: {path: "/opt/app/bin/app"}
+          result: {output: null}
+        - machine: local
+          operation: exec
+          args: {cmd: ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+          duration: {"$duration": "9s"}
+      cancelAt: {"$duration": "3s"}
+      error: {code: GDX5004, at: "1:1"}
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/opt/app/bin/app"}
+        result: {output: {name: "app", path: "/opt/app/bin/app", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 493}}
+    status: success
+    output: "skipped"
+    calls: []
+  - name: sensitive value that no performed step reads
+    source: |
+      exec ["gen"] as pw:
+          sensitive: ["stdout"]
+
+      values:
+          conf: "password=$(trim(pw.stdout))\n"
+
+      writefile "/etc/app.conf":
+          content: conf
+
+      exec ["restart"]
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["gen"]}
+          result: {exitCode: 0, stdout: "abc\n", stderr: ""}
+        - machine: local
+          operation: writefile
+          args: {path: "/etc/app.conf", content: "password=abc\n"}
+          result: {changed: true}
+        - machine: local
+          operation: exec
+          args: {cmd: ["restart"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "10:1"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["restart"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["restart"]}
+  - name: sensitive value that a performed step needs
+    source: |
+      exec ["gen"] as pw:
+          sensitive: ["stdout"]
+
+      exec ["set-password"]:
+          stdin: pw.stdout
+    earlier:
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["gen"]}
+          result: {exitCode: 0, stdout: "abc\n", stderr: ""}
+        - machine: local
+          operation: exec
+          args: {cmd: ["set-password"], stdin: "abc\n"}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "4:1"}
+    world: []
+    status: failed
+    error: {code: GDX4013, at: "5:15"}
+    calls: []
+  - name: record of other arguments is refused
+    source: |
+      param release: string
+
+      exec ["deploy", release]
+    args: {release: "2.0"}
+    earlier:
+      args: {release: "1.0"}
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["deploy", "1.0"]}
+          result: {exitCode: 1, stdout: "", stderr: ""}
+      error: {code: GDX5101, at: "3:1"}
+    world: []
+    status: refused
+    calls: []
+  - name: steps that a resumed run did not come to stay in its record
+    source: |
+      param servers: list[string]
+
+      exec ["deploy", s]:
+          each: s in servers
+          maxFailures: 2
+    args: {servers: ["a", "b", "c"]}
+    earlier:
+      earlier:
+        world:
+          - machine: local
+            operation: exec
+            args: {cmd: ["deploy", "a"]}
+            result: {exitCode: 1, stdout: "", stderr: ""}
+          - machine: local
+            operation: exec
+            args: {cmd: ["deploy", "b"]}
+            result: {exitCode: 0, stdout: "", stderr: ""}
+          - machine: local
+            operation: exec
+            args: {cmd: ["deploy", "c"]}
+            result: {exitCode: 1, stdout: "", stderr: ""}
+        error: {code: GDX5101, at: "3:1"}
+      world:
+        - machine: local
+          operation: exec
+          args: {cmd: ["deploy", "a"]}
+          result: {exitCode: 0, stdout: "", stderr: ""}
+          duration: {"$duration": "9s"}
+      cancelAt: {"$duration": "3s"}
+      error: {code: GDX5004, at: "3:1"}
+    unknown: repeat
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "c"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["deploy", "c"]}

@@ -157,7 +157,7 @@ A diff during a run, without `--dry-run`, is left out for now.
 |---|---|
 | 0 | The run succeeded, or help was printed. A dry run came to its end |
 | 1 | The scenario ran and failed, or the run was canceled. The same for a dry run: an operation that it performed failed, or it was canceled |
-| 2 | The command line or the arguments are not valid. Nothing ran |
+| 2 | The command line or the arguments are not valid, or the record of `--resume` cannot be used. Nothing ran |
 | 3 | The scenario has errors of syntax or of the check. Nothing ran |
 | 4 | A dry run with `--exit-code` came to its end, and work is left: at least one step is planned or unknown (dry-run.md, section 4) |
 
@@ -186,23 +186,119 @@ godexer history directory [id | --last] [--json]
 
 With `--history`, the executor keeps a record of every run in the directory: who ran which scenario, when, on which machines, with which result, and what changed. A run is recorded when it has started, that is after the arguments and the secrets were accepted. A run that did not start is not recorded, and neither is a dry run.
 
-The directory is created if it does not exist, readable by its owner only. Each run is a file `<id>.json` that only its owner can read. The id begins with the time of the start in UTC, `YYYYMMDDTHHMMSSZ`, so that the names sort by time. A tool writes the file in one step, so that a reader never sees half of it. If the record cannot be written, the tool says so on standard error, and the exit status stays that of the run.
+The directory is created if it does not exist, readable by its owner only. Each run is a file `<id>.json` that only its owner can read. The id begins with the time of the start in UTC, `YYYYMMDDTHHMMSSZ`, so that the names sort by time.
+
+A tool writes the record twice: when the run starts, with the status `"running"` and without steps, and when the run ends, complete. Each time it writes the file in one step, so that a reader never sees half of it. A record that keeps the status `"running"` belongs to a run that still goes on, or to a tool that was ended before the run was over. If the record cannot be written, the tool says so on standard error, and the exit status stays that of the run.
 
 A record is a JSON object:
 
 | Field | Value |
 |---|---|
-| `version` | `1` |
+| `version` | `2` |
 | `id`, `scenario` | The id, and the path of the scenario as it was given |
 | `user`, `host` | The user and the machine that ran the tool |
-| `started`, `ended` | Times in RFC 3339, UTC |
-| `status` | `"success"` or `"failed"` |
+| `started`, `ended` | Times in RFC 3339, UTC. A run that goes on has no `ended` |
+| `status` | `"running"`, `"success"` or `"failed"` |
 | `error` | For a failed run: `code`, `message` and `at` (`file:line:column`) |
-| `steps` | Every execution of an operation, a module invocation or a group that ended, in the order in which they ended |
+| `resumes` | For a resumed run: the id of the record that it continued ([resume.md](resume.md)) |
+| `program` | `entry`, the name of the entry file, and `files`: for every file of the program, by its name, the SHA-256 of its bytes in lower-case hexadecimal |
+| `args` | The arguments of the entry scenario, by name |
+| `sessions` | The required sessions of the entry scenario, by name, each with the name of its machine |
+| `steps` | Every execution of an operation, a module invocation or a group that ended or was skipped, in the order in which they ended |
 
-A step has `operation`, `module` for a module invocation, `group: true` for a group, `at`, `machine`, `index` and `key` of a repeated step, `description`, `args`, `status`, `changed` (`null` if it is not known), `attempts`, `duration` (a duration literal) and `error` with `code` and `message`. The arguments use the notation of [portability.md](portability.md), section 16. A sensitive value is `{"$redacted": true}`, as in every event (secrets.md, section 7). A record holds no secret.
+The files of the program are the entry file, every module that it imports, directly or through another module, and every external template and static resource that these files name. The name of a file is its path from the root of the project.
 
-`godexer history directory` lists the runs, the oldest first: the id, the time, the user, the status, the number of operations that changed something, and the scenario. With an id or `--last` it shows the steps of one run. `--json` prints the records instead. The exit status is 2 if the run does not exist.
+`args` holds the arguments that were given, after they were decoded against the input contract of the scenario (gdx.md, section 17.5). A parameter that got its default is not listed. An argument is never a secret, so `args` is complete.
+
+A step is a JSON object:
+
+| Field | Value |
+|---|---|
+| `operation` | The name of the operation; the head of the invocation, for a module; `group`, for a group |
+| `module`, `group` | The file of the module, for a module invocation; `true`, for a group |
+| `at` | The position of the head of the step, as `file:line:column` with the name of the file |
+| `index`, `key` | For an iteration of a repeated step: the index of the element, and the key if the collection is a map |
+| `in` | The executions around the step, from the outermost to the innermost (resume.md, section 3). Each is an object with `at`, and with `index` and `key` for an iteration. Left out if nothing is around the step |
+| `machine` | For an operation of `host`: the name of its machine |
+| `description`, `args` | The description and the arguments of the execution |
+| `status`, `outcome` | Those of the result (operations.md, section 1.1) |
+| `changed` | That of the result; `null` if it is not known |
+| `attempts`, `duration` | Those of the result. The duration is a duration literal |
+| `error` | For a failed step: `code`, `name` and `message` |
+| `tolerated` | `true` if the step failed and `allowFail` covered the failure |
+| `repeatable` | For an operation: `true` if it is safe to perform again (resume.md, section 8.2) |
+| `result` | For an operation: the result fields of its contract and `output`, as they were published. A field that is missing is left out |
+| `taken` | `true` in the record of a resumed run, for a step whose result came from the earlier record |
+| `done` | `true` in the record of a resumed run, for a step with an unknown outcome that counts as done because a person said so (resume.md, section 8.3) |
+
+The values of `args` and `result` use the notation of [portability.md](portability.md), section 16. A value that is not public is `{"$redacted": true}`, as in every event (secrets.md, section 7). A record holds no secret. In `result`, a value that a resumed run did not keep is written in the same way (resume.md, section 7.2).
+
+A record holds the results of the operations, the output of every process among them. A result that carries a secret must be marked as sensitive (secrets.md, section 3). A value that is not marked is written.
+
+The name of a machine follows from the public settings of its session:
+
+| Session type | Name |
+|---|---|
+| `local` | `local` |
+| `ssh` | `user@host:port`, as in `deploy@web01:22` |
+| `sudo` | The user, ` on `, and the name of the machine of `via`, as in `root on deploy@web01:22` |
+| Another type | A text that the type forms from its public settings |
+
+An entry of `steps`, for a step of a module that is invoked in the third iteration of a group:
+
+```json
+{
+  "operation": "exec",
+  "at": "deploy.gdx:7:5",
+  "in": [{"at": "main.gdx:12:1", "index": 2}, {"at": "main.gdx:21:9"}],
+  "machine": "deploy@web03:22",
+  "args": {"cmd": ["systemctl", "is-active", "app"], "readOnly": true},
+  "status": "success",
+  "outcome": "completed",
+  "changed": false,
+  "attempts": 1,
+  "duration": "120ms",
+  "result": {"exitCode": 0, "stdout": "active\n", "stderr": ""}
+}
+```
+
+A record of version 1 has no `program`, `args` and `sessions`, and its steps have no `in`, `outcome`, `tolerated`, `repeatable` and `result`. It was written once, when its run ended. A tool lists and shows such a record. It cannot be continued.
+
+`godexer history directory` lists the runs, the oldest first: the id, the time, the user, the status, the number of operations that changed something, and the scenario. A step that was taken is not counted. With an id or `--last` it shows the steps of one run, and for a resumed run the id of the record that it continued. `--json` prints the records instead. The exit status is 2 if the run does not exist.
+
+## Resume
+
+```text
+godexer run --history directory --resume id scenario.gdx [arguments]
+godexer run --history directory --resume last scenario.gdx [arguments]
+```
+
+`--resume` continues a run that failed or was canceled, from its record in the directory ([resume.md](resume.md)). The steps that the earlier run finished are not performed again, and their results come from the record. The run goes on at the step that ended the earlier run.
+
+- `--resume` and `--resume-unknown` are options of the tool. They stand before the path of the scenario.
+- The id is that of the record. `last` names the newest record of the directory.
+- The scenario and its arguments are given again, as for the earlier run. The secrets are obtained again.
+- `--resume` cannot be given together with `--dry-run`; that is an error of the command line. A dry run is not recorded, so it cannot continue a run either.
+- `--resume` needs `--history`. The resumed run gets a record of its own in the same directory. If the tool cannot write this record when the run starts, it does not start the run: the record marks the earlier one as continued.
+- The standard output, the standard error and the exit status are those of a run. The progress shows the steps that are performed. How a tool reports the steps that it took is its own choice.
+
+The tool refuses a record that does not exist, and a record that resume.md, section 2, refuses: a record of version 1, of a run that succeeded or did not end, of another program or of other arguments, of a program with a function that is not deterministic, and a record that a later run already continued. The tool says which test failed. Nothing runs, and the exit status is 2.
+
+The tool finds a later run by looking for the id in `resumes` of the other records of the directory. It looks a second time after it wrote its own record. If another record names the same earlier record then, two tools started at the same moment: the tool removes its own record and refuses.
+
+`--resume-unknown=repeat` and `--resume-unknown=done` decide about a step whose outcome in the earlier run is unknown, and that is not safe to perform again (resume.md, section 8).
+
+| Option | Such a step |
+|---|---|
+| None | Is not performed. It fails with `GDX5401`, and the run ends with the status `failed` |
+| `--resume-unknown=repeat` | Is performed again |
+| `--resume-unknown=done` | Is not performed, and counts as done |
+
+The option holds for every such step of the run. A group or a module invocation that has to start again with such a step inside starts only with `repeat` (resume.md, section 8.1). Without `--resume` the option is an error of the command line.
+
+After a run in which a step failed with `GDX5401`, the tool names every such step and the choices, also if the error of the run is another one.
+
+A person who wants to start from the beginning leaves `--resume` out. That is always possible.
 
 ## Debugging
 
@@ -248,4 +344,4 @@ A scenario that takes a session from its caller cannot be compiled yet.
 
 ## Cancellation
 
-The first interrupt or termination signal (`SIGINT`, `SIGTERM`) cancels the run. The hooks then have a limited time to clean up ([execution.md](execution.md), section 8). A second signal ends the cleanup at once. A time limit that the tool puts on the whole run cancels it in the same way.
+The first interrupt or termination signal (`SIGINT`, `SIGTERM`) cancels the run. So does a hang-up signal (`SIGHUP`), unless the tool was started with this signal ignored: a run whose terminal went away ends in order, and its record is written. The hooks then have a limited time to clean up ([execution.md](execution.md), section 8). A second signal ends the cleanup at once. A time limit that the tool puts on the whole run cancels it in the same way.

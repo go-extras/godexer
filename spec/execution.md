@@ -5,6 +5,7 @@ This document is normative. It belongs to [gdx.md](gdx.md), Version 2, Draft 3.
 [operations.md](operations.md) defines one operation and its result. This document defines what happens around it: repetition, groups, selection, policies, hooks, deadlines and cancellation. The examples of gdx.md, sections 14, 15, 21 and 27, show the syntax.
 
 [dry-run.md](dry-run.md) says what is different in a dry run.
+[resume.md](resume.md) says what is different in a run that continues an earlier run from its record.
 
 The codes are defined in [diagnostics.yaml](diagnostics.yaml).
 
@@ -81,9 +82,11 @@ A value outside its limits is the error `GDX4005`, at the value. A name that is 
 | `timeout`, `allowFail` | Yes | Yes |
 | All others | Yes | No: `GDX2105`, at the name of the policy |
 
-A module is never run again by the engine, and nothing judges its result from outside (gdx.md, section 13.12).
+A module is never run again by the engine, and nothing judges its result from outside (gdx.md, section 13.12). A resumed run does not change this: a person asks for it, and [resume.md](resume.md) says which steps of a module it performs.
 
 `recovery: "reconcile"` needs an operation whose contract has the capability `reconciliation`. On another operation it is the error `GDX2105`, at the word `recovery`. For an operation that has the capability, to reconcile is to perform the operation again: the contract promises that this is safe.
+
+`recovery` decides about the tries of one run. If the run ends with an operation whose outcome is unknown, a resumed run asks the same question again, and accepts the same answers (resume.md, section 8).
 
 With `each`, a policy holds for each iteration on its own: every iteration has its own deadline, its own tries and its own tolerance.
 
@@ -144,7 +147,7 @@ With `allowFail: true`, a failure of the operation does not end the sequence. Th
 - The hooks run as for every failure.
 - The failure does not count for `maxFailures`, and it does not make a repeated operation fail (section 5).
 
-`allowFail` does not cover a failure of the guard or of the binding, and it does not cover `GDX5004`.
+`allowFail` does not cover a failure of the guard or of the binding, and it does not cover `GDX5004`. In a resumed run it does not cover `GDX4013` and `GDX5401` either, also not on a module invocation around the step that failed (resume.md, sections 7.2 and 8.4).
 
 After an operation that allows failure, the checker treats its optional result fields as possibly missing (gdx.md, section 16.9). The step that reads them tests `x.succeeded` first.
 
@@ -280,6 +283,7 @@ In a group without `each`, `concurrency` above 1 lets the steps of the group run
 - The steps of a batch start in their order, at most `concurrency` at a time. The next batch starts when the batch before it has ended and the block between them was evaluated.
 - A step cannot read the result of another step of its own batch (`GDX2009`, at the name).
 - When `maxFailures` steps of a batch have failed without being tolerated, no further step starts. The group then fails with the error of the first of them in the order of the source.
+- A batch in which a step failed without being tolerated is the last one. The group fails after it, also if fewer than `maxFailures` steps failed, with the error of the first of them in the order of the source.
 
 The checker applies the rule about results whenever a group without `each` has `concurrency`, unless its value is the constant 1.
 

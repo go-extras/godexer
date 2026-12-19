@@ -98,8 +98,14 @@ func printJSON(w io.Writer, v any) error {
 // show prints one run for a person.
 func show(w io.Writer, r *history.Record) {
 	fmt.Fprintf(w, "run %s of %s\n", r.ID, r.Scenario)
-	fmt.Fprintf(w, "by %s on %s, %s, took %s\n", r.User, r.Host, r.Started.Local().Format(time.DateTime),
-		r.Ended.Sub(r.Started).Round(time.Millisecond))
+	took := "still running"
+	if r.Ended != nil {
+		took = "took " + r.Ended.Sub(r.Started).Round(time.Millisecond).String()
+	}
+	fmt.Fprintf(w, "by %s on %s, %s, %s\n", r.User, r.Host, r.Started.Local().Format(time.DateTime), took)
+	if r.Resumes != "" {
+		fmt.Fprintf(w, "continues the run %s\n", r.Resumes)
+	}
 	fmt.Fprintf(w, "%s, %d changed\n", r.Status, r.Changes())
 	if r.Error != nil {
 		fmt.Fprintf(w, "error: %s\n", describe(r.Error))
@@ -122,6 +128,12 @@ func show(w io.Writer, r *history.Record) {
 		}
 		if s.Error != nil {
 			more = append(more, describe(s.Error))
+		}
+		switch {
+		case s.Taken:
+			more = append(more, "taken from the earlier run")
+		case s.Done:
+			more = append(more, "counts as done")
 		}
 		fmt.Fprintf(w, "  %s  %s: %s, %s", s.At, what, s.Status, changed)
 		if len(more) > 0 {

@@ -45,6 +45,9 @@ func Secrets(p *ir.Program, env *Env, values map[string]any) error {
 // given arguments have the types of the parameters.
 func Params(p *ir.Program, given map[string]any) (*Env, error) {
 	env := Resources(p)
+	if rt.HasNotKept(given) {
+		env.AllowNotKept()
+	}
 	env.Set(p.Args, given)
 	for _, v := range p.AlsoArgs {
 		part := make(map[string]any)
@@ -60,7 +63,10 @@ func Params(p *ir.Program, given map[string]any) (*Env, error) {
 		v, ok := given[in.Var.Name]
 		if !ok {
 			var err error
-			if v, err = Eval(in.Default, env); err != nil {
+			if v, err = Eval(in.Default, env); NotKept(err) {
+				v, err = rt.NotKept, nil // resume.md, section 7.2
+			}
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -78,8 +84,11 @@ func Params(p *ir.Program, given map[string]any) (*Env, error) {
 func Let(l *ir.Let, env *Env) error {
 	for i, v := range l.Vars {
 		value, err := Eval(l.Values[i], env)
-		if errors.Is(err, ErrUnknown) {
+		switch {
+		case errors.Is(err, ErrUnknown):
 			value, err = rt.Unknown, nil // dry-run.md, section 3.2
+		case NotKept(err):
+			value, err = rt.NotKept, nil // resume.md, section 7.2
 		}
 		if err != nil {
 			return err

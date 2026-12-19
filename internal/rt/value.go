@@ -62,6 +62,32 @@ func HasUnknown(v any) bool {
 	return false
 }
 
+type notKept struct{}
+
+// String is what a person sees in the place of the value.
+func (notKept) String() string { return "[not kept]" }
+
+// NotKept stands for a value of an earlier run that its record does not
+// hold, in a resumed run (resume.md, section 7.2).
+var NotKept any = notKept{}
+
+// HasNotKept reports whether a value is NotKept or holds it.
+func HasNotKept(v any) bool {
+	switch v := v.(type) {
+	case notKept:
+		return true
+	case []any:
+		return slices.ContainsFunc(v, HasNotKept)
+	case map[string]any:
+		for _, el := range v {
+			if HasNotKept(el) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Fault is an error in an evaluation. The caller adds the position.
 type Fault struct {
 	Code string // a code of spec/diagnostics.yaml
