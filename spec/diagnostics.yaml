@@ -358,7 +358,10 @@ GDX2401:
   title: >-
     A sensitive value reaches a public sink, or an exposing sink without
     "expose"
-  at: the expression that is sensitive
+  at: >-
+    the expression that the sink receives; in a list or a block that is
+    written in place, the first element or entry that the sink does not
+    accept
 
 GDX2402:
   name: ResourceEscape

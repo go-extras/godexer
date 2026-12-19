@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [secrets.md](secrets.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -37,6 +37,7 @@
 | Operations | `operations.md` defines the primitive operations, the result record, the failure codes and the end of a run |
 | Modules | Defined the files of a project, import cycles, what a module exports, and the result of a module invocation |
 | Execution | `execution.md` defines repetition, groups, selection, policies, hooks, deadlines and cancellation |
+| Sensitive values | `secrets.md` defines the levels of sensitivity, the sinks, redaction, and where a tool gets secrets |
 
 ## Changes in Draft 2
 
@@ -4255,14 +4256,13 @@ Example binding configuration:
 ```yaml
 secrets:
   registryToken:
-    provider: env
-    name: REGISTRY_TOKEN
+    env: REGISTRY_TOKEN
 
   deployKey:
-    provider: vault
-    path: infrastructure/deployment
-    field: ssh_identity
+    file: keys/deploy
 ```
+
+[secrets.md](secrets.md) defines sensitive values exactly: the type of a secret, the level of every expression, the class of every sink, the position of `GDX2401`, redaction, and the sources from which a command-line tool takes secrets.
 
 ## 24.2. Sensitivity propagation
 
@@ -4281,6 +4281,8 @@ message "Token: $registryToken"
 The preceding operation is invalid because the destination is public.
 
 Sensitivity propagates through expressions, pipeline stages, collections, templates and output transformations.
+
+It does not propagate through an operation. The result of an operation is public unless its contract or the property `sensitive` says otherwise (secrets.md, section 3).
 
 ## 24.3. Sensitive results
 

@@ -78,7 +78,14 @@ After that, the rules of gdx.md, section 6.6, apply: defaults, required paramete
 
 A secret is never an option, never a positional argument and never part of the argument file. An argument is visible in the process list and in the history of a shell.
 
-A tool gets secrets from providers (gdx.md, section 24.1): the environment, a file, a prompt on a terminal, a vault. Which provider serves which secret is configuration of the tool.
+A tool takes the value of a secret from the first source that applies ([secrets.md](secrets.md), section 8):
+
+1. `--secret-env name=VARIABLE` or `--secret-file name=path` on the command line.
+2. The entry for the secret in `godexer.yaml`.
+3. The environment variable `GDX_SECRET_` followed by the name of the secret.
+4. A prompt, if the tool runs on a terminal.
+
+A secret that no source gives is reported with the other errors of the arguments, and nothing runs.
 
 The sessions that the entry scenario requires are bound by the tool as well. They are not options.
 

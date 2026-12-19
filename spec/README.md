@@ -12,6 +12,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [portability.md](portability.md) | Text forms, ranges, ordering, JSON and YAML, regular expressions, source positions | Normative |
 | [operations.md](operations.md) | The primitive operations, the result of an operation, failures, the end of a run | Normative |
 | [execution.md](execution.md) | Repetition, groups, selection, policies, hooks, deadlines and cancellation | Normative |
+| [secrets.md](secrets.md) | Sensitive values: levels, sinks, redaction, sources of secrets | Normative |
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
 | [contracts/core.yaml](contracts/core.yaml) | Contracts of the core operations and of the interface `host` | Normative in part; the file says where |
 | [diagnostics.yaml](diagnostics.yaml) | Codes of diagnostics and their positions | Normative |
@@ -233,6 +234,8 @@ An entry of `calls` has `operation` and `args` with the same meaning, `machine` 
 A module invocation that is entered has an entry of its own in `calls`. In the place of `operation` it has `module`, with the name of the file of the module. Its `args` are the parameters of the module after binding and defaults; as always, a parameter that is not listed is not compared. The entries of the steps of the module follow it. An entry of a step that stands in another file than the entry file has `file`, with the name of that file.
 
 `frames` of an error lists the invocations that led to the failure, from the innermost to the entry file, each as `name:line:column`.
+
+`secrets` gives the values of the secrets of the entry scenario, by name. In `calls` and in `output`, a value that is not public is `{$redacted: true}`. In the `args` of an entry of `world` the real value stands, because the machine receives it (secrets.md, section 10).
 
 A run case has a clock of its own. It starts at zero and moves only when something takes time: `sleep`, a wait between two tries, and an operation whose entry has `duration`. Nothing waits in real time. A deadline and `cancelAt` are moments on this clock. An operation that is ended before its `duration` is over returns nothing: for `exec`, `stdout` and `stderr` are empty and `exitCode` is null.
 
