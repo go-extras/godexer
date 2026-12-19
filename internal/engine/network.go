@@ -81,6 +81,11 @@ func download(ctx context.Context, c *call) error {
 	if v, ok := c.args["permissions"].(int64); ok {
 		d.Permissions = new(int(v))
 	}
+	if c.dry { // it compares, and fetches nothing (network.md, section 9.3)
+		changed, err := host.NetworkOf(c.host).Plan(ctx, d)
+		c.changed, c.changedUnknown = changed, err == nil && changed == nil
+		return err
+	}
 	changed, err := host.NetworkOf(c.host).Download(ctx, d)
 	c.changed = &changed
 	if known, ok := errors.AsType[*host.Error](err); ok && notSent(known.Code) {

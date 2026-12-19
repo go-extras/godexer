@@ -1,10 +1,10 @@
 # Network operations and byte streams in GDX
 
-**Status: partly normative.** Sections 1 to 9 (the extension `godexer/http`, except section 9.3) and sections 10 and 11 (byte streams, `read`, and a request `body` from a stream; steps 6 to 9 of section 13) are normative. Section 9.3 is proposed.
+**Status: normative.** Every step of section 13 is implemented. Section 12 lists what is left out and the open points.
 
 This document is the design that issue #126 asks for. It belongs to [gdx.md](gdx.md), Version 2, Draft 3. [contracts/http.yaml](contracts/http.yaml) holds the contracts of the network operations, and [conformance/run/http.yaml](conformance/run/http.yaml) their cases. The type `stream` and `fs.stream` are in [contracts/core.yaml](contracts/core.yaml), and the conformance cases `check/streams.yaml` and `run/streams.yaml` cover them.
 
-A part of this document becomes normative when it is implemented together with its conformance cases. Section 13 lists the steps. A step can still change a detail; it then changes this text in the same pull request.
+Each part of this document became normative when it was implemented together with its conformance cases. Section 13 lists the steps.
 
 ---
 
@@ -302,9 +302,32 @@ The policies of execution.md, section 3, work as for every operation. Nothing is
 
 ## 9.3. Dry runs
 
-This section is proposed and not normative yet. Until step 10 of section 13, a dry run leaves every network operation out, as it leaves out an `exec` without `readOnly`: the step is `planned`, and its result fields are unknown.
+A dry run ([dry-run.md](dry-run.md)) never changes a server or a file. It performs a network operation only if the operation cannot change anything, and it never sends a request that can.
 
-In a dry run ([dry-run.md](dry-run.md)) an operation that cannot change anything can run: `http.get`, `http.check`, and a request with `readOnly`. The others are reported as planned. The design of dry runs decides the rest.
+| Operation | In a dry run |
+|---|---|
+| `http.get`, `http.check` | Performed. `changed` is `false` |
+| `http.post`, `http.put`, `http.patch`, `http.delete` with `readOnly: true` | Performed. The author answers for the assertion, as for `exec` (gdx.md, section 12.7). A body from a stream is read |
+| `http.post`, `http.put`, `http.patch`, `http.delete` without it | Left out. `changed` is null and the result fields are unknown (dry-run.md, section 5.1) |
+| `http.upload` | Left out. `changed` is null |
+| `http.download` | Compares, and fetches nothing |
+| `read` | Performed. `changed` is `false` |
+
+The capabilities in contracts/http.yaml say the same: `planning: true` for `http.get` and `http.check`, `planning: conditional` for the four requests, `planning: true` with `application: true` for `http.download`, and no `planning` for `http.upload`.
+
+`http.download` in a dry run sends no request and makes no file, also no temporary one. It applies the rules of a run to the target (section 7, rule 1), and fails as a run fails when a program is missing (section 3). Then it compares:
+
+| The target | `sha256` | `changed` | State |
+|---|---|---|---|
+| Does not exist | Any | `true` | Planned |
+| Has the digest and the permissions | Given | `false` | Performed |
+| Has the digest, and other permissions | Given | `true` | Planned |
+| Has another digest | Given | `true` | Planned |
+| Exists | Not given | Unknown: only the content of the URL can tell | Planned |
+
+These are the values that a run gives if the transfer succeeds. A digest that the content of the URL does not have is found only by a run (`GDX5506`).
+
+A network operation that fails after left-out work does not fail the dry run (dry-run.md, section 6). This is common: a check of a service that a left-out step would start. Such an operation is tried once, whatever its policy says, so a dry run does not wait for a service that is not there.
 
 ## 9.4. Sensitive values
 
@@ -532,7 +555,7 @@ Open points:
 
 # 13. Implementation steps
 
-Each step is one pull request with its conformance cases and one issue. Steps 1 to 9 are done. A run case scripts a network operation by its name, as it scripts an operation of `host`; the first step adds this to the format of README.md. The cases do not test how an operation reaches the network. That needs tests against real servers, as for the session types.
+Each step is one pull request with its conformance cases and one issue. All ten steps are done. A run case scripts a network operation by its name, as it scripts an operation of `host`; the first step adds this to the format of README.md. The cases do not test how an operation reaches the network. That needs tests against real servers, as for the session types.
 
 1. **The requests on the machine of the engine.** `http.get`, `http.post`, `http.put`, `http.patch` and `http.delete` with a `string` as `body`: the contract, the result fields, `expect`, `headers`, `user` and `password`, `ca`, `redirects`, `maxBody`, `changed`, and the codes `GDX5501` to `GDX5505` and `GDX5008`. The format of run cases for network operations.
 2. **`http.check`.**
@@ -543,4 +566,4 @@ Each step is one pull request with its conformance cases and one issue. Steps 1 
 7. **`fs.stream` on one machine.** The operation, `writefile` and `stdin` from a stream on the same session, the marker `$stream`, and run cases.
 8. **Streams between machines.** Moving bytes through the engine with bounded memory between `local`, `ssh` and `sudo`; cancellation; a source that fails during a read. A test with a file that is larger than the memory that the test allows.
 9. **`read`**, and `body` of a request from a stream.
-10. **The network operations in a dry run**, with the modes of dry-run.md.
+10. **The network operations in a dry run**, with the modes of dry-run.md (section 9.3).

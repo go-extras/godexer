@@ -2,7 +2,8 @@
 #
 # This file is normative. gdx.md, sections 30.4 and 30.12, defines the keys.
 # network.md, sections 2 to 9, defines what the operations do. Section 9.3
-# of network.md, about dry runs, is not normative yet.
+# says what a dry run does with them; the capabilities "planning" and
+# "application" say the same (dry-run.md, section 2).
 #
 # Every command has the receiver "host": it runs on the machine of its
 # session, or on the machine of the engine if it is written without one.
@@ -430,7 +431,7 @@ commands:
     capabilities:
       cancellation: true
       inspection: true
-      planning: conditional
+      planning: true        # it compares, and fetches nothing
       application: true
       reconciliation: true
 
@@ -483,7 +484,7 @@ commands:
         type: int?
         optional: true
 
+    # A dry run leaves it out: it has no argument readOnly.
     capabilities:
       cancellation: true
-      planning: conditional
       reconciliation: false

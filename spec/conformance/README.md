@@ -106,7 +106,11 @@ The cases do not test how a machine reaches the network. Tests against real
 servers do that, as for the session types.
 
 A case with `dryRun: true` makes a dry run. [dry-run.md](../dry-run.md),
-section 10, defines what `world` and `calls` hold in such a case.
+section 10, defines what `world` and `calls` hold in such a case. In a dry
+run `http.download` compares and fetches nothing (network.md, section 9.3):
+its entry in `world` has `dryRun: true` among its `args`, and its `result`
+has `changed` as `true`, `false`, or null if only the content of the URL can
+tell.
 
 A case with `earlier` makes two runs: an earlier run, and a run that
 continues it from its record. [resume.md](../resume.md), section 12, defines

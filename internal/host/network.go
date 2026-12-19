@@ -24,6 +24,10 @@ type Network interface {
 	// Download makes a file have the content of a URL, and reports whether
 	// it changed the file.
 	Download(ctx context.Context, d Download) (bool, error)
+	// Plan is Download in a dry run: it changes nothing and sends no
+	// request. It reports whether Download would change the file, or nil
+	// if that depends on the content of the URL.
+	Plan(ctx context.Context, d Download) (*bool, error)
 }
 
 // NetworkOf returns the network of a machine. A Host that is no Network uses
@@ -212,6 +216,29 @@ mv -f "$gdx_t/f" "$gdx_f" || gdx_fail ` + diag.FileError + ` "$gdx_f cannot be r
 echo 'D 1'
 `
 
+// planScript is downloadScript in a dry run. It compares the file with the
+// digest and the permissions, and writes "D" and 0, 1, or "-" if the content
+// of the URL decides. It changes nothing.
+const planScript = `gdx_fail() { printf 'F %s %s\n' "$1" "$2"; exit 0; }
+if stat -c %s / >/dev/null 2>&1; then gdx_stat() { stat -c '%f' "$1"; }
+else gdx_stat() { stat -f '%Xp' "$1"; }; fi
+gdx_digest() {
+if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | awk '{print $1}'
+elif command -v shasum >/dev/null 2>&1; then shasum -a 256 < "$1" | awk '{print $1}'
+elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 < "$1" | awk '{print $NF}'
+else return 1; fi
+}
+gdx_f=$1 gdx_sum=$2 gdx_mode=$3
+command -v curl >/dev/null 2>&1 || gdx_fail ` + diag.StartFailed + ` 'the machine has no program curl'
+[ -z "$gdx_sum" ] || gdx_digest /dev/null >/dev/null || gdx_fail ` + diag.StartFailed + ` 'the machine has no program for SHA-256'
+[ -e "$gdx_f" ] || { echo 'D 1'; exit 0; }
+[ -r "$gdx_f" ] || gdx_fail ` + diag.PermissionDenied + ` "$gdx_f cannot be read"
+[ -n "$gdx_sum" ] || { echo 'D -'; exit 0; }
+[ "$(gdx_digest "$gdx_f")" = "$gdx_sum" ] || { echo 'D 1'; exit 0; }
+[ -z "$gdx_mode" ] || [ $((0x$(gdx_stat "$gdx_f") & 07777)) = $((gdx_mode)) ] || { echo 'D 1'; exit 0; }
+echo 'D 0'
+`
+
 // linkScript prints the path of the file that a path names after its
 // symbolic links, the way that writefile follows them.
 const linkScript = `gdx_f=$1 gdx_n=0
@@ -363,6 +390,34 @@ func (c curl) Download(ctx context.Context, d Download) (bool, error) {
 		return false, curlError(line.rc, out.Stderr, d.Transfer)
 	}
 	return false, &Error{Code: diag.UnacceptedStatus, Msg: "the server answered with the status " + line.status}
+}
+
+// Plan implements Network.
+func (c curl) Plan(ctx context.Context, d Download) (*bool, error) {
+	out, err := c.run(ctx, linkScript, "", d.To)
+	if err != nil {
+		return nil, err
+	}
+	path, ok := strings.CutPrefix(out.Stdout, "P ")
+	if !ok {
+		return nil, unreadableAnswer()
+	}
+	mode := ""
+	if d.Permissions != nil {
+		mode = fmt.Sprintf("0%o", *d.Permissions)
+	}
+	if out, err = c.run(ctx, planScript, "", path, d.SHA256, mode); err != nil {
+		return nil, err
+	}
+	switch strings.TrimSpace(out.Stdout) {
+	case "D 0":
+		return new(false), nil
+	case "D 1":
+		return new(true), nil
+	case "D -":
+		return nil, nil
+	}
+	return nil, unreadableAnswer()
 }
 
 // run runs a script with sh. A script that writes a line "F", a code and a

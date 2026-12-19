@@ -475,6 +475,9 @@ func (s *execution) again(ctx context.Context, err error) bool {
 	if int64(s.result.attempts) >= policy[int64](s, "attempts") || ctx.Err() != nil {
 		return false
 	}
+	if s.dry && passes(ctx, s.command(), err) { // another try would only wait (dry-run.md, section 6)
+		return false
+	}
 	category := s.category(err)
 	if category == "" || !slices.Contains(policy[[]any](s, "retryOn"), any(category)) {
 		return false

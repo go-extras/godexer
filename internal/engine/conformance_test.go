@@ -750,6 +750,24 @@ func (m *machine) Download(ctx context.Context, d host.Download) (bool, error) {
 	return changed, nil
 }
 
+// Plan answers http.download in a dry run. Its entry has dryRun: true in
+// its arguments, and changed is true, false or null.
+func (m *machine) Plan(ctx context.Context, d host.Download) (*bool, error) {
+	args := transferArgs(d.Transfer, "url")
+	args["to"], args["sha256"], args["permissions"], args["dryRun"] = d.To, d.SHA256, nil, true
+	if d.Permissions != nil {
+		args["permissions"] = int64(*d.Permissions)
+	}
+	a, err := m.answer(ctx, "http.download", args)
+	if err != nil {
+		return nil, err
+	}
+	if changed, ok := a.Result["changed"].(bool); ok {
+		return &changed, nil
+	}
+	return nil, nil
+}
+
 // transferArgs returns the arguments of a network operation that reach the
 // machine. at is the name of the URL.
 func transferArgs(t host.Transfer, at string) map[string]any {

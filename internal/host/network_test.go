@@ -576,3 +576,64 @@ func TestNetwork_BodyMemory(t *testing.T) {
 		})
 	}
 }
+
+func TestNetwork_Plan(t *testing.T) {
+	needCurl(t)
+	onEach(t, testPlan)
+}
+
+// testPlan compares a file with a digest and permissions, and checks that
+// nothing was requested or changed.
+func testPlan(t *testing.T, m host.Machine) {
+	s, hits := server(t)
+	dir := t.TempDir()
+	write(t, dir+"/app", "release 1\n", 0o644)
+	if err := os.Mkdir(dir+"/sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("release 1\n"))
+	digest := hex.EncodeToString(sum[:])
+	other := strings.Repeat("0", 64)
+	tests := []struct {
+		name        string
+		to, sha256  string
+		permissions *int
+		want        string // "true", "false" or "unknown"
+		code        string
+	}{
+		{name: "a file that does not exist", to: dir + "/new", sha256: digest, want: "true"},
+		{name: "a file that does not exist, without a digest", to: dir + "/new", want: "true"},
+		{name: "the same digest", to: dir + "/app", sha256: digest, want: "false"},
+		{name: "the same digest and permissions", to: dir + "/app", sha256: digest, permissions: new(0o644), want: "false"},
+		{name: "other permissions", to: dir + "/app", sha256: digest, permissions: new(0o600), want: "true"},
+		{name: "another digest", to: dir + "/app", sha256: other, want: "true"},
+		{name: "no digest", to: dir + "/app", want: "unknown"},
+		{name: "no directory", to: dir + "/missing/app", sha256: digest, code: diag.FileNotFound},
+		{name: "a directory", to: dir + "/sub", sha256: digest, code: diag.WrongFileKind},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := host.NetworkOf(m).Plan(t.Context(), host.Download{
+				Transfer: host.Transfer{URL: s.URL + "/file"}, To: tt.to, SHA256: tt.sha256, Permissions: tt.permissions,
+			})
+			c.Assert(code(err), qt.Equals, tt.code)
+			if tt.code != "" {
+				return
+			}
+			state := "unknown"
+			if got != nil {
+				state = strconv.FormatBool(*got)
+			}
+			c.Assert(state, qt.Equals, tt.want)
+		})
+	}
+	c := qt.New(t)
+	c.Assert(hits.Load(), qt.Equals, int64(0))
+	entries, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(len(entries), qt.Equals, 2)
+	info, err := os.Stat(dir + "/app")
+	c.Assert(err, qt.IsNil)
+	c.Assert(info.Mode().Perm(), qt.Equals, os.FileMode(0o644))
+}

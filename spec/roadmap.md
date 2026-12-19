@@ -106,7 +106,7 @@ A composed operation that only wraps one command for one package manager is easy
 
 dry-run.md defines the dry run. The design is small on purpose:
 
-- The probes run, because they only read. `writefile` and the state operations compare and report what they would change. Every other operation is left out.
+- The probes run, because they only read. `writefile`, `http.download` and the state operations compare and report what they would change. `http.get` and `http.check` run; a request that can change a server, and every other operation, is left out.
 - A dry run describes one path: the run in which every step that was left out succeeds.
 - A value that only a run can produce is unknown. An expression that reads it is unknown as a whole, and a step whose guard is unknown is neither performed nor skipped.
 - Nothing simulates a change. A later read sees the old state, and a read that fails after left-out work does not fail the dry run.
@@ -184,7 +184,7 @@ The requirement stays the same when parts of a scenario are compiled and run on 
 
 ### Network operations and byte streams
 
-[network.md](network.md) is the design. The extension `godexer/http`, the type `stream` and `read` are implemented. It has two parts:
+[network.md](network.md) is the design, and it is implemented in full, dry runs included. It has two parts:
 
 - The extension `godexer/http`: requests with a typed answer, a check of a service, and the transfer of a file from or to a URL. An operation runs on the machine of its session.
 - The type `stream`: a reference to bytes, such as a file on a machine, that operations pass on without holding them. It makes it possible to copy a large or a binary file from one machine to another, or to send it to a service. `read` turns a stream into `bytes` with a limit.

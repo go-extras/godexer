@@ -3,12 +3,13 @@ package engine
 import (
 	"context"
 	"errors"
-	"strings"
+	"slices"
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/contract"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/rt"
+	"github.com/go-extras/godexer/internal/types"
 )
 
 // The states of a step in a dry run that was not performed in full
@@ -54,8 +55,6 @@ const (
 func dryMode(cmd *contract.Command, args map[string]any) int {
 	readOnly, _ := args["readOnly"].(bool)
 	switch {
-	case strings.HasPrefix(cmd.Name, "http."): // network.md, section 9.3, is not implemented yet (#144)
-		return leftOut
 	case cmd.Planning == "true" && cmd.Applies:
 		return compared
 	case cmd.Planning == "true", cmd.Planning == "conditional" && readOnly:
@@ -76,18 +75,26 @@ func leaveOut(cmd *contract.Command, args map[string]any, res *result) {
 		res.output = rt.Unknown
 	}
 	switch mode := dryMode(cmd, args); {
-	case mode == performed && cmd.Planning == "true":
+	case mode == performed:
 		res.changed = new(false)
-	case cmd.Name == "exec":
+	case slices.Contains(changedNull, cmd.Name):
 	default:
 		res.changedUnknown = true
 	}
 }
 
+// changedNull has the operations whose changed is null after every success
+// that the author does not judge (dry-run.md, section 5.1).
+var changedNull = []string{"exec", "http.post", "http.put", "http.patch", "http.delete", "http.upload"}
+
 // passes tells whether a dry run goes on after the failure of an operation
-// (dry-run.md, section 6).
+// (dry-run.md, section 6). An operation works on a machine if it has a
+// receiver or reads a stream.
 func passes(ctx context.Context, cmd *contract.Command, err error) bool {
-	if !followsLeftOut(ctx) || cmd == nil || cmd.Interface == "" {
+	if !followsLeftOut(ctx) || cmd == nil {
+		return false
+	}
+	if cmd.Interface == "" && !slices.ContainsFunc(cmd.Args, func(a *contract.CommandArg) bool { return a.Type.Has(types.Stream) }) {
 		return false
 	}
 	failure, ok := errors.AsType[*eval.Error](err)

@@ -565,3 +565,57 @@ cases:
         args: {path: "/etc/app/missing"}
       - operation: read
         args: {}
+  - name: dry run performs read
+    dryRun: true
+    source: |
+      fs.stream "/etc/app/version" as file
+
+      read file.output as version
+
+      output: version.output
+    world:
+      - machine: local
+        operation: fs.open
+        args: {path: "/etc/app/version"}
+        result: {content: "1"}
+    status: success
+    output: {"$bytes": "MQ=="}
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/etc/app/version"}
+        changed: false
+      - operation: read
+        args: {source: {"$stream": {file: "/etc/app/version", session: "local"}}}
+        changed: false
+  - name: read that fails after left-out work does not fail the dry run
+    dryRun: true
+    source: |
+      exec ["make", "dist/VERSION"]
+
+      fs.stream "dist/VERSION" as file
+
+      read file.output as version
+
+      output: version.output
+    world:
+      - machine: local
+        operation: fs.open
+        args: {path: "dist/VERSION"}
+        failure: {code: GDX5201}
+    status: success
+    output: {"$unknown": true}
+    calls:
+      - operation: exec
+        args: {cmd: ["make", "dist/VERSION"]}
+        state: planned
+        changed: null
+      - machine: local
+        operation: fs.stream
+        args: {path: "dist/VERSION"}
+        changed: false
+      - operation: read
+        args: {source: {"$stream": {file: "dist/VERSION", session: "local"}}}
+        state: planned
+        changed: false
+        failure: {code: GDX5201}
