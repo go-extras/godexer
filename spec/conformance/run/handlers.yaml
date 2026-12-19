@@ -1,0 +1,327 @@
+# Handlers and notifications (gdx.md, section 27; execution.md)
+cases:
+  - name: handler runs once at the end of the file
+    source: |
+      handler reload:
+          message "reload"
+
+      exec ["a"]:
+          notify: reload
+          policy:
+              changedWhen: true
+
+      exec ["b"]:
+          notify: reload
+          policy:
+              changedWhen: true
+
+      message "end"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+      - operation: message
+        args: {text: "end"}
+      - operation: message
+        args: {text: "reload"}
+  - name: no change, no handler
+    source: |
+      handler reload:
+          message "reload"
+
+      exec ["a"]:
+          notify: reload
+
+          policy:
+              changedWhen: false
+
+      exec ["b"]:
+          notify: reload
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+  - name: handlers in the order of their first notification
+    source: |
+      handler first:
+          message "first"
+
+      handler second:
+          message "second"
+
+      exec ["a"]:
+          notify: second
+          policy:
+              changedWhen: true
+
+      exec ["b"]:
+          notify: [first, second]
+          policy:
+              changedWhen: true
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+      - operation: message
+        args: {text: "second"}
+      - operation: message
+        args: {text: "first"}
+  - name: handler of a group runs at the end of the group
+    source: |
+      group "app":
+          handler reload:
+              message "reload"
+
+          steps:
+              exec ["a"]:
+                  notify: reload
+
+                  policy:
+                      changedWhen: true
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - operation: message
+        args: {text: "reload"}
+      - operation: message
+        args: {text: "after"}
+  - name: handler of a repeated group runs for each iteration
+    source: |
+      param servers: list[string]
+
+      group "server":
+          each: s in servers
+
+          handler reload:
+              message "reload $s"
+
+          steps:
+              exec ["a", s]:
+                  notify: reload
+
+                  policy:
+                      changedWhen: s != "y"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a", "x"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["a", "y"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["a", "z"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    args: {servers: ["x", "y", "z"]}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a", "x"]}
+      - operation: message
+        args: {text: "reload x"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["a", "y"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["a", "z"]}
+      - operation: message
+        args: {text: "reload z"}
+  - name: handler sees the results of the steps
+    source: |
+      handler reload:
+          message "reload $(trim(v.stdout))"
+
+      exec ["version"] as v:
+          notify: reload
+          policy:
+              changedWhen: true
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["version"]}
+        result: {exitCode: 0, stdout: "1.2\n", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["version"]}
+      - operation: message
+        args: {text: "reload 1.2"}
+  - name: handler notifies another handler
+    source: |
+      handler restart:
+          message "restart"
+
+      handler reload:
+          exec ["reload"]:
+              notify: restart
+
+              policy:
+                  changedWhen: true
+
+      exec ["a"]:
+          notify: reload
+          policy:
+              changedWhen: true
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["reload"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["reload"]}
+      - operation: message
+        args: {text: "restart"}
+  - name: no handler after a failure
+    source: |
+      handler reload:
+          message "reload"
+
+      exec ["a"]:
+          notify: reload
+          policy:
+              changedWhen: true
+
+      exec ["b"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "9:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+  - name: failed handler fails the run
+    source: |
+      handler reload:
+          exec ["reload"]
+
+      exec ["a"]:
+          notify: reload
+          policy:
+              changedWhen: true
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["reload"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "2:5"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["reload"]}
+  - name: handler of a module runs before the next step of the caller
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib
+
+        message "after"
+      lib.gdx: |
+        handler reload:
+            message "reload"
+
+        exec ["a"]:
+            notify: reload
+
+            policy:
+                changedWhen: true
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - module: lib.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        file: lib.gdx
+      - operation: message
+        args: {text: "reload"}
+        file: lib.gdx
+      - operation: message
+        args: {text: "after"}

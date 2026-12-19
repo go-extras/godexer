@@ -42,8 +42,27 @@ type Program struct {
 	Needs  []*Need
 	Head   []Step // the managed sessions, which are set up before the steps
 	Steps  []Step
-	Output Expr // nil if the scenario publishes nothing
-	Tests  []*Test
+	// Handlers run after the steps; nil if the file declares none.
+	Handlers *Handlers
+	Output   Expr // nil if the scenario publishes nothing
+	Tests    []*Test
+}
+
+// Handlers are the handlers of a scope (gdx.md, section 27).
+type Handlers struct {
+	// Pending holds the notifications of one execution of the scope. Its
+	// value is made by the engine and is no value of the language.
+	Pending *Var
+	List    []*Handler
+}
+
+// Handler is a list of steps that runs at the end of its scope, once for
+// all the notifications that it got.
+type Handler struct {
+	Name    string
+	Span    diag.Span // the name
+	Pending *Var      // that of its scope
+	Steps   []Step
 }
 
 // Resources holds the contents of static files.
@@ -135,6 +154,8 @@ type Execution struct {
 	// if there are none.
 	Final             *Var
 	OnFailure, Always []Step
+	// Notify has the handlers that a change schedules.
+	Notify []*Handler
 }
 
 // Each repeats a step for the elements of a collection.
@@ -167,8 +188,9 @@ type Group struct {
 	Execution
 	// Head has the values and the sessions of the group, which are evaluated
 	// before its steps.
-	Head  []Step
-	Steps []Step
+	Head     []Step
+	Steps    []Step
+	Handlers *Handlers // nil if the group declares none
 	// Parallel says that Concurrency and MaxFailures are about the steps.
 	Parallel bool
 }

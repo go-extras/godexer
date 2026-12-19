@@ -74,6 +74,9 @@ func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, 
 		s.result.fail(err)
 	}
 	sum := s.result.effects()
+	if err == nil && sum.changed {
+		notify(x, env)
+	}
 	s.finish()
 	if tolerated {
 		err = nil
@@ -559,10 +562,14 @@ func (g *group) perform(ctx context.Context, env *eval.Env, res *result) error {
 		res.of(sum, err)
 		return err
 	}
+	openHandlers(g.group.Handlers, inner)
 	if g.concurrency > 1 {
 		sum, err = g.batches(ctx, g.group.Steps, inner, g.concurrency, g.maxFailures)
 	} else {
 		sum, err = g.sequence(ctx, g.group.Steps, inner)
+	}
+	if err == nil {
+		err = g.handlers(ctx, g.group.Handlers, inner, &sum)
 	}
 	if err == nil {
 		res.output, err = sum.output(g.group.Output, inner)

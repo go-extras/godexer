@@ -51,6 +51,7 @@ func (op *operation) check(c *checker) ir.Step {
 			one = c.result(x, cmd, out)
 		}
 		c.hooks(&x.Common, &out.Execution, one)
+		out.Notify = c.notify(x.Notify)
 	})
 	if cmd != nil {
 		op.published(&out.Execution, one)
@@ -262,6 +263,5 @@ func (c *checker) supportedInvocation(x *syntax.Invoke) bool {
 	return c.supported(x, []unsupportedPart{
 		{x.Form == syntax.EmbedFill, "slots are"},
 		{x.Uses != nil, "traits are"},
-		{x.Notify != nil, "handlers are"},
 	})
 }

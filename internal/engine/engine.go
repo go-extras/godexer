@@ -136,7 +136,11 @@ func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (effect
 	if err != nil {
 		return effects{}, rt.Missing, err
 	}
+	openHandlers(p.Handlers, env)
 	sum, err := r.sequence(ctx, p.Steps, env)
+	if err == nil {
+		err = r.handlers(ctx, p.Handlers, env, &sum)
+	}
 	if err != nil {
 		return sum, rt.Missing, err
 	}

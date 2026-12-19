@@ -18,6 +18,8 @@ type scope struct {
 	parent *scope
 	names  map[string]*binding
 	facts  facts
+	// handlers has the handlers that the scope declares, or nil.
+	handlers map[string]*handler
 }
 
 func newScope(parent *scope) *scope {
