@@ -32,8 +32,7 @@ func execute(stdin string, args ...string) (string, error) {
 }
 
 func exitCode(err error) int {
-	var exitErr *shared.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*shared.ExitError](err); ok {
 		return exitErr.Code
 	}
 	return 0

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 	"text/template"
@@ -38,9 +39,7 @@ func MaybeEvalValue(val any, variables map[string]any) any {
 	fnMap := template.FuncMap{
 		"shell_escape": ShellEscape,
 	}
-	for k, v := range registeredValueFuncs {
-		fnMap[k] = v
-	}
+	maps.Copy(fnMap, registeredValueFuncs)
 
 	// check if the value is a valid template
 	tmpl, err := template.
@@ -79,9 +78,7 @@ func RegisterCommand(name string, cmd func(ectx *ExecutorContext) Command) {
 
 func GetRegisteredCommands() map[string]func(ectx *ExecutorContext) Command {
 	m := make(map[string]func(ectx *ExecutorContext) Command)
-	for k, v := range registeredCommands {
-		m[k] = v
-	}
+	maps.Copy(m, registeredCommands)
 	return m
 }
 
@@ -472,9 +469,7 @@ func (ex *Executor) WithCommands(cmds []Command, opts ...Option) *Executor {
 
 func (ex *Executor) CommandTypes() map[string]func(ectx *ExecutorContext) Command {
 	result := make(map[string]func(ectx *ExecutorContext) Command, len(ex.commandTypes))
-	for k, v := range ex.commandTypes {
-		result[k] = v
-	}
+	maps.Copy(result, ex.commandTypes)
 	return result
 }
 
@@ -534,16 +529,14 @@ func copyExperiments(experiments map[string]bool) map[string]bool {
 	}
 
 	result := make(map[string]bool, len(experiments))
-	for name, enabled := range experiments {
-		result[name] = enabled
-	}
+	maps.Copy(result, experiments)
 	return result
 }
 
 func parseExperimentFlag(flag string) (name string, enabled bool) {
 	trimmed := strings.TrimSpace(flag)
-	if strings.HasPrefix(trimmed, "-") {
-		return strings.TrimSpace(strings.TrimPrefix(trimmed, "-")), false
+	if after, ok := strings.CutPrefix(trimmed, "-"); ok {
+		return strings.TrimSpace(after), false
 	}
 
 	return trimmed, true

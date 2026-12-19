@@ -55,7 +55,7 @@ func eachLine(src string, parse func(string) diag.List) bool {
 	if len(parse(src)) == 0 {
 		return true
 	}
-	for _, line := range strings.Split(strings.TrimSpace(src), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(src), "\n") {
 		if len(parse(line)) > 0 {
 			return false
 		}

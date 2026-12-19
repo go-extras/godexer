@@ -154,10 +154,7 @@ func Suggest(name string, candidates []string) string {
 			best, bestDist = c, d
 		}
 	}
-	limit := len(name) / 3
-	if limit < 1 {
-		limit = 1
-	}
+	limit := max(len(name)/3, 1)
 	if bestDist <= limit {
 		return best
 	}

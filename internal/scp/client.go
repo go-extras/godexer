@@ -1,3 +1,4 @@
+// Package scp copies files to a remote host with the SCP protocol.
 package scp
 
 import (

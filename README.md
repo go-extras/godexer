@@ -2,7 +2,7 @@
 
 [Declarative command/script executor for Go]
 
-[![CI](https://github.com/go-extras/godexer/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/go-extras/godexer/actions/workflows/ci.yml)
+[![Tests](https://github.com/go-extras/godexer/actions/workflows/go-unit-tests.yml/badge.svg?branch=master)](https://github.com/go-extras/godexer/actions/workflows/go-unit-tests.yml)
 [![Lint](https://github.com/go-extras/godexer/actions/workflows/go-lint.yml/badge.svg?branch=master)](https://github.com/go-extras/godexer/actions/workflows/go-lint.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-extras/godexer.svg)](https://pkg.go.dev/github.com/go-extras/godexer)
 [![Go Report Card](https://goreportcard.com/badge/github.com/go-extras/godexer)](https://goreportcard.com/report/github.com/go-extras/godexer)

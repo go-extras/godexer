@@ -1,6 +1,8 @@
 package godexer
 
 import (
+	"maps"
+
 	"github.com/expr-lang/expr"
 	"gopkg.in/Knetic/govaluate.v3"
 )
@@ -16,9 +18,7 @@ func newEvaluatorFunctionRegistry() evaluatorFunctionRegistry {
 
 func (r evaluatorFunctionRegistry) clone() map[string]EvaluatorFunction {
 	result := make(map[string]EvaluatorFunction, len(r))
-	for name, fn := range r {
-		result[name] = fn
-	}
+	maps.Copy(result, r)
 	return result
 }
 

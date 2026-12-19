@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -180,8 +181,7 @@ func (lx *lexer) logicalLine(l *layout) {
 // docComment joins the "##" lines that stand directly above a line.
 func docComment(l *layout, line int) string {
 	var out []string
-	for i := len(l.comments) - 1; i >= 0; i-- {
-		c := l.comments[i]
+	for _, c := range slices.Backward(l.comments) {
 		if !strings.HasPrefix(c.text, "##") || c.pos.Line != line-1 {
 			break
 		}

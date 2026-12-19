@@ -102,9 +102,7 @@ func (r *IncludeCommand) Execute(variables map[string]any) error {
 	}
 
 	if !r.NoMergeVars {
-		for k, v := range r.Variables {
-			variables[k] = v
-		}
+		maps.Copy(variables, r.Variables)
 		vars = variables
 		return r.SubExecuteCommand.Execute(vars)
 	}
