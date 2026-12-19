@@ -94,6 +94,8 @@ restart "nginx.service":
         target: remote
 ```
 
+The bindings of `using` are evaluated after the arguments of the invocation and before the defaults of the parameters of the module. Binding a session does not open it.
+
 - The type of the bound session must be assignable to the declared type (gdx.md, section 4.10): the same type, or a type that implements the declared interface.
 - Through a name whose type is an interface, the module can use the operations of the interface and the commands whose receiver is the interface. It cannot use what only one session type has.
 - The module borrows the session. It cannot close it, and it does not learn its settings.
@@ -115,6 +117,8 @@ sessions:
 ```
 
 Such a session is useful for one purpose: to bind it where a module requires a `host`.
+
+A `local` session is always available. It is not opened or closed, so no event reports its opening or its closing.
 
 ## 4.2. ssh
 
@@ -205,14 +209,16 @@ When the run is canceled or a deadline passes, the engine asks the machine to en
 
 | Session type | The machine has |
 |---|---|
-| `ssh` | An SSH server that lets the user run a command; a POSIX shell with the name `sh`; the SFTP subsystem for the file operations |
-| `sudo` | The program `sudo`; `sh`; and the tools `cat`, `chmod`, `chown`, `ls`, `mv`, `rm` and `stat` for the file operations |
+| `ssh` | An SSH server that lets the user run a command; a POSIX shell with the name `sh`; and for the file operations the tools `cat`, `chmod`, `chown`, `ls`, `mv`, `readlink`, `rm` and `stat` |
+| `sudo` | The program `sudo`; `sh`; and the same tools as `ssh` for the file operations |
 
 No interpreter, no agent and nothing that a scenario would have to install first.
 
 A machine that lacks one of these fails the operation that needs it, with `GDX5103` for a missing program and `GDX5204` for a file operation that cannot be done.
 
-An implementation can support more machines, for example an SSH server without SFTP. The results stay those of operations.md.
+The file operations need no SFTP subsystem. `stat` can be that of GNU or of BSD.
+
+An implementation can support more machines, for example one without `sh`. The results stay those of operations.md.
 
 `facts` is a composed operation. It works through `exec` and `readfile` and needs nothing more than `uname` and the file `/etc/os-release`.
 
