@@ -3,11 +3,13 @@
 package host_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/pem"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +27,7 @@ import (
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/host"
+	"github.com/go-extras/godexer/internal/sshtest"
 )
 
 // needCurl skips a test on a machine without the program curl.
@@ -60,6 +64,18 @@ func server(t *testing.T) (*httptest.Server, *atomic.Int64) {
 		w.Header().Set("X-Method", r.Method)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(body)
+	})
+	mux.HandleFunc("/sum", func(w http.ResponseWriter, r *http.Request) {
+		sum := sha256.New()
+		n, err := io.Copy(sum, r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("X-Size", strconv.FormatInt(n, 10))
+		w.Header().Set("X-Length", strconv.FormatInt(r.ContentLength, 10)) // -1 for chunks
+		w.Header().Set("X-Method", r.Method)
+		_, _ = io.WriteString(w, hex.EncodeToString(sum.Sum(nil)))
 	})
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/text", http.StatusFound)
@@ -459,4 +475,214 @@ func TestNetwork_Canceled(t *testing.T) {
 	_, err := host.NetworkOf(host.Local{}).Request(ctx, host.Request{Transfer: host.Transfer{URL: s.URL}, Method: "GET", MaxBody: 10})
 	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
 	c.Assert(time.Since(start) < 2*time.Second, qt.IsTrue, qt.Commentf("it took %s", time.Since(start)))
+}
+
+func TestNetwork_Body(t *testing.T) {
+	needCurl(t)
+	onEach(t, testBody)
+}
+
+// testBody sends a body of several MiB from a file of the machine, and from a
+// reader of the engine, and checks that it arrives intact.
+func testBody(t *testing.T, m host.Machine) {
+	s, _ := server(t)
+	dir := t.TempDir()
+	data := make([]byte, 5<<20+3)
+	for i := range data {
+		data[i] = byte(i * 7 % 251)
+	}
+	write(t, dir+"/big", string(data), 0o644)
+	sum := sha256.Sum256(data)
+	empty := sha256.Sum256(nil)
+	text := "a body\x00"
+	textSum := sha256.Sum256([]byte(text))
+	tests := []struct {
+		name   string
+		r      host.Request
+		sum    [32]byte
+		size   int
+		length int // -1 for a body in chunks
+		code   string
+	}{
+		{
+			name: "a file of the machine", r: host.Request{Method: "POST", BodyFile: dir + "/big"},
+			sum: sum, size: len(data), length: len(data),
+		},
+		{
+			name: "a reader of the engine", r: host.Request{Method: "PUT", BodySource: bytes.NewReader(data)},
+			sum: sum, size: len(data), length: -1,
+		},
+		{
+			name: "a value", r: host.Request{Method: "PATCH", Body: &text},
+			sum: textSum, size: len(text), length: len(text),
+		},
+		{
+			name: "an empty value", r: host.Request{Method: "POST", Body: new("")},
+			sum: empty, length: 0,
+		},
+		{
+			name: "a file that does not exist", r: host.Request{Method: "POST", BodyFile: dir + "/missing"},
+			code: diag.FileNotFound,
+		},
+		{
+			name: "a reader that fails", r: host.Request{Method: "POST", BodySource: &failing{text: "part", err: errSource}},
+			code: diag.ConnectionLost,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			tt.r.Transfer = host.Transfer{URL: s.URL + "/sum"}
+			tt.r.MaxBody = 100
+			got, err := host.NetworkOf(m).Request(t.Context(), tt.r)
+			c.Assert(code(err), qt.Equals, tt.code)
+			if tt.code != "" {
+				return
+			}
+			c.Assert(*got.Status, qt.Equals, 200)
+			c.Assert(got.Headers["x-method"], qt.Equals, tt.r.Method)
+			c.Assert(got.Headers["x-size"], qt.Equals, strconv.Itoa(tt.size))
+			c.Assert(got.Headers["x-length"], qt.Equals, strconv.Itoa(tt.length))
+			c.Assert(got.Body, qt.Equals, hex.EncodeToString(tt.sum[:]))
+		})
+	}
+}
+
+// TestNetwork_BodyMemory sends a body that is larger than the memory that the
+// test lets the heap grow, from the engine to curl on the machine of the
+// engine and on a machine over SSH.
+func TestNetwork_BodyMemory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("it sends 256 MiB twice")
+	}
+	needCurl(t)
+	const size = 256 << 20
+	const bound = 32 << 20
+	s, _ := server(t)
+	server := sshtest.Start(t, sshtest.Options{Password: "open"})
+	remote := open(t, host.Settings{Type: "ssh", Values: login(server)})
+	for _, m := range []host.Machine{host.Local{}, remote} {
+		t.Run(m.Name(), func(t *testing.T) {
+			c := qt.New(t)
+			var got host.Response
+			var err error
+			grew := peak(t, func() {
+				got, err = host.NetworkOf(m).Request(t.Context(), host.Request{
+					Transfer: host.Transfer{URL: s.URL + "/sum"}, Method: "PUT", BodySource: &endless{limit: size}, MaxBody: 100,
+				})
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Headers["x-size"], qt.Equals, strconv.Itoa(size))
+			t.Logf("the heap grew by %d KiB", grew>>10)
+			c.Assert(grew < bound, qt.IsTrue, qt.Commentf("the heap grew by %d MiB", grew>>20))
+		})
+	}
+}
+
+func TestNetwork_Plan(t *testing.T) {
+	needCurl(t)
+	onEach(t, testPlan)
+}
+
+// testPlan compares a file with a digest and permissions, and checks that
+// nothing was requested or changed.
+func testPlan(t *testing.T, m host.Machine) {
+	s, hits := server(t)
+	dir := t.TempDir()
+	write(t, dir+"/app", "release 1\n", 0o644)
+	if err := os.Mkdir(dir+"/sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("release 1\n"))
+	digest := hex.EncodeToString(sum[:])
+	other := strings.Repeat("0", 64)
+	tests := []struct {
+		name        string
+		to, sha256  string
+		permissions *int
+		want        string // "true", "false" or "unknown"
+		code        string
+	}{
+		{name: "a file that does not exist", to: dir + "/new", sha256: digest, want: "true"},
+		{name: "a file that does not exist, without a digest", to: dir + "/new", want: "true"},
+		{name: "the same digest", to: dir + "/app", sha256: digest, want: "false"},
+		{name: "the same digest and permissions", to: dir + "/app", sha256: digest, permissions: new(0o644), want: "false"},
+		{name: "other permissions", to: dir + "/app", sha256: digest, permissions: new(0o600), want: "true"},
+		{name: "another digest", to: dir + "/app", sha256: other, want: "true"},
+		{name: "no digest", to: dir + "/app", want: "unknown"},
+		{name: "no directory", to: dir + "/missing/app", sha256: digest, code: diag.FileNotFound},
+		{name: "a directory", to: dir + "/sub", sha256: digest, code: diag.WrongFileKind},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := host.NetworkOf(m).Plan(t.Context(), host.Download{
+				Transfer: host.Transfer{URL: s.URL + "/file"}, To: tt.to, SHA256: tt.sha256, Permissions: tt.permissions,
+			})
+			c.Assert(code(err), qt.Equals, tt.code)
+			if tt.code != "" {
+				return
+			}
+			state := "unknown"
+			if got != nil {
+				state = strconv.FormatBool(*got)
+			}
+			c.Assert(state, qt.Equals, tt.want)
+		})
+	}
+	c := qt.New(t)
+	c.Assert(hits.Load(), qt.Equals, int64(0))
+	entries, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(len(entries), qt.Equals, 2)
+	info, err := os.Stat(dir + "/app")
+	c.Assert(err, qt.IsNil)
+	c.Assert(info.Mode().Perm(), qt.Equals, os.FileMode(0o644))
+}
+
+// The configuration of curl, with the secrets, is never a file that a
+// killed script could leave behind (spec/network.md, section 3).
+func TestNetwork_ConfigurationNotOnDisk(t *testing.T) {
+	needCurl(t)
+	c := qt.New(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	password := "pa55word"
+	secrets := []string{"s3cret", "t0k3n", password}
+	var mu sync.Mutex
+	var files, found []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The transfer is under way: read every file that the script made.
+		root, err := os.OpenRoot(tmp)
+		if err != nil {
+			return
+		}
+		defer root.Close()
+		_ = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return nil
+			}
+			data, _ := root.ReadFile(path)
+			mu.Lock()
+			defer mu.Unlock()
+			files = append(files, path)
+			for _, secret := range secrets {
+				if strings.Contains(string(data), secret) {
+					found = append(found, path+" holds "+secret)
+				}
+			}
+			return nil
+		})
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(s.Close)
+	transfer := host.Transfer{URL: s.URL + "/?token=s3cret", Headers: map[string]string{"X-Token": "t0k3n"}, User: "me", Password: &password}
+	_, err := host.NetworkOf(host.Local{}).Request(t.Context(), host.Request{Transfer: transfer, Method: "GET", MaxBody: 100})
+	c.Assert(err, qt.IsNil)
+	_, err = host.NetworkOf(host.Local{}).Download(t.Context(), host.Download{Transfer: transfer, To: tmp + "/app"})
+	c.Assert(err, qt.IsNil)
+	mu.Lock()
+	defer mu.Unlock()
+	c.Assert(files, qt.Not(qt.HasLen), 0) // the walk saw the private directories
+	c.Assert(found, qt.HasLen, 0)
 }

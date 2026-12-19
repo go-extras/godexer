@@ -744,29 +744,355 @@ cases:
         operation: http.upload
         args: {path: "/var/backups/db.sql.gz"}
 
-  # Dry runs (network.md, section 9.3, is not normative yet: until it is, a
-  # dry run leaves every network operation out)
-  - name: a dry run leaves the network operations out
+  # A body from a stream (network.md, sections 5 and 10.2)
+  - name: post sends a file of its machine as the body
+    source: |
+      fs.stream "/var/backups/db.sql.gz" as dump
+
+      http.post "https://backup.example.com/v1/dumps" as sent:
+          body: dump.output
+
+      output: sent.statusCode
+    world:
+      - machine: local
+        operation: http.post
+        args: {url: "https://backup.example.com/v1/dumps", body: {"$stream": {file: "/var/backups/db.sql.gz"}}}
+        result: {statusCode: 201, headers: {"$map": {}}, body: ""}
+    status: success
+    output: 201
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/var/backups/db.sql.gz"}
+      - machine: local
+        operation: http.post
+        args: {url: "https://backup.example.com/v1/dumps", body: {"$stream": {file: "/var/backups/db.sql.gz", session: "local"}}}
+  - name: put sends a file of another machine as the body
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      http.put "https://artifacts.example.com/app.tar.gz":
+          body: artifact.output
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: {"$bytes": "H4sIAAAAAAAAAw=="}}
+      - machine: local
+        operation: http.put
+        args: {url: "https://artifacts.example.com/app.tar.gz", body: {"$bytes": "H4sIAAAAAAAAAw=="}}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+    status: success
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: http.put
+        args: {url: "https://artifacts.example.com/app.tar.gz", body: {"$stream": {file: "/srv/out/app.tar.gz", session: "build"}}}
+      - open: build01
+      - close: build01
+  - name: bytes as the body
+    files:
+      main.gdx: |
+        resources:
+            payload: bytes "./payload.bin"
+
+        http.patch "https://api.example.com/v1/blobs/1":
+            body: resources.payload
+      payload.bin: "\0\x01"
+    world:
+      - machine: local
+        operation: http.patch
+        args: {url: "https://api.example.com/v1/blobs/1", body: {"$bytes": "AAE="}}
+        result: {statusCode: 204, headers: {"$map": {}}, body: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: http.patch
+        args: {url: "https://api.example.com/v1/blobs/1", body: {"$bytes": "AAE="}}
+  - name: a body whose source fails has an unknown outcome
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      http.post "https://artifacts.example.com/v1/upload" as sent:
+          body: artifact.output
+
+          policy:
+              allowFail: true
+
+      outputs:
+          outcome: sent.outcome
+          code: sent.error.code if sent.error != null else ""
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: "the first part"}
+        failure: {code: GDX5204}
+    status: success
+    output: {outcome: "unknown", code: "GDX5204"}
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: http.post
+        args: {url: "https://artifacts.example.com/v1/upload"}
+      - open: build01
+      - close: build01
+  - name: a body whose session cannot be opened did not start the request
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      http.post "https://artifacts.example.com/v1/upload" as sent:
+          body: artifact.output
+
+          policy:
+              allowFail: true
+
+      output: sent.outcome
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}, open: [{failure: {code: "GDX5303"}}]}
+    world: []
+    status: success
+    output: "notStarted"
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: http.post
+        args: {url: "https://artifacts.example.com/v1/upload"}
+      - open: build01
+
+  # Dry runs (network.md, section 9.3)
+  - name: a dry run performs the requests that only read
     dryRun: true
     source: |
       http.get "https://api.example.com/v1/status" as status
 
       http.check "http://localhost:8080/health"
 
-      http.download "https://releases.example.com/app.tar.gz":
-          to: "/opt/app/app.tar.gz"
+      http.post "https://api.example.com/v1/search" as found:
+          body: "{}"
+          readOnly: true
 
-      output: status.statusCode
+      outputs:
+          status: status.statusCode
+          found: found.statusCode
+    world:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/status"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: "ok"}
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        result: {statusCode: 200}
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/search", body: "{}"}
+        result: {statusCode: 200, headers: {"$map": {}}, body: "[]"}
+    status: success
+    output: {status: 200, found: 200}
+    calls:
+      - machine: local
+        operation: http.get
+        args: {url: "https://api.example.com/v1/status"}
+        changed: false
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        changed: false
+      - machine: local
+        operation: http.post
+        args: {url: "https://api.example.com/v1/search"}
+        changed: false
+  - name: a dry run leaves out the requests and the uploads that can change something
+    dryRun: true
+    source: |
+      http.post "https://api.example.com/v1/deployments" as created:
+          body: "{}"
+
+      http.put "https://api.example.com/v1/flags/new"
+
+      http.patch "https://api.example.com/v1/flags/old"
+
+      http.delete "https://api.example.com/v1/flags/gone"
+
+      http.upload "/var/backups/db.sql.gz":
+          to: "https://backup.example.com/incoming/"
+
+      output: created.statusCode
     world: []
     status: success
     output: {"$unknown": true}
     calls:
-      - operation: http.get
-        args: {url: "https://api.example.com/v1/status"}
+      - operation: http.post
+        args: {url: "https://api.example.com/v1/deployments"}
         state: planned
-      - operation: http.check
+        changed: null
+      - operation: http.put
+        args: {url: "https://api.example.com/v1/flags/new"}
+        state: planned
+        changed: null
+      - operation: http.patch
+        args: {url: "https://api.example.com/v1/flags/old"}
+        state: planned
+        changed: null
+      - operation: http.delete
+        args: {url: "https://api.example.com/v1/flags/gone"}
+        state: planned
+        changed: null
+      - operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+        state: planned
+        changed: null
+  - name: a dry run of a download compares and fetches nothing
+    dryRun: true
+    source: |
+      http.download "https://releases.example.com/app-1.tar.gz":
+          to: "/opt/app/app-1.tar.gz"
+          sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+      http.download "https://releases.example.com/app-2.tar.gz":
+          to: "/opt/app/app-2.tar.gz"
+          sha256: "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+          permissions: 0o600
+
+      http.download "https://releases.example.com/latest.tar.gz":
+          to: "/opt/app/latest.tar.gz"
+    world:
+      - machine: local
+        operation: http.download
+        args:
+          url: "https://releases.example.com/app-1.tar.gz"
+          to: "/opt/app/app-1.tar.gz"
+          sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          dryRun: true
+        result: {changed: false}
+      - machine: local
+        operation: http.download
+        args:
+          url: "https://releases.example.com/app-2.tar.gz"
+          sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          permissions: 384
+          dryRun: true
+        result: {changed: true}
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/latest.tar.gz", sha256: "", dryRun: true}
+        result: {changed: null}
+    status: success
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app-1.tar.gz"}
+        changed: false
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app-2.tar.gz"}
+        state: planned
+        changed: true
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/latest.tar.gz"}
+        state: planned
+        changed: {"$unknown": true}
+  - name: a check after left-out work is tried once and does not fail the dry run
+    dryRun: true
+    source: |
+      exec ["systemctl", "restart", "app"]
+
+      http.check "http://localhost:8080/health" as health:
+          expect: 200
+
+          policy:
+              attempts: 30
+              delay: 2s
+
+      message "ready"
+    world:
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        failure: {code: GDX5501}
+    status: success
+    calls:
+      - operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+        state: planned
+        changed: null
+      - machine: local
+        operation: http.check
         args: {url: "http://localhost:8080/health"}
         state: planned
-      - operation: http.download
-        args: {url: "https://releases.example.com/app.tar.gz"}
+        changed: false
+        failure: {code: GDX5501}
+      - operation: message
+        args: {text: "ready"}
+  - name: a check that fails before any left-out work fails the dry run
+    dryRun: true
+    source: |
+      http.check "http://localhost:8080/health"
+
+      exec ["systemctl", "restart", "app"]
+    world:
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        failure: {code: GDX5501}
+    status: failed
+    error: {code: GDX5501, at: "1:1"}
+    calls:
+      - machine: local
+        operation: http.check
+        args: {url: "http://localhost:8080/health"}
+  - name: a request that only reads is left out if an argument is unknown
+    dryRun: true
+    source: |
+      exec ["make", "query.json"] as query
+
+      http.post "https://api.example.com/v1/search":
+          body: query.stdout
+          readOnly: true
+    world: []
+    status: success
+    calls:
+      - operation: exec
+        args: {cmd: ["make", "query.json"]}
         state: planned
+        changed: null
+      - operation: http.post
+        args: {url: "https://api.example.com/v1/search", body: {"$unknown": true}}
+        state: planned
+        changed: false

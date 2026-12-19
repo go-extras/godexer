@@ -30,6 +30,9 @@ type Command struct {
 	Output *types.Type
 	// Sensitive has the names of the result fields that are always sensitive.
 	Sensitive []string
+	// SensitiveIf maps a result field to the argument whose level it has:
+	// the field is sensitive if the value of the argument is not public.
+	SensitiveIf map[string]string
 	// Reconciles says that the operation can be performed again after an
 	// unknown outcome.
 	Reconciles bool
@@ -133,7 +136,7 @@ type (
 		Default   yaml.Node `yaml:"default"` // its kind is 0 if there is none
 		Minimum   any       `yaml:"minimum"`
 		Maximum   any       `yaml:"maximum"`
-		Sensitive any       `yaml:"sensitive"` // a sink class, or true for a result
+		Sensitive any       `yaml:"sensitive"` // a sink class; for a result true, or the name of an argument
 		Literal   string    `yaml:"literal"`
 	}
 
@@ -419,8 +422,19 @@ func (c commandText) command(name string, named map[string]types.Type) (*Command
 		if err != nil {
 			return nil, err
 		}
-		if sensitive, _ := r.value.Sensitive.(bool); sensitive {
-			out.Sensitive = append(out.Sensitive, r.key)
+		switch v := r.value.Sensitive.(type) {
+		case bool:
+			if v {
+				out.Sensitive = append(out.Sensitive, r.key)
+			}
+		case string:
+			if out.Arg(v) == nil {
+				return nil, fmt.Errorf("%s: the result field %s has the level of an argument %s that does not exist", name, r.key, v)
+			}
+			if out.SensitiveIf == nil {
+				out.SensitiveIf = make(map[string]string)
+			}
+			out.SensitiveIf[r.key] = v
 		}
 		if r.key == "output" {
 			out.Output = &f.Type

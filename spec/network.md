@@ -1,10 +1,10 @@
 # Network operations and byte streams in GDX
 
-**Status: partly normative.** Sections 1 to 9 (the extension `godexer/http`, except section 9.3) and sections 10 and 11 (byte streams, steps 6 to 8 of section 13) are normative. Section 9.3, `read`, and a request `body` from a stream are proposed.
+**Status: normative.** Every step of section 13 is implemented. Section 12 lists what is left out and the open points.
 
 This document is the design that issue #126 asks for. It belongs to [gdx.md](gdx.md), Version 2, Draft 3. [contracts/http.yaml](contracts/http.yaml) holds the contracts of the network operations, and [conformance/run/http.yaml](conformance/run/http.yaml) their cases. The type `stream` and `fs.stream` are in [contracts/core.yaml](contracts/core.yaml), and the conformance cases `check/streams.yaml` and `run/streams.yaml` cover them.
 
-A part of this document becomes normative when it is implemented together with its conformance cases. Section 13 lists the steps. A step can still change a detail; it then changes this text in the same pull request.
+Each part of this document became normative when it was implemented together with its conformance cases. Section 13 lists the steps.
 
 ---
 
@@ -104,11 +104,11 @@ A network operation runs on the machine of its session.
 
 A machine that lacks a program fails the operation with `GDX5103`, as for the tools of sessions.md, section 5.3. The same code reports a URL scheme that the program of the machine was built without.
 
-> One way to meet these rules on every session type: run `curl` through the `exec` of the session. Its options, with the URL, the headers and the credentials, go into a configuration that `curl` reads from its input or from another private place, never into its arguments. The engine reads the status and the headers that `curl` writes. This needs no new code in a session type.
+> One way to meet these rules on every session type: run `curl` through the `exec` of the session. Its options, with the URL, the headers and the credentials, go into a configuration that `curl` reads from its input or from a pipe, never into its arguments and never into a file: a process that is killed must leave no secret on the machine. The engine reads the status and the headers that `curl` writes. This needs no new code in a session type.
 >
 > Another way, for later: the session type opens the connection itself, as SSH does with port forwarding, and a client inside the engine uses it. The machine then needs no program. The contracts allow both, because they do not say how a machine performs a request.
 
-The Go engine takes the first way on every session type, `local` included. It runs a short script with `sh` through the `exec` of the session. The script reads the configuration of `curl` from its standard input and keeps it in a new directory that only the user of the session can read, and removes the directory at its end. The body of a request follows the configuration on the same input. Only public values are arguments of the script: a path, a digest, the permissions and the certificates of `ca`.
+The Go engine takes the first way on every session type, `local` included. It runs a short script with `sh` through the `exec` of the session. The script reads the configuration of `curl` from its standard input into a variable of the shell, and gives it to `curl` through a named pipe in a new directory that only the user of the session can read. The configuration is never written to a file, so a script that is killed leaves no secret behind. The script removes the directory at its end. The body of a request follows the configuration on the same input, and `curl` reads it in pieces. A body from a file of the same machine is read by `curl` from that file. Only public values are arguments of the script: a path, a digest, the permissions and the certificates of `ca`.
 
 | The machine has | For |
 |---|---|
@@ -170,12 +170,14 @@ The method is part of the name, so the contract knows before the run whether an 
 | Argument | Type | Without it | Meaning |
 |---|---|---|---|
 | `url` | `string` | Required, primary | The URL |
-| `body` | `string` | No body | The bytes to send, as UTF-8. No header is added for it but the length; the author sets `Content-Type`. Step 9 of section 13 makes the type `stream` (section 10) |
+| `body` | `stream` | No body | The bytes to send (section 10): a `string` as UTF-8, `bytes`, or a file of a machine. No header is added for it but its length; the author sets `Content-Type` |
 | `maxBody` | `int` | 1048576 | Not negative. The largest answer in bytes that the result can hold |
 | `redirects` | `int` | 10 | Not negative. How many redirections `http.get` follows. The other requests follow none: a redirection is their answer |
 | `readOnly` | `bool` | `false` | For the requests other than `http.get`: the author states that the request changes nothing. `changed` is then `false` |
 
 They also have `headers`, `expect`, `user`, `password`, `ca` and `connectTimeout`.
+
+The length of a body is known before the request starts if the body is a value or a file of the machine of the request. Such a body has the header `Content-Length`. A body from a file of another machine passes through the engine (section 10.4), and its length is known only at its end: HTTP/1.1 sends it in chunks (`Transfer-Encoding: chunked`). A header `Content-Length` or `Transfer-Encoding` of the author replaces the choice of the engine.
 
 | Result field | Type | Value |
 |---|---|---|
@@ -300,9 +302,32 @@ The policies of execution.md, section 3, work as for every operation. Nothing is
 
 ## 9.3. Dry runs
 
-This section is proposed and not normative yet. Until step 10 of section 13, a dry run leaves every network operation out, as it leaves out an `exec` without `readOnly`: the step is `planned`, and its result fields are unknown.
+A dry run ([dry-run.md](dry-run.md)) never changes a server or a file. It performs a network operation only if the operation cannot change anything, and it never sends a request that can.
 
-In a dry run ([dry-run.md](dry-run.md)) an operation that cannot change anything can run: `http.get`, `http.check`, and a request with `readOnly`. The others are reported as planned. The design of dry runs decides the rest.
+| Operation | In a dry run |
+|---|---|
+| `http.get`, `http.check` | Performed. `changed` is `false` |
+| `http.post`, `http.put`, `http.patch`, `http.delete` with `readOnly: true` | Performed. The author answers for the assertion, as for `exec` (gdx.md, section 12.7). A body from a stream is read |
+| `http.post`, `http.put`, `http.patch`, `http.delete` without it | Left out. `changed` is null and the result fields are unknown (dry-run.md, section 5.1) |
+| `http.upload` | Left out. `changed` is null |
+| `http.download` | Compares, and fetches nothing |
+| `read` | Performed. `changed` is `false` |
+
+The capabilities in contracts/http.yaml say the same: `planning: true` for `http.get` and `http.check`, `planning: conditional` for the four requests, `planning: true` with `application: true` for `http.download`, and no `planning` for `http.upload`.
+
+`http.download` in a dry run sends no request and makes no file, also no temporary one. It applies the rules of a run to the target (section 7, rule 1), and fails as a run fails when a program is missing (section 3). Then it compares:
+
+| The target | `sha256` | `changed` | State |
+|---|---|---|---|
+| Does not exist | Any | `true` | Planned |
+| Has the digest and the permissions | Given | `false` | Performed |
+| Has the digest, and other permissions | Given | `true` | Planned |
+| Has another digest | Given | `true` | Planned |
+| Exists | Not given | Unknown: only the content of the URL can tell | Planned |
+
+These are the values that a run gives if the transfer succeeds. A digest that the content of the URL does not have is found only by a run (`GDX5506`).
+
+A network operation that fails after left-out work does not fail the dry run (dry-run.md, section 6). This is common: a check of a service that a left-out step would start. Such an operation is tried once, whatever its policy says, so a dry run does not wait for a service that is not there.
 
 ## 9.4. Sensitive values
 
@@ -352,8 +377,8 @@ remote.exec "tar -tzf -" as listing:
 |---|---|---|
 | `writefile` | `content` | `string` before step 6 |
 | `exec`, `sh` | `stdin` | `string` before step 6 |
-| `http.post`, `http.put`, `http.patch` | `body` | New |
-| `read` | `source` | New |
+| `http.post`, `http.put`, `http.patch` | `body` | `string` before step 9 |
+| `read` | `source` | New in step 9 |
 
 A `string` in these places means what it means today: the text itself, never the name of a file. A `bytes` value is new there. With it, `writefile` writes a binary file from a static resource.
 
@@ -364,7 +389,24 @@ A `string` in these places means what it means today: the text itself, never the
 | `source` | `stream` | Required, primary | What to read |
 | `limit` | `int` | 1048576 | Not negative. The largest number of bytes that the output can hold |
 
-A source with more bytes than `limit` fails the operation with `GDX5008`. `changed` is `false`. The output is sensitive if the source is not public.
+- `read` has no receiver. It reads the stream where its bytes are: a file through the session of that file, which is opened if it is not open (section 10.4).
+- A source with more bytes than `limit` fails the operation with `GDX5008`, and the operation has no output. The engine holds at most `limit` bytes and one more.
+- A source that fails fails the operation with the code of that failure (section 10.4).
+- `changed` is `false`. It has the capability `reconciliation`, and a dry run performs it.
+- The output is sensitive if the source is not public. The contract says so with `sensitive: source` on the output (gdx.md, section 30.12).
+
+```gdx
+resources:
+    wanted: bytes "./VERSION"
+
+remote.fs.stream "/opt/app/VERSION" as file
+
+read file.output as current:
+    limit: 64
+
+remote.sh "systemctl restart app":
+    when: current.output != resources.wanted
+```
 
 ## 10.3. What a scenario can do with a stream
 
@@ -388,7 +430,7 @@ The last rule keeps a stream inside the sequence that made it. The session of it
 3. A stream can be given to any number of operations, one after the other or at the same time. Every read is on its own. Nothing is shared, and nothing stays open between two operations.
 4. Two reads of one stream can give different bytes, as two reads of a file can. A stream is not a copy of a moment.
 5. A stream has no limit of size. An implementation moves the bytes in pieces of a bounded size, and its use of memory does not grow with the stream. The limits of portability.md, section 18, are limits of values.
-6. If the source fails during a read, the operation that reads fails with the code of that failure, such as `GDX5201` or `GDX5304`, at its own position. It leaves no half result: `writefile` leaves its target as it was, with the outcome `completed` and `changed` `false`, and a process that got a part of its input is ended, with the outcome `unknown`. If the source fails before the process starts, the outcome is `notStarted`. A source session that is lost (`GDX5304`) is lost for the rest of the run as well (sessions.md, section 2.3).
+6. If the source fails during a read, the operation that reads fails with the code of that failure, such as `GDX5201` or `GDX5304`, at its own position. It leaves no half result: `writefile` leaves its target as it was, with the outcome `completed` and `changed` `false`, and a process that got a part of its input, or a request that got a part of its body, is ended, with the outcome `unknown`. If the source fails before the process or the request starts, the outcome is `notStarted`. A source session that is lost (`GDX5304`) is lost for the rest of the run as well (sessions.md, section 2.3).
 
 | Source and reader | The bytes move |
 |---|---|
@@ -463,6 +505,13 @@ commands:
     result:
       output:
         type: bytes
+        sensitive: source
+
+    capabilities:
+      cancellation: true
+      inspection: true
+      planning: true
+      reconciliation: true
 ```
 
 `sh` gets the same `stdin` as `exec`.
@@ -506,7 +555,7 @@ Open points:
 
 # 13. Implementation steps
 
-Each step is one pull request with its conformance cases and one issue. Steps 1 to 5 are done. A run case scripts a network operation by its name, as it scripts an operation of `host`; the first step adds this to the format of README.md. The cases do not test how an operation reaches the network. That needs tests against real servers, as for the session types.
+Each step is one pull request with its conformance cases and one issue. All ten steps are done. A run case scripts a network operation by its name, as it scripts an operation of `host`; the first step adds this to the format of README.md. The cases do not test how an operation reaches the network. That needs tests against real servers, as for the session types.
 
 1. **The requests on the machine of the engine.** `http.get`, `http.post`, `http.put`, `http.patch` and `http.delete` with a `string` as `body`: the contract, the result fields, `expect`, `headers`, `user` and `password`, `ca`, `redirects`, `maxBody`, `changed`, and the codes `GDX5501` to `GDX5505` and `GDX5008`. The format of run cases for network operations.
 2. **`http.check`.**
@@ -517,4 +566,4 @@ Each step is one pull request with its conformance cases and one issue. Steps 1 
 7. **`fs.stream` on one machine.** The operation, `writefile` and `stdin` from a stream on the same session, the marker `$stream`, and run cases.
 8. **Streams between machines.** Moving bytes through the engine with bounded memory between `local`, `ssh` and `sudo`; cancellation; a source that fails during a read. A test with a file that is larger than the memory that the test allows.
 9. **`read`**, and `body` of a request from a stream.
-10. **The network operations in a dry run**, with the modes of dry-run.md.
+10. **The network operations in a dry run**, with the modes of dry-run.md (section 9.3).

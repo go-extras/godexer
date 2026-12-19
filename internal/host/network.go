@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"slices"
@@ -23,6 +24,10 @@ type Network interface {
 	// Download makes a file have the content of a URL, and reports whether
 	// it changed the file.
 	Download(ctx context.Context, d Download) (bool, error)
+	// Plan is Download in a dry run: it changes nothing and sends no
+	// request. It reports whether Download would change the file, or nil
+	// if that depends on the content of the URL.
+	Plan(ctx context.Context, d Download) (*bool, error)
 }
 
 // NetworkOf returns the network of a machine. A Host that is no Network uses
@@ -52,9 +57,18 @@ type Transfer struct {
 // Request is a request with an answer.
 type Request struct {
 	Transfer
-	Operation string  // the name of the operation, as http.get
-	Method    string  // GET, POST, PUT, PATCH or DELETE
-	Body      *string // nil for no body
+	Operation string // the name of the operation, as http.get
+	Method    string // GET, POST, PUT, PATCH or DELETE
+	// Body is the body of the request, or nil for none. BodyFile and
+	// BodySource replace it.
+	Body *string
+	// BodyFile is the path of a file of the machine whose content is the
+	// body, or "". Its bytes do not leave the machine.
+	BodyFile string
+	// BodySource is a reader whose bytes are the body, or nil. Its length is
+	// not known before the end, so HTTP/1.1 sends it in chunks. If a Read
+	// fails, the request is ended and Request returns the error of the Read.
+	BodySource io.Reader
 	// Upload is the path of a file on the machine whose content is the body,
 	// or "".
 	Upload string
@@ -86,48 +100,69 @@ func HTTP(u string) bool {
 
 // curl is the network of a Host that has the program curl (curl 7.76.0 or
 // later; spec/network.md, section 3). Every value reaches curl in a
-// configuration that it reads from a file in a private directory, never on
-// a command line.
+// configuration that it reads from a named pipe in a private directory,
+// never on a command line and never from a file: a script that is killed
+// leaves no secret on the disk of the machine.
 type curl struct{ h Host }
 
 // prepare is the part that both scripts share. It defines gdx_fail, makes a
-// private directory gdx_t that the script removes at its end, and writes
-// the configuration from the standard input to gdx_t/c. The configuration
-// ends at an empty line; the rest of the input stays for curl. The first
-// argument is the directory in which gdx_t is made, or "" for the one of
-// temporary files; the second one is the certificates of "ca".
+// private directory gdx_t that the script removes at its end, and reads
+// the configuration from the standard input into the variable gdx_cfg. The
+// configuration ends at an empty line; the rest of the input stays for
+// curl. gdx_conf makes the named pipe gdx_t/c and writes gdx_cfg into it in
+// the background, for curl --config; the builtin printf puts no value on a
+// command line. The first argument is the directory in which gdx_t is
+// made, or "" for the one of temporary files; the second one is the
+// certificates of "ca".
 const prepare = `gdx_fail() { printf 'F %s %s\n' "$1" "$2"; exit 0; }
 command -v curl >/dev/null 2>&1 || gdx_fail ` + diag.StartFailed + ` 'the machine has no program curl'
 umask 077
 if [ -n "$1" ]; then gdx_t=$(mktemp -d "$1.godexer-XXXXXXXX" 2>/dev/null)
 else gdx_t=$(mktemp -d 2>/dev/null); fi
 [ -n "$gdx_t" ] || gdx_fail ` + diag.PermissionDenied + ` 'no private directory can be made for the transfer'
-trap 'rm -rf "$gdx_t"' EXIT
-gdx_p=
+gdx_p= gdx_w=
+trap '[ -z "$gdx_w" ] || kill "$gdx_w" 2>/dev/null; rm -rf "$gdx_t"' EXIT
 trap '[ -z "$gdx_p" ] || kill "$gdx_p" 2>/dev/null; exit 143' HUP INT TERM
-while IFS= read -r gdx_l && [ -n "$gdx_l" ]; do printf '%s\n' "$gdx_l"; done > "$gdx_t/c"
-if [ -n "$2" ]; then printf '%s' "$2" > "$gdx_t/ca"; printf 'cacert = "%s"\n' "$gdx_t/ca" >> "$gdx_t/c"; fi
+gdx_cfg=$(while IFS= read -r gdx_l && [ -n "$gdx_l" ]; do printf '%s\n' "$gdx_l"; done)
+if [ -n "$2" ]; then printf '%s' "$2" > "$gdx_t/ca"; gdx_cfg="$gdx_cfg
+cacert = \"$gdx_t/ca\""; fi
+gdx_conf() {
+mkfifo "$gdx_t/c" || gdx_fail ` + diag.PermissionDenied + ` 'no private pipe can be made for the transfer'
+{ printf '%s\n' "$gdx_cfg" > "$gdx_t/c"; } &
+gdx_w=$!
+}
 : > "$gdx_t/h"; : > "$gdx_t/w"; : > "$gdx_t/e"
 exec 3<&0
 gdx_size() { wc -c < "$1" | tr -d ' '; }
 `
 
 // requestScript performs a request. Its arguments after those of prepare
-// are the largest body, or -1 if the body is not wanted; 1 if the rest of
-// the input is the body of the request; and the path of a file to upload, or
-// "". It writes "C", the exit code of curl and the status; then the length of
-// the headers and the headers; then the length of the body and the body, or
-// the length and "-" if the body is too large or not wanted.
-const requestScript = prepare + `gdx_max=$3 gdx_data=$4 gdx_up=$5
-if [ -n "$gdx_up" ]; then
-[ -e "$gdx_up" ] || gdx_fail ` + diag.FileNotFound + ` "$gdx_up does not exist"
-[ -f "$gdx_up" ] || gdx_fail ` + diag.WrongFileKind + ` "$gdx_up is not a regular file"
-[ -r "$gdx_up" ] || gdx_fail ` + diag.PermissionDenied + ` "$gdx_up cannot be read"
+// are the largest body, or -1 if the body is not wanted; 1 if the request
+// has a body; the path of a file to upload, or ""; the path of a file whose
+// content is the body, or "" if the rest of the input is the body; and 1 if
+// the script gives the length of that file in the header Content-Length.
+// curl reads the body in pieces (-T -). It writes "C", the exit code of curl
+// and the status; then the length of the headers and the headers; then the
+// length of the body and the body, or the length and "-" if the body is too
+// large or not wanted.
+const requestScript = prepare + `gdx_max=$3 gdx_data=$4 gdx_up=$5 gdx_in=$6 gdx_len=$7
+for gdx_f in "$gdx_up" "$gdx_in"; do
+[ -n "$gdx_f" ] || continue
+[ -e "$gdx_f" ] || gdx_fail ` + diag.FileNotFound + ` "$gdx_f does not exist"
+[ -f "$gdx_f" ] || gdx_fail ` + diag.WrongFileKind + ` "$gdx_f is not a regular file"
+[ -r "$gdx_f" ] || gdx_fail ` + diag.PermissionDenied + ` "$gdx_f cannot be read"
+done
+if [ -n "$gdx_in" ]; then
+exec 3< "$gdx_in" || gdx_fail ` + diag.PermissionDenied + ` "$gdx_in cannot be read"
+[ "$gdx_len" != 1 ] || gdx_cfg="$gdx_cfg
+header = \"Content-Length: $(gdx_size "$gdx_in")\"
+header = \"Transfer-Encoding:\""
 fi
 : > "$gdx_t/b"
 gdx_o=$gdx_t/b; [ "$gdx_max" -ge 0 ] || gdx_o=/dev/null
+gdx_conf
 if [ "$gdx_data" = 1 ]; then
-curl -q --config "$gdx_t/c" -D "$gdx_t/h" -o "$gdx_o" -w '%{response_code}' --data-binary @- <&3 > "$gdx_t/w" 2> "$gdx_t/e" &
+curl -q --config "$gdx_t/c" -D "$gdx_t/h" -o "$gdx_o" -w '%{response_code}' -T - <&3 > "$gdx_t/w" 2> "$gdx_t/e" &
 else
 curl -q --config "$gdx_t/c" -D "$gdx_t/h" -o "$gdx_o" -w '%{response_code}' < /dev/null > "$gdx_t/w" 2> "$gdx_t/e" &
 fi
@@ -173,6 +208,7 @@ chmod "$(printf %o "$gdx_want")" "$gdx_f" || gdx_fail ` + diag.PermissionDenied 
 echo 'D 1'; exit 0
 }
 if [ -n "$gdx_sum" ] && [ -n "$gdx_old" ] && [ "$(gdx_digest "$gdx_f")" = "$gdx_sum" ]; then gdx_keep; fi
+gdx_conf
 curl -q --config "$gdx_t/c" -o "$gdx_t/f" -w '%{response_code}' < /dev/null > "$gdx_t/w" 2> "$gdx_t/e" &
 gdx_p=$!
 wait "$gdx_p"; gdx_r=$?; gdx_p=
@@ -192,6 +228,29 @@ fi
 chmod "$(printf %o "$gdx_want")" "$gdx_t/f" || gdx_fail ` + diag.PermissionDenied + ` "the permissions of $gdx_f cannot be set"
 mv -f "$gdx_t/f" "$gdx_f" || gdx_fail ` + diag.FileError + ` "$gdx_f cannot be replaced"
 echo 'D 1'
+`
+
+// planScript is downloadScript in a dry run. It compares the file with the
+// digest and the permissions, and writes "D" and 0, 1, or "-" if the content
+// of the URL decides. It changes nothing.
+const planScript = `gdx_fail() { printf 'F %s %s\n' "$1" "$2"; exit 0; }
+if stat -c %s / >/dev/null 2>&1; then gdx_stat() { stat -c '%f' "$1"; }
+else gdx_stat() { stat -f '%Xp' "$1"; }; fi
+gdx_digest() {
+if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | awk '{print $1}'
+elif command -v shasum >/dev/null 2>&1; then shasum -a 256 < "$1" | awk '{print $1}'
+elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 < "$1" | awk '{print $NF}'
+else return 1; fi
+}
+gdx_f=$1 gdx_sum=$2 gdx_mode=$3
+command -v curl >/dev/null 2>&1 || gdx_fail ` + diag.StartFailed + ` 'the machine has no program curl'
+[ -z "$gdx_sum" ] || gdx_digest /dev/null >/dev/null || gdx_fail ` + diag.StartFailed + ` 'the machine has no program for SHA-256'
+[ -e "$gdx_f" ] || { echo 'D 1'; exit 0; }
+[ -r "$gdx_f" ] || gdx_fail ` + diag.PermissionDenied + ` "$gdx_f cannot be read"
+[ -n "$gdx_sum" ] || { echo 'D -'; exit 0; }
+[ "$(gdx_digest "$gdx_f")" = "$gdx_sum" ] || { echo 'D 1'; exit 0; }
+[ -z "$gdx_mode" ] || [ $((0x$(gdx_stat "$gdx_f") & 07777)) = $((gdx_mode)) ] || { echo 'D 1'; exit 0; }
+echo 'D 0'
 `
 
 // linkScript prints the path of the file that a path names after its
@@ -214,13 +273,7 @@ printf 'P %s' "$gdx_f"
 
 // Request implements Network.
 func (c curl) Request(ctx context.Context, r Request) (Response, error) {
-	data := "0"
-	input := r.config() + "\n"
-	if r.Body != nil {
-		data = "1"
-		input += *r.Body
-	}
-	out, err := c.run(ctx, requestScript, input, "", r.CA, strconv.FormatInt(r.MaxBody, 10), data, r.Upload)
+	out, err := c.exec(ctx, c.request(r))
 	if err != nil {
 		return Response{}, err
 	}
@@ -256,6 +309,28 @@ func (c curl) Request(ctx context.Context, r Request) (Response, error) {
 	return resp, nil
 }
 
+// request returns the process that performs a request. The configuration
+// and the body are its input.
+func (c curl) request(r Request) Process {
+	data, length := "0", ""
+	if r.hasBody() {
+		data = "1"
+	}
+	if r.BodyFile != "" && !r.header("Content-Length") && !r.header("Transfer-Encoding") {
+		length = "1"
+	}
+	p := c.script(requestScript, "", r.CA, strconv.FormatInt(r.MaxBody, 10), data, r.Upload, r.BodyFile, length)
+	p.Stdin = r.config() + "\n"
+	switch {
+	case r.BodyFile != "":
+	case r.BodySource != nil:
+		p.Input = io.MultiReader(strings.NewReader(p.Stdin), r.BodySource)
+	case r.Body != nil:
+		p.Stdin += *r.Body
+	}
+	return p
+}
+
 // config returns the configuration of curl for a request.
 func (r Request) config() string {
 	var cfg strings.Builder
@@ -276,12 +351,22 @@ func (r Request) config() string {
 	if r.MaxBody > 0 {
 		option(&cfg, "max-filesize", strconv.FormatInt(r.MaxBody, 10))
 	}
-	if r.Body != nil && !slices.ContainsFunc(slices.Collect(maps.Keys(r.Headers)), func(name string) bool {
-		return strings.EqualFold(name, "Content-Type")
-	}) {
+	if r.hasBody() && !r.header("Content-Type") {
 		option(&cfg, "header", "Content-Type:") // curl would add one for the body
 	}
+	if r.Body != nil && r.BodyFile == "" && r.BodySource == nil && !r.header("Content-Length") && !r.header("Transfer-Encoding") {
+		// The length is known, so the body is not sent in chunks.
+		option(&cfg, "header", "Content-Length: "+strconv.Itoa(len(*r.Body)))
+		option(&cfg, "header", "Transfer-Encoding:")
+	}
 	return cfg.String()
+}
+
+func (r Request) hasBody() bool { return r.Body != nil || r.BodyFile != "" || r.BodySource != nil }
+
+// header reports whether the author gives a header.
+func (r Request) header(name string) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Keys(r.Headers)), func(h string) bool { return strings.EqualFold(h, name) })
 }
 
 // Download implements Network.
@@ -321,10 +406,50 @@ func (c curl) Download(ctx context.Context, d Download) (bool, error) {
 	return false, &Error{Code: diag.UnacceptedStatus, Msg: "the server answered with the status " + line.status}
 }
 
+// Plan implements Network.
+func (c curl) Plan(ctx context.Context, d Download) (*bool, error) {
+	out, err := c.run(ctx, linkScript, "", d.To)
+	if err != nil {
+		return nil, err
+	}
+	path, ok := strings.CutPrefix(out.Stdout, "P ")
+	if !ok {
+		return nil, unreadableAnswer()
+	}
+	mode := ""
+	if d.Permissions != nil {
+		mode = fmt.Sprintf("0%o", *d.Permissions)
+	}
+	if out, err = c.run(ctx, planScript, "", path, d.SHA256, mode); err != nil {
+		return nil, err
+	}
+	switch strings.TrimSpace(out.Stdout) {
+	case "D 0":
+		return new(false), nil
+	case "D 1":
+		return new(true), nil
+	case "D -":
+		return nil, nil
+	}
+	return nil, unreadableAnswer()
+}
+
 // run runs a script with sh. A script that writes a line "F", a code and a
 // message fails with them.
 func (c curl) run(ctx context.Context, script, input string, args ...string) (Exit, error) {
-	out, err := c.h.Exec(ctx, Process{Args: append([]string{"sh", "-c", script, "sh"}, args...), Stdin: input, Private: true})
+	p := c.script(script, args...)
+	p.Stdin = input
+	return c.exec(ctx, p)
+}
+
+// script returns the process that runs a script with sh.
+func (curl) script(script string, args ...string) Process {
+	return Process{Args: append([]string{"sh", "-c", script, "sh"}, args...), Private: true}
+}
+
+// exec runs a script, as run does.
+func (c curl) exec(ctx context.Context, p Process) (Exit, error) {
+	out, err := c.h.Exec(ctx, p)
 	if known, ok := errors.AsType[*Error](err); ok && known.Code == diag.ProgramNotFound {
 		return out, &Error{Code: diag.StartFailed, Msg: "the machine has no program sh"}
 	}

@@ -255,6 +255,11 @@ func (c *checker) result(x *syntax.Invoke, cmd *contract.Command, op *ir.Op) typ
 	op.Result = &ir.Var{Name: "result", Type: resultType(cmd.Name, cmd.Output, cmd.Result), Span: op.Span, Result: true}
 	hidden, all := c.sensitive(x)
 	op.Result.Sensitive = slices.Concat(cmd.Sensitive, hidden)
+	for _, field := range slices.Sorted(maps.Keys(cmd.SensitiveIf)) {
+		if v := argument(op.Args, cmd.SensitiveIf[field]); v != nil && ir.LevelOf(v) != ir.Public {
+			op.Result.Sensitive = append(op.Result.Sensitive, field)
+		}
+	}
 	if all {
 		op.Result.Sensitive = fieldsOfContract(cmd)
 	}
@@ -287,4 +292,17 @@ func (c *checker) supportedInvocation(x *syntax.Invoke) bool {
 		{x.Form == syntax.EmbedFill, "slots are"},
 		{x.Uses != nil, "traits are"},
 	})
+}
+
+// argument returns the value of an argument of an invocation, or nil.
+func argument(args *ir.Record, name string) ir.Expr {
+	if args == nil {
+		return nil
+	}
+	for _, f := range args.Fields {
+		if f.Name == name {
+			return f.Value
+		}
+	}
+	return nil
 }

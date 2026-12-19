@@ -17,6 +17,7 @@ A dry run is a run in which the engine leaves out everything that could change a
 - The scenario is checked, the arguments are bound and the secrets are obtained as for a run.
 - The steps are gone through in the same order, with the same scopes, the same repetition and the same concurrency.
 - The engine never calls `writefile` of a machine. It calls `exec` only for a process that the scenario marks with `readOnly: true`, and for the probes of a composed operation (operations.md, sections 8 and 9).
+- It sends a network request only if the request cannot change anything ([network.md](network.md), section 9.3).
 
 A dry run answers one question: what does a run do, if every step that was left out succeeds? It follows this path only. It does not show what a run does after a step that was left out has failed.
 
@@ -49,11 +50,13 @@ For the core operations this gives:
 | `message` | Performed |
 | `sleep` | Performed, but it does not wait |
 | `fail` | Performed. The dry run fails as a run does |
-| `readfile`, `fs.stat`, `fs.list`, `facts` | Performed |
+| `readfile`, `fs.stat`, `fs.list`, `fs.stream`, `read`, `facts` | Performed |
 | `exec` with `readOnly: true` | Performed. The author answers for the assertion (gdx.md, section 12.7) |
 | Every other `exec` | Left out. With `creates` or `removes`, the check of the path is made first, and the step is skipped if it says so (operations.md, section 3.6) |
 | `writefile` | Compares, and writes nothing (operations.md, section 4.5) |
 | `directory`, `package`, `service` | Make their probes and leave out their changes (operations.md, section 9) |
+
+[network.md](network.md), section 9.3, says the same for the network operations: `http.get` and `http.check` are performed, a request with `readOnly: true` is performed and the others are left out, `http.upload` is left out, and `http.download` compares and fetches nothing.
 
 A group, a module invocation and a `match` step are entered as in a run. Their steps follow these rules, each on its own.
 
@@ -145,7 +148,7 @@ An operation that was left out publishes the result of a success, with unknown v
 
 1. The value of `changedWhen`, evaluated with this result as `result`. It is unknown if the condition reads an unknown field.
 2. `false` for an operation that a dry run would perform in full, because it changes nothing.
-3. Null for `exec`: that is what the operation gives after every success.
+3. Null for `exec`, `http.post`, `http.put`, `http.patch`, `http.delete` and `http.upload`: that is what these operations give after every success.
 4. Unknown.
 
 `failedWhen` is not evaluated. The steps of `always` are gone through, with this result as `result`. The steps of `on failure` are not.
@@ -198,9 +201,9 @@ The steps of a hook follow the execution that they belong to. The iterations of 
 | It does not follow left-out work | The failure is that of a run, which finds the same state. It ends the dry run, unless `allowFail` covers it |
 | It follows left-out work | The dry run goes on. The operation is planned |
 
-The second row holds for a failure of the operation in the sense of execution.md, section 2, after all its tries, except `GDX5004`. It covers a session that cannot be opened, and a state operation that finds no tool (`GDX5007`). The operation then has the result of section 5.1; for an operation with a form for a dry run, `changed` and `output` are unknown. Its event carries the failure, for the person who reads the report. `allowFail` and `on failure` play no part.
+The second row holds for a failure of the operation in the sense of execution.md, section 2, except `GDX5004`. Such an operation is tried once, whatever its policy says: another try could only end the same way, and would only wait. It covers a session that cannot be opened, and a state operation that finds no tool (`GDX5007`). The operation then has the result of section 5.1; for an operation with a form for a dry run, `changed` and `output` are unknown. Its event carries the failure, for the person who reads the report. `allowFail` and `on failure` play no part.
 
-`fail` works on no machine. It fails the dry run wherever it stands.
+An operation works on a machine if it has the receiver `host` or reads a stream: `read` works on the machine of its source. `fail` works on no machine. It fails the dry run wherever it stands.
 
 What this rule does not cover:
 

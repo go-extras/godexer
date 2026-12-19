@@ -705,8 +705,16 @@ func (m *machine) Request(ctx context.Context, r host.Request) (host.Response, e
 	case "http.check":
 	default:
 		args["maxBody"] = r.MaxBody
+		text := ""
 		if r.Body != nil {
-			args["body"] = *r.Body
+			text = *r.Body
+		}
+		if r.Body != nil || r.BodyFile != "" || r.BodySource != nil {
+			body, err := input(text, r.BodyFile, r.BodySource)
+			if err != nil { // the source failed while the machine read it
+				return host.Response{}, err
+			}
+			args["body"] = body
 		}
 	}
 	a, err := m.answer(ctx, r.Operation, args)
@@ -740,6 +748,24 @@ func (m *machine) Download(ctx context.Context, d host.Download) (bool, error) {
 	}
 	changed, _ := a.Result["changed"].(bool)
 	return changed, nil
+}
+
+// Plan answers http.download in a dry run. Its entry has dryRun: true in
+// its arguments, and changed is true, false or null.
+func (m *machine) Plan(ctx context.Context, d host.Download) (*bool, error) {
+	args := transferArgs(d.Transfer, "url")
+	args["to"], args["sha256"], args["permissions"], args["dryRun"] = d.To, d.SHA256, nil, true
+	if d.Permissions != nil {
+		args["permissions"] = int64(*d.Permissions)
+	}
+	a, err := m.answer(ctx, "http.download", args)
+	if err != nil {
+		return nil, err
+	}
+	if changed, ok := a.Result["changed"].(bool); ok {
+		return &changed, nil
+	}
+	return nil, nil
 }
 
 // transferArgs returns the arguments of a network operation that reach the

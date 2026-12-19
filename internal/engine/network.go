@@ -23,13 +23,32 @@ func request(method string) func(context.Context, *call) error {
 			Transfer: transfer(c, "url"), Operation: "http." + strings.ToLower(method), Method: method,
 			MaxBody: arg[int64](c, "maxBody"),
 		}
-		if body, ok := c.args["body"].(string); ok {
-			r.Body = &body
-		}
 		if method == "GET" || arg[bool](c, "readOnly") {
 			c.changed = new(false)
 		}
+		if _, ok := c.args["body"]; ok {
+			in, err := c.stream(ctx, "body")
+			if err != nil {
+				c.outcome, c.changed = notStarted, new(false)
+				return err
+			}
+			defer in.close()
+			switch {
+			case in.file != "":
+				r.BodyFile = in.file
+			case in.reader != nil:
+				r.BodySource = in.reader
+			default:
+				r.Body = &in.text
+			}
+		}
 		resp, err := host.NetworkOf(c.host).Request(ctx, r)
+		if _, failed := errors.AsType[*sourceError](err); failed {
+			// The request got a part of its body, and was ended (network.md,
+			// section 10.4).
+			c.outcome = unknown
+			return err
+		}
 		return c.answered(resp, err, r.MaxBody)
 	}
 }
@@ -61,6 +80,11 @@ func download(ctx context.Context, c *call) error {
 	d := host.Download{Transfer: transfer(c, "url"), To: arg[string](c, "to"), SHA256: strings.ToLower(arg[string](c, "sha256"))}
 	if v, ok := c.args["permissions"].(int64); ok {
 		d.Permissions = new(int(v))
+	}
+	if c.dry { // it compares, and fetches nothing (network.md, section 9.3)
+		changed, err := host.NetworkOf(c.host).Plan(ctx, d)
+		c.changed, c.changedUnknown = changed, err == nil && changed == nil
+		return err
 	}
 	changed, err := host.NetworkOf(c.host).Download(ctx, d)
 	c.changed = &changed

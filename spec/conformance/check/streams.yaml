@@ -215,3 +215,62 @@ cases:
       values:
           n: a.output.size
     error: {code: GDX2402, at: "4:8"}
+  - name: read of a stream and of a value
+    source: |
+      fs.stream "/etc/app/version" as file
+
+      read file.output as version:
+          limit: 64
+
+      read "text" as text
+
+      message "$(len(version.output))"
+
+      outputs:
+          version: version.output
+          text: text.output
+    ok: true
+  - name: read of a number
+    source: |
+      read 42
+    error: {code: GDX2301, at: "1:6"}
+  - name: output of read from a secret is sensitive
+    source: |
+      secret token: string
+
+      read token as copy
+
+      message "$(len(copy.output))"
+    error: {code: GDX2401, at: "5:9"}
+  - name: output of read from a sensitive stream is sensitive
+    source: |
+      fs.stream "/etc/app/key" as key:
+          sensitive: true
+
+      read key.output as copy
+
+      message "$(len(copy.output))"
+    error: {code: GDX2401, at: "6:9"}
+  - name: stream as the body of a request
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      http.put "https://artifacts.example.com/app.tar.gz":
+          body: artifact.output
+
+      http.post "https://api.example.com/v1/notes":
+          body: "text"
+    ok: true
+  - name: number as the body of a request
+    source: |
+      http.post "https://api.example.com/v1/notes":
+          body: 42
+    error: {code: GDX2301, at: "2:11"}
