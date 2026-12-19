@@ -4,7 +4,7 @@ This document is normative. It belongs to [gdx.md](gdx.md), Version 2, Draft 3.
 
 A scenario of Version 2 can be written in two forms: as a `.gdx` file, or as a YAML file. This document defines the YAML form. It says which YAML files are scenarios, which GDX text each of them stands for, and where in the YAML file a diagnostic points.
 
-The codes are defined in [diagnostics.yaml](diagnostics.yaml).
+The codes are defined in [diagnostics.yaml](diagnostics.yaml). Section 10.2 lists the codes that belong to the YAML form.
 
 ---
 
@@ -35,8 +35,8 @@ The translation has one direction. This document defines no canonical YAML text 
 | Question | Decision |
 |---|---|
 | What a YAML scenario means | The GDX text that it denotes (section 1.1) |
-| Which files are YAML scenarios | A name that ends in `.yaml` or `.yml`, and the key `version` with the value 2 (section 2) |
-| JSON | Not a form of its own (section 2.3) |
+| Which files are YAML scenarios | A name that ends in `.yaml`, `.yml` or `.json`, and the key `version` with the value 2 (section 2) |
+| JSON | No form of its own. A `.json` file is read as YAML, by the same rules (section 2.3) |
 | YAML features | One document, the tags of this document only, no anchors, no aliases, no merge keys (section 3) |
 | Where a scalar is an expression | In `${{ ... }}`, and as a whole in `when`, `each` and `match` (section 4) |
 | A dollar sign | An ordinary character. Only `${{` and `$[[` are special |
@@ -67,14 +67,14 @@ In a project of Version 2, the name of a file decides how it is read (gdx.md, se
 
 | Name ends in | The file is read as |
 |---|---|
-| `.yaml`, `.yml` | A YAML scenario, by this document |
+| `.yaml`, `.yml`, `.json` | A YAML scenario, by this document |
 | Anything else | A GDX file |
 
 The comparison is exact and case-sensitive, like every comparison of paths. The rule holds for the entry file and for every file that `import`, `include`, `embed` and `fill ... with` reach. It does not hold for static resources and external templates: they are data and text, in both forms (section 11).
 
 ## 2.2. The version
 
-The document of a YAML scenario is a mapping with the key `version`. Its value is the plain scalar `2`.
+The document of a YAML scenario is a mapping. Its first key is `version`, and the value of that key is the plain scalar `2`.
 
 ```yaml
 version: 2
@@ -83,23 +83,30 @@ steps:
   - message: Hello
 ```
 
-- `version` is the first key of the document.
 - Another value, such as `1`, `"2"` or `2.0`, is the error `GDX1307`, at the value.
-- A document without the key is not a scenario of Version 2. Inside a project of Version 2 this is the error `GDX1307`, at line 1, column 1 of the file.
+- A file whose document is not a mapping or has no key `version`, and a file that holds no document, is not a scenario of Version 2. In a project of Version 2 this is the error `GDX1307`, at line 1, column 1 of the file.
+- A key `version` that is not the first key is the error `GDX1304`, at the key (section 6).
 
-Version 1 of godexer also reads YAML files, and it knows no key `version`. A tool that runs both versions decides by this key alone, before it applies any other rule:
+Version 1 of godexer reads YAML and JSON files too, and it knows no key `version`. A tool that runs both versions reads a file with one of the three endings as YAML and decides by this key alone, before it applies any other rule:
 
-1. A file whose name ends in `.gdx` is a GDX file.
-2. Otherwise the file is read as YAML. If the root of its document is a mapping that has the key `version`, the file is a scenario of Version 2, and this document applies to it. An error of the scenario is then an error of Version 2; the file is never tried again as Version 1.
-3. Otherwise the file is a scenario of Version 1. This specification does not define it.
+1. If the root of the document is a mapping that has the key `version`, the file is a scenario of Version 2, and this document applies to it. An error in it is an error of Version 2. The file is never tried again as Version 1.
+2. Otherwise the file is a scenario of Version 1. This specification does not define it.
 
-So a scenario of Version 1 keeps its meaning, and no file is read by the rules of the wrong version (gdx.md, section 36.1). A file of Version 1 cannot be imported into a project of Version 2.
+So a scenario of Version 1 keeps its meaning, and no file is read by the rules of the wrong version (gdx.md, section 36.1). A scenario of Version 1 cannot be a module of a project of Version 2.
+
+A file that is not well-formed YAML has no key. Which of the two versions reports it is the choice of the tool. In a project of Version 2 it is the error `GDX1301`.
 
 ## 2.3. JSON
 
-JSON is not a third form. A file whose name ends in `.json` is not a YAML scenario.
+JSON is not a third form. A file whose name ends in `.json` is read as YAML, by every rule of this document. YAML 1.2 accepts JSON text, so a program can write a scenario with the JSON encoder of its language.
 
-YAML 1.2 accepts most JSON texts, so a YAML scenario can be written with braces, brackets and double quotes only. Such a file follows every rule of this document. It cannot contain a tag, so it has no `!match`, no `!collect`, no `!construct` and no `!literal`. A program that generates scenarios writes YAML, or GDX.
+A writer of JSON must know these rules:
+
+- The order of the keys counts (section 3.3). `version` is the first key of the document, and the first key of a step says what the step does.
+- A JSON string is a double-quoted scalar. It is a string of data, or an expression in `${{ ... }}`. A duration is written as an expression: `"${{ 30s }}"`.
+- A number is an integer or a decimal number without an exponent (section 4.4).
+- An escape of a surrogate code point, such as `\uD83D`, is not accepted, also not as half of a pair (section 3.1). A character outside the Basic Multilingual Plane is written as itself.
+- JSON has no tags. `!match`, `!collect`, `!construct` and `!literal` cannot be written. A scenario that needs them is written in YAML or in GDX.
 
 ## 2.4. Text
 
@@ -120,17 +127,18 @@ A YAML scenario is YAML 1.2. The frontend reads the structure of the document fr
 ## 3.1. The document
 
 - A file that is not well-formed YAML is the error `GDX1301`.
-- The file holds one document. A second document is the error `GDX1302`, at its start.
-- A directive is the error `GDX1302`. A directive is a line that starts with `%` and stands before the document.
+- An escape in a double-quoted scalar names a Unicode scalar value. An escape of a surrogate code point, `\uD800` to `\uDFFF`, makes the file not well-formed, also where two of them would form a pair.
+- The file holds one document. A second document is the error `GDX1302`, at its start: its marker `---`, or its first node if it has no marker.
+- A directive is the error `GDX1302`, at its `%`. A directive is a line that starts with `%` and stands before the document.
 - The marker `---` before the document and the marker `...` after it are accepted.
-- The root of the document is a mapping. Another root is the error `GDX1305`. A file without a document has no key `version` (section 2.2).
+- The root of the document is a mapping with the key `version` (section 2.2).
 
 ## 3.2. Tags, anchors and merge keys
 
 - This document defines four tags: `!literal`, `!match`, `!collect` and `!construct`. Each of them is accepted on one kind of node and in certain places (sections 4.7 and 5).
 - Every other tag is the error `GDX1302`, at the tag. This includes the tags of the YAML schemas, such as `!!str` and `!!int`, and the tag `!`.
 - A tag of this document on the wrong kind of node or in a place that does not accept it is the error `GDX1305`, at the tag.
-- An anchor (`&name`) is the error `GDX1302`, at the anchor. An alias (`*name`) is the error `GDX1302`, at the alias.
+- An anchor (`&name`) is the error `GDX1302`, at the node that has it. An alias (`*name`) is the error `GDX1302`, at the alias.
 - A plain key `<<` is the error `GDX1302`, at the key. No merge takes place anywhere.
 
 A node of the document stands for one place in a scenario, and a diagnostic names one place in the file. An alias would break both. A scenario repeats things with values, traits, defaults and modules.
@@ -156,7 +164,7 @@ A tool that sorts the keys of a mapping changes the scenario or breaks it.
 
 A YAML comment denotes nothing. A documentation comment of GDX is the key `description` (section 6.1).
 
-A value that is left empty, as in `key:`, is never null. Null is written `null`. An empty value is accepted in two places, where the GDX text has nothing either: after the head of a step that has no primary argument (section 7.2), and after a key that starts with `embed` (sections 6.3 and 6.5). Everywhere else it is the error `GDX1306`.
+A value that is left empty, as in `key:` or after a `-`, is never null and never an empty string. Null is written `null`, and the empty string `""`. An empty value is accepted in two places, where the GDX text has nothing either: after the head of a step that has no primary argument (section 7.2), and after a key that starts with `embed` (sections 6.3 and 6.5). Everywhere else it is the error `GDX1306`, whatever the place needs: a scalar, a sequence or a mapping.
 
 An empty mapping `{}` denotes nothing in GDX: it is the error `GDX1305`. So is an empty sequence in a place that needs at least one entry. An empty list of data is `[]` (section 5.2), and an empty map is `${{ emptyMap() }}`.
 
@@ -187,10 +195,10 @@ The value of a source scalar is read with the scanner and one rule of the gramma
   when: entry.kind == "file" and not dryRun
 ```
 
-- White space and line breaks separate tokens and mean nothing else. A comment cannot stand in the value: `#` is the error `GDX1007`.
+- White space and line breaks separate tokens and mean nothing else. A string literal ends on the line of the value where it starts (`GDX1004`). A comment cannot stand in the value: `#` is the error `GDX1007`.
 - The style of the scalar does not matter. `when: "enabled"` is the name `enabled`, not a string. Quotes are needed where YAML would read the text in another way (section 4.9).
 - A source scalar has no tag (`GDX1305`), and `${{` is not part of GDX: the `$` is the error `GDX1007`.
-- The errors of the scanner and of the parser are those of GDX, with their codes: `GDX1003`, `GDX1004`, `GDX1005`, `GDX1007`, `GDX1008`, `GDX1101`, `GDX1102`, `GDX1204` and `GDX1205`. A value that ends too early is `GDX1101`, at its end (section 9.3). So is an empty value.
+- The errors of the scanner and of the parser are those of GDX, with their codes: `GDX1003`, `GDX1004`, `GDX1005`, `GDX1007`, `GDX1008`, `GDX1101`, `GDX1102`, `GDX1204` and `GDX1205`. A value that ends too early is `GDX1101`, at its end (section 9.3). So is a value without a token, such as `""`.
 - A name that GDX reserves is rejected as in GDX: `as: true` is the error `GDX1205`.
 
 A key can be a source scalar too: the name of a parameter, the name and the type parameters of a type, the head of a step.
@@ -203,7 +211,7 @@ The value of a text scalar is a string. Nothing in it is resolved: `group: 2026`
 - The name of a group can hold expressions, as a string of data does (section 4.5).
 - The tag `!literal` is accepted. Then the text is the value, and `${{` means nothing.
 
-The keys of data are text: the keys of `args`, `values`, `outputs`, `policy`, `using`, `settings`, `set`, `fields` and of a record (section 5.3).
+The keys of data are text: the keys of `args`, `values`, `outputs`, `policy`, `using`, `settings`, `set`, of `fields` in a `!construct`, and of a record (section 5.3).
 
 ## 4.4. Data: plain scalars
 
@@ -248,7 +256,7 @@ In a string of data, `${{` starts an expression and `}}` ends it. Between them s
 - **A scalar whose value is one expression and nothing else denotes that expression.** It keeps its type: `port` above is an `int`. The style does not matter: `"${{ basePort + 1 }}"` is the same expression.
 - **Every other scalar denotes a string.** The values of its expressions are inserted as `$(...)` inserts them in GDX (gdx.md, section 10.4). `url` above is the string `"https://$(host):$(basePort + 1)/health"`.
 - White space counts. `" ${{ x }}"` and a block scalar that ends with a line break after the expression are strings. A text converts a value with `convert[string]`, as in GDX.
-- The expression ends at the first `}}` that is not inside a string literal of the expression. If there is none, the `$` is the error `GDX1005`. A line break inside the expression is white space.
+- The expression ends at the first `}}` that is not inside a string literal of the expression. A string literal that is not closed runs to the end of its line of the value. If there is no such `}}`, the `$` is the error `GDX1005`. A line break between two tokens of the expression is white space.
 - A dollar sign is an ordinary character. `$name`, `$(pwd)` and `$$` are text. Inside an expression the rules of GDX hold: the string literal `"Hello, $name"` in `${{ ... }}` is a GDX string with an interpolation.
 - `$[[` is the error `GDX1005`, at the `$`, except where section 4.6 accepts it.
 - The text `${{` itself is written with `!literal` (section 4.7), or as the expression `${{ '${{' }}`.
@@ -553,8 +561,8 @@ A mapping of names, such as `params` or `types`, has at least one entry. Its key
 
 - Every line of the text is a line `## ` and the text of the line. An empty line is `##`.
 - White space at the end of a line and line feeds at the end of the text are dropped. A text that is empty after that gives no comment.
-- The text cannot hold a character below U+0020 other than a line feed and a tab (`GDX1001`, at the scalar).
-- The comment of a declaration stands directly above it. The comment of the document stands at the start of the GDX text, and an empty line follows it.
+- The text cannot hold U+0000 or a carriage return (`GDX1001`, at the scalar). A comment of GDX cannot hold them either.
+- The comment of a declaration stands directly above it. The comment of the document stands at the start of the GDX text. An empty line follows it, unless the text ends there.
 
 `description` of a step is something else: the description that a run shows (section 7.3).
 
@@ -803,7 +811,7 @@ A trait has at least one of `params`, `use`, `defaults` and `set`. The GDX text 
 
 A key of `set` is an `ID` other than `defaults`, because GDX does not quote the name of a property there. Another key is the error `GDX1101`, at the key.
 
-An entry of `use` is a `QName` scalar, or a mapping with one key: the `QName` of the trait, with a mapping of data that holds the arguments. The same form is used where a step or a group applies a trait (section 7.3).
+An entry of `use` is a `QName` scalar, or a mapping with one key: the `QName` of the trait, with a mapping of data that holds the arguments. A second key in that mapping is the error `GDX1304`. The same form is used where a step or a group applies a trait (section 7.3).
 
 ## 6.11. Templates and their tests
 
@@ -969,7 +977,7 @@ retention root + "/releases":
 | `always` | A sequence of steps | `always:` | Yes | Yes | |
 | `output`, `outputType`, `outputs` | Section 7.9 | `output:`, `outputs:` | Yes | Yes | |
 
-`concurrency` or `maxFailures` without `each` is the error `GDX1202`, at the key of the limit, for an operation and an invocation. A group can have them without `each`.
+`concurrency` or `maxFailures` without `each` is the error `GDX1202`, at the value of the limit, for an operation and an invocation. A group can have them without `each`.
 
 ```yaml
 - exec: [apt-get, install, --yes, "${{ name }}"]
@@ -1236,12 +1244,22 @@ exec ["nproc"] as cpu:
 
 The text that a YAML scenario denotes is in canonical form: the formatter does not change it.
 
+Lines:
+
 - A level of indentation is four spaces.
 - Every declaration, property, field and step starts on its own line.
 - A value that is a scalar or a list in brackets follows `key: ` on the same line. A block of fields, a block list, the parts of a `collect`, the cases of a `match` and the fields of a construction stand on the lines below, one level deeper.
 - In a block list, an element follows `- ` on the same line. The first field of a block of fields does too, and its other fields are indented by two spaces more than the `-`. A block list inside a block list starts on the line below its `-`.
-- The text has no comments except the documentation comments, and no empty line except the one after the documentation comment of the module.
+- The text has no comments except the documentation comments. It has no empty lines except the one after the documentation comment of the module and those of a block literal.
 - A text that is not empty ends with a line feed. A document with the key `version` alone denotes the empty text.
+
+Tokens of an expression and of other GDX source:
+
+- Every token has the text that it has in the scalar. This holds for a number, and for a string literal with everything inside it.
+- One space stands between two tokens, with the exceptions below.
+- No space stands after `(`, `[`, `.` and a sign. None stands before `)`, `]`, `,`, `.` and `:`.
+- No space stands before a `(` or a `[` that belongs to the token before it: the arguments of a call, an index, type arguments and type parameters. None stands before the `?` of a type.
+- A line break of the scalar is not kept.
 
 The translation fixes every choice that GDX leaves open. Among several GDX texts with the same meaning it always gives the same one: the block `params:` and never single `param` lines at the top of a file, `args:` and never an argument as a property, `$(name)` and never `$name`, strings in double quotes.
 
@@ -1259,7 +1277,7 @@ The position of a node is the position of its first character:
 
 | Node | First character |
 |---|---|
-| A node with a tag | The `!` of the tag |
+| A node with a tag or an anchor | The `!` of the tag or the `&` of the anchor, whichever stands first |
 | A plain scalar | Its first character |
 | A quoted scalar | The opening quote |
 | A block scalar | The indicator `\|` or `>` |
@@ -1276,14 +1294,19 @@ A diagnostic can point into a scalar: at a name in an expression, at an operator
 
 | The scalar | Position of the character with the offset `k` in the value |
 |---|---|
-| Plain, on one line | The line of the scalar, its column plus `k` |
-| Quoted, on one line, without an escape: no `\` in double quotes, no `''` in single quotes | The line of the scalar, its column plus 1 plus `k` |
+| Plain, and it ends on the line where it starts | The line of the scalar, its column plus `k` |
+| Single-quoted, it ends on the line where it starts, and no `''` stands in it | The line of the scalar, its column plus 1 plus `k` |
+| Double-quoted, it ends on the line where it starts, and no `\` stands in it | The same |
 | Literal block (`\|`) without an indentation indicator | The position of the character in the file: the line of the content, and the column after the indentation of the block |
 | Every other scalar | The position of the scalar (section 9.1) |
 
 Offsets count code points. The other scalars are: a plain or quoted scalar of several lines, a quoted scalar with an escape, a folded block, and a literal block with an indentation indicator such as `|2`. Their characters do not map to the file one to one, so every position inside them is the start of the scalar.
 
-In a literal block, the first line of the value is the line after the indicator, and every further line of the value is the next line of the file.
+Nothing points into a scalar with a tag, so these rules are needed for scalars without a tag only.
+
+An implementation needs no end position of a scalar for this. A plain scalar ends on its line exactly if its value has no line break and the line holds the value from the position of the scalar on. A quoted scalar is tested by reading its line up to the closing quote.
+
+The indentation of a literal block is that of its first line that is not empty. In a literal block, the first line of the value is the line after the indicator, and every further line of the value is the next line of the file.
 
 ## 9.3. Parts of a scenario
 
@@ -1294,7 +1317,8 @@ Every position that [diagnostics.yaml](diagnostics.yaml) and the other documents
 | A name, a type, an operator, a bracket or any other token of an expression or of GDX source | The token inside its scalar (section 9.2) |
 | The end of an expression or of GDX source | Inside `${{ }}`: the first `}` of the closing marker. In a line insertion: the first `]` of the closing `]]`. In a source scalar: the position after its last character that is not white space |
 | The `$` of an interpolation | The `$` of `${{` or of `$[[` (section 9.2) |
-| A literal, a string as a whole, a path, the name of a group or of a test | The scalar |
+| A literal, a string as a whole, a path, the name of an extension, of a group or of a test | The scalar |
+| The target of an `include`, of an `embed` or of a fill | The value of `include`, `embed` or `with` |
 | An expression as a whole | Its first token |
 | A list | The sequence |
 | A block of fields; "the first key of a block" | The first key of the mapping |
@@ -1332,19 +1356,19 @@ A YAML file never has `GDX1002` and `GDX1006`: its indentation belongs to YAML.
 
 | Code | Name | Reported for | Position |
 |---|---|---|---|
-| `GDX1301` | MalformedYAML | A file that is not well-formed YAML 1.2 | Not normative |
-| `GDX1302` | UnsupportedYAML | A second document, a directive, an anchor, an alias, a merge key, a tag that this document does not define, a key that is not a scalar | The start of the second document; the `%`; the `&`; the `*`; the key `<<`; the tag; the key |
+| `GDX1301` | MalformedYAML | A file that is not well-formed YAML 1.2; an escape of a surrogate code point | Not normative |
+| `GDX1302` | UnsupportedYAML | A second document, a directive, an anchor, an alias, a merge key, a tag that this document does not define, a key that is not a scalar | The start of the second document; the `%`; the node with the anchor; the alias; the key `<<`; the tag; the key |
 | `GDX1303` | DuplicateKey | A mapping with the same key twice | The second key |
 | `GDX1304` | UnexpectedKey | A key that its mapping does not accept, or a key of the document that stands after a key that must follow it | The key |
 | `GDX1305` | UnexpectedNode | A node of the wrong kind for its place, a tag of this document where it is not accepted, a mapping without entries, a sequence without entries where one is needed | The node; for a tag, the tag |
 | `GDX1306` | AmbiguousScalar | An empty value, or a plain scalar that is a truth value or null in some YAML schema and is not `null`, `true` or `false` | The scalar |
-| `GDX1307` | UnsupportedVersion | A `version` that is not `2`, or a file of a project without the key | The value of `version`; line 1, column 1 |
+| `GDX1307` | UnsupportedVersion | A `version` that is not `2`; a file of a project whose document is not a mapping with the key `version` | The value of `version`; line 1, column 1 |
 
 ## 10.3. Codes of GDX in a YAML file
 
 | Code | Reported for | Position |
 |---|---|---|
-| `GDX1001` | Invalid text (section 2.4); a control character in a documentation text | As in GDX; the scalar |
+| `GDX1001` | Invalid text (section 2.4); U+0000 or a carriage return in a documentation text | As in GDX; the scalar |
 | `GDX1003` | A plain scalar of data that starts like a number and is not one (section 4.4); a number in GDX source | The scalar; the number |
 | `GDX1004` | A string literal in GDX source that is not valid | As in GDX, inside the scalar |
 | `GDX1005` | `${{` that is not closed; `$[[` in a place that does not accept it; a `$` in a string literal of GDX source | The `$` |
@@ -1363,7 +1387,7 @@ The position of `GDX1202` is the key that introduces the mapping in which the ke
 - For a mapping that is the value of a key, that key. For a parameter without `type` it is the name of the parameter.
 - For a mapping with a tag, the tag.
 - For a mapping that is an element of a sequence, such as a step or a case, its first key.
-- For a limit without `each`, and for `outputType` without `output`, the key that needs the missing one.
+- For a limit without `each`, the value of the limit, as in GDX. For `outputType` without `output`, the key `outputType`.
 
 Every code of the later stages (`GDX2xxx` and above) is reported for a YAML scenario as for its GDX text, at the position that section 9 gives.
 
@@ -1402,11 +1426,21 @@ steps:
 
 # 12. Conformance
 
-The stage `yaml` of the conformance suite tests this document ([conformance/README.md](conformance/README.md)).
+The stage `yaml` of the conformance suite tests this document. Its cases stand in `conformance/yaml/`, in files of the form that [conformance/README.md](conformance/README.md) describes.
 
-- A case that must be accepted gives a YAML source and the GDX text that it denotes. An implementation that produces the text compares it. An implementation that builds its internal form directly compares the form that it builds from the YAML source with the one that it builds from the GDX text; they must be equal in everything but positions.
-- A case that must be rejected gives a YAML source, the code and the position of the first diagnostic.
-- Cases with several files test section 11.
+| Key | Meaning |
+|---|---|
+| `name` | Unique within the file |
+| `source` | Text of a YAML scenario. The name of its file is `main.yaml` |
+| `gdx` | The GDX text that the source denotes (section 8) |
+| `error` | The source is rejected: `code`, and `at` as `line:column` in the YAML source. A case for `GDX1301` has no `at` |
+| `files` | Instead of `source`: the texts of several files by their names, for a project with both forms. The entry is `main.yaml`, or `main.gdx` if there is no such file |
+| `ok` | With `files`: `true` if the check of the project finds no error |
+
+- A case with `source` has `gdx` or `error`. A case with `files` has `ok` or `error`, and its `error` has `file` if the error is not in the entry.
+- `error` is the first diagnostic (section 9.4).
+- An implementation that produces the text compares it with `gdx`, byte for byte. An implementation that builds its internal form directly compares the form that it builds from `source` with the one that it builds from `gdx`. They are equal in everything but positions.
+- The text of `gdx` is canonical: the formatter does not change it.
 
 The later stages have no cases in the YAML form. A YAML source means what its GDX text means, and the cases of the stages `check`, `evaluate` and `run` test that meaning.
 
