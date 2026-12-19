@@ -451,3 +451,117 @@ cases:
         args: {path: "/opt/app.tar.gz"}
         state: planned
         changed: {"$unknown": true}
+
+  # read (network.md, section 10.2)
+  - name: read of a file into bytes
+    source: |
+      fs.stream "/etc/app/version" as file
+
+      read file.output as version
+
+      outputs:
+          bytes: version.output
+          changed: version.changed
+    world:
+      - machine: local
+        operation: fs.open
+        args: {path: "/etc/app/version"}
+        result: {content: "1.2.0\n"}
+    status: success
+    output: {bytes: {"$bytes": "MS4yLjAK"}, changed: false}
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/etc/app/version"}
+      - operation: read
+        args: {source: {"$stream": {file: "/etc/app/version", session: "local"}}, limit: 1048576}
+  - name: read of a value
+    source: |
+      read "abc" as text:
+          limit: 3
+
+      output: text.output
+    world: []
+    status: success
+    output: {"$bytes": "YWJj"}
+    calls:
+      - operation: read
+        args: {source: "abc", limit: 3}
+  - name: read of a file of another machine
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/digest" as file
+
+      read file.output as digest
+
+      output: digest.output
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/digest"}
+        result: {content: {"$bytes": "AP8="}}
+    status: success
+    output: {"$bytes": "AP8="}
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/digest"}
+      - operation: read
+        args: {source: {"$stream": {file: "/srv/out/digest", session: "build"}}}
+      - open: build01
+      - close: build01
+  - name: read of more bytes than the limit
+    source: |
+      fs.stream "/var/log/app.log" as log
+
+      read log.output as tail:
+          limit: 4
+
+          policy:
+              allowFail: true
+
+      outputs:
+          status: tail.status
+          outcome: tail.outcome
+          code: tail.error.code if tail.error != null else ""
+          output: tail.output is present
+    world:
+      - machine: local
+        operation: fs.open
+        args: {path: "/var/log/app.log"}
+        result: {content: "12345"}
+    status: success
+    output: {status: "failed", outcome: "completed", code: "GDX5008", output: false}
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/var/log/app.log"}
+      - operation: read
+        args: {limit: 4}
+  - name: read of a file that does not exist
+    source: |
+      fs.stream "/etc/app/missing" as file
+
+      read file.output
+    world:
+      - machine: local
+        operation: fs.open
+        args: {path: "/etc/app/missing"}
+        failure: {code: GDX5201}
+    status: failed
+    error: {code: GDX5201, at: "3:1"}
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/etc/app/missing"}
+      - operation: read
+        args: {}

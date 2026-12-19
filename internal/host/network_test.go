@@ -3,6 +3,7 @@
 package host_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/host"
+	"github.com/go-extras/godexer/internal/sshtest"
 )
 
 // needCurl skips a test on a machine without the program curl.
@@ -60,6 +62,18 @@ func server(t *testing.T) (*httptest.Server, *atomic.Int64) {
 		w.Header().Set("X-Method", r.Method)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(body)
+	})
+	mux.HandleFunc("/sum", func(w http.ResponseWriter, r *http.Request) {
+		sum := sha256.New()
+		n, err := io.Copy(sum, r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("X-Size", strconv.FormatInt(n, 10))
+		w.Header().Set("X-Length", strconv.FormatInt(r.ContentLength, 10)) // -1 for chunks
+		w.Header().Set("X-Method", r.Method)
+		_, _ = io.WriteString(w, hex.EncodeToString(sum.Sum(nil)))
 	})
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/text", http.StatusFound)
@@ -459,4 +473,106 @@ func TestNetwork_Canceled(t *testing.T) {
 	_, err := host.NetworkOf(host.Local{}).Request(ctx, host.Request{Transfer: host.Transfer{URL: s.URL}, Method: "GET", MaxBody: 10})
 	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
 	c.Assert(time.Since(start) < 2*time.Second, qt.IsTrue, qt.Commentf("it took %s", time.Since(start)))
+}
+
+func TestNetwork_Body(t *testing.T) {
+	needCurl(t)
+	onEach(t, testBody)
+}
+
+// testBody sends a body of several MiB from a file of the machine, and from a
+// reader of the engine, and checks that it arrives intact.
+func testBody(t *testing.T, m host.Machine) {
+	s, _ := server(t)
+	dir := t.TempDir()
+	data := make([]byte, 5<<20+3)
+	for i := range data {
+		data[i] = byte(i * 7 % 251)
+	}
+	write(t, dir+"/big", string(data), 0o644)
+	sum := sha256.Sum256(data)
+	empty := sha256.Sum256(nil)
+	text := "a body\x00"
+	textSum := sha256.Sum256([]byte(text))
+	tests := []struct {
+		name   string
+		r      host.Request
+		sum    [32]byte
+		size   int
+		length int // -1 for a body in chunks
+		code   string
+	}{
+		{
+			name: "a file of the machine", r: host.Request{Method: "POST", BodyFile: dir + "/big"},
+			sum: sum, size: len(data), length: len(data),
+		},
+		{
+			name: "a reader of the engine", r: host.Request{Method: "PUT", BodySource: bytes.NewReader(data)},
+			sum: sum, size: len(data), length: -1,
+		},
+		{
+			name: "a value", r: host.Request{Method: "PATCH", Body: &text},
+			sum: textSum, size: len(text), length: len(text),
+		},
+		{
+			name: "an empty value", r: host.Request{Method: "POST", Body: new("")},
+			sum: empty, length: 0,
+		},
+		{
+			name: "a file that does not exist", r: host.Request{Method: "POST", BodyFile: dir + "/missing"},
+			code: diag.FileNotFound,
+		},
+		{
+			name: "a reader that fails", r: host.Request{Method: "POST", BodySource: &failing{text: "part", err: errSource}},
+			code: diag.ConnectionLost,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			tt.r.Transfer = host.Transfer{URL: s.URL + "/sum"}
+			tt.r.MaxBody = 100
+			got, err := host.NetworkOf(m).Request(t.Context(), tt.r)
+			c.Assert(code(err), qt.Equals, tt.code)
+			if tt.code != "" {
+				return
+			}
+			c.Assert(*got.Status, qt.Equals, 200)
+			c.Assert(got.Headers["x-method"], qt.Equals, tt.r.Method)
+			c.Assert(got.Headers["x-size"], qt.Equals, strconv.Itoa(tt.size))
+			c.Assert(got.Headers["x-length"], qt.Equals, strconv.Itoa(tt.length))
+			c.Assert(got.Body, qt.Equals, hex.EncodeToString(tt.sum[:]))
+		})
+	}
+}
+
+// TestNetwork_BodyMemory sends a body that is larger than the memory that the
+// test lets the heap grow, from the engine to curl on the machine of the
+// engine and on a machine over SSH.
+func TestNetwork_BodyMemory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("it sends 256 MiB twice")
+	}
+	needCurl(t)
+	const size = 256 << 20
+	const bound = 32 << 20
+	s, _ := server(t)
+	server := sshtest.Start(t, sshtest.Options{Password: "open"})
+	remote := open(t, host.Settings{Type: "ssh", Values: login(server)})
+	for _, m := range []host.Machine{host.Local{}, remote} {
+		t.Run(m.Name(), func(t *testing.T) {
+			c := qt.New(t)
+			var got host.Response
+			var err error
+			grew := peak(t, func() {
+				got, err = host.NetworkOf(m).Request(t.Context(), host.Request{
+					Transfer: host.Transfer{URL: s.URL + "/sum"}, Method: "PUT", BodySource: &endless{limit: size}, MaxBody: 100,
+				})
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Headers["x-size"], qt.Equals, strconv.Itoa(size))
+			t.Logf("the heap grew by %d KiB", grew>>10)
+			c.Assert(grew < bound, qt.IsTrue, qt.Commentf("the heap grew by %d MiB", grew>>20))
+		})
+	}
 }

@@ -414,9 +414,37 @@ http.post "https://api.example.com/v1/deployments" as created:
 
 `http.download` fetches nothing if the file already has the digest, and replaces the file in one step only if the content differs. `http.check` tries once; the policy makes it wait. `http.get`, `http.post`, `http.put`, `http.patch` and `http.delete` return `statusCode`, `headers` and `body`, and `http.upload` sends a file over `http`, `https`, `ftp`, `ftps` or `sftp`. The machine needs `curl` 7.32.0 or later. The URL, the headers, the body and the password reach `curl` on its standard input, never on a command line. [spec/network.md](spec/network.md) has the details.
 
+The `body` of a request can be a stream, so a large file goes to a service in pieces. A file of another machine passes through the engine, and the engine never holds all of it. `read` turns a stream into `bytes`, up to a limit:
+
+```gdx
+secret key: ssh.identity
+secret apiToken: string
+
+sessions:
+    db: ssh
+        host: "db01"
+        user: "backup"
+        identity: key
+
+db.fs.stream "/var/backups/db.sql.gz" as dump
+
+http.put "https://backup.example.com/v1/dumps/db.sql.gz":
+    body: dump.output
+
+    headers:
+        Authorization: "Bearer $apiToken"
+
+db.fs.stream "/var/backups/db.sql.gz.sha256" as sum
+
+read sum.output as digest:
+    limit: 128
+```
+
+A stream that is read on its own machine stays there: `db.http.put` with the same body sends the file from `db01` without the engine.
+
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
-What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec` (with a list or a command line), `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `fs.stream`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, and the network operations `http.get`, `http.post`, `http.put`, `http.patch`, `http.delete`, `http.check`, `http.download` and `http.upload`, on the local machine and through sessions. A dry run does not perform the network operations yet. Other parts of the language are reported as not supported yet (`GDX2104`).
+What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec` (with a list or a command line), `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `fs.stream`, `read`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, and the network operations `http.get`, `http.post`, `http.put`, `http.patch`, `http.delete`, `http.check`, `http.download` and `http.upload`, on the local machine and through sessions. A dry run does not perform the network operations yet. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ### Debugging in an editor
 

@@ -61,3 +61,31 @@ func TestParse_Literal(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_ResultLevel(t *testing.T) {
+	tests := []struct {
+		name, field string
+		always      []string          // Sensitive
+		follows     map[string]string // SensitiveIf
+		err         string            // a pattern
+	}{
+		{name: "public", field: "{type: bytes}"},
+		{name: "always", field: "{type: bytes, sensitive: true}", always: []string{"output"}},
+		{name: "of an argument", field: "{type: bytes, sensitive: x}", follows: map[string]string{"output": "x"}},
+		{name: "of an unknown argument", field: "{type: bytes, sensitive: y}", err: `.*argument y that does not exist`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			lib, err := contract.Parse([]byte("name: ext\nlanguage: 2\ncommands:\n  run:\n    arguments:\n      x: {type: string}\n" +
+				"    result:\n      output: " + tt.field + "\n"))
+			if tt.err != "" {
+				c.Assert(err, qt.ErrorMatches, tt.err)
+				return
+			}
+			c.Assert(err, qt.IsNil)
+			c.Check(lib.Commands["run"].Sensitive, qt.DeepEquals, tt.always)
+			c.Check(lib.Commands["run"].SensitiveIf, qt.DeepEquals, tt.follows)
+		})
+	}
+}

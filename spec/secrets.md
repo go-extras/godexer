@@ -68,7 +68,7 @@ An engine cannot know what an operation returns. The fields of a result are publ
 | Field | Level |
 |---|---|
 | `status`, `outcome`, `succeeded`, `failed`, `skipped`, `changed`, `attempts`, `duration`, `error` | Always public |
-| A result field of the contract | Sensitive if the contract marks it with `sensitive: true`, or the property `sensitive` of the operation covers it. Otherwise public |
+| A result field of the contract | Sensitive if the contract marks it with `sensitive: true`, if the contract gives it the level of an argument whose value is not public (gdx.md, section 30.12), or if the property `sensitive` of the operation covers it. Otherwise public |
 | `output` | Sensitive if `output` or `outputs` of the invocation is a sensitive expression, if the contract or the module makes it so, or if the property `sensitive` covers it. Otherwise public |
 | `items` of a repeated step | The level of `output` |
 | An element of `iterations` | The same fields with the same levels |

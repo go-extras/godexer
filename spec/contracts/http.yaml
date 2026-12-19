@@ -7,8 +7,8 @@
 # Every command has the receiver "host": it runs on the machine of its
 # session, or on the machine of the engine if it is written without one.
 #
-# "body" has the type string. network.md, section 10, proposes the type
-# "stream" for it; the step that adds the type changes it here.
+# "body" has the type stream (network.md, section 10.2): a string, bytes,
+# or a file of a machine.
 #
 # "expect" has no default, because a contract cannot write a range. Without
 # the argument, every status from 200 to 299 is accepted.
@@ -97,7 +97,7 @@ commands:
         sensitive: accept
 
       body:
-        type: string
+        type: stream
         sensitive: accept
 
       expect:
@@ -162,7 +162,7 @@ commands:
         sensitive: accept
 
       body:
-        type: string
+        type: stream
         sensitive: accept
 
       expect:
@@ -226,7 +226,7 @@ commands:
         sensitive: accept
 
       body:
-        type: string
+        type: stream
         sensitive: accept
 
       expect:

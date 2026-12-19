@@ -744,6 +744,156 @@ cases:
         operation: http.upload
         args: {path: "/var/backups/db.sql.gz"}
 
+  # A body from a stream (network.md, sections 5 and 10.2)
+  - name: post sends a file of its machine as the body
+    source: |
+      fs.stream "/var/backups/db.sql.gz" as dump
+
+      http.post "https://backup.example.com/v1/dumps" as sent:
+          body: dump.output
+
+      output: sent.statusCode
+    world:
+      - machine: local
+        operation: http.post
+        args: {url: "https://backup.example.com/v1/dumps", body: {"$stream": {file: "/var/backups/db.sql.gz"}}}
+        result: {statusCode: 201, headers: {"$map": {}}, body: ""}
+    status: success
+    output: 201
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/var/backups/db.sql.gz"}
+      - machine: local
+        operation: http.post
+        args: {url: "https://backup.example.com/v1/dumps", body: {"$stream": {file: "/var/backups/db.sql.gz", session: "local"}}}
+  - name: put sends a file of another machine as the body
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      http.put "https://artifacts.example.com/app.tar.gz":
+          body: artifact.output
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: {"$bytes": "H4sIAAAAAAAAAw=="}}
+      - machine: local
+        operation: http.put
+        args: {url: "https://artifacts.example.com/app.tar.gz", body: {"$bytes": "H4sIAAAAAAAAAw=="}}
+        result: {statusCode: 200, headers: {"$map": {}}, body: ""}
+    status: success
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: http.put
+        args: {url: "https://artifacts.example.com/app.tar.gz", body: {"$stream": {file: "/srv/out/app.tar.gz", session: "build"}}}
+      - open: build01
+      - close: build01
+  - name: bytes as the body
+    files:
+      main.gdx: |
+        resources:
+            payload: bytes "./payload.bin"
+
+        http.patch "https://api.example.com/v1/blobs/1":
+            body: resources.payload
+      payload.bin: "\0\x01"
+    world:
+      - machine: local
+        operation: http.patch
+        args: {url: "https://api.example.com/v1/blobs/1", body: {"$bytes": "AAE="}}
+        result: {statusCode: 204, headers: {"$map": {}}, body: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: http.patch
+        args: {url: "https://api.example.com/v1/blobs/1", body: {"$bytes": "AAE="}}
+  - name: a body whose source fails has an unknown outcome
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      http.post "https://artifacts.example.com/v1/upload" as sent:
+          body: artifact.output
+
+          policy:
+              allowFail: true
+
+      outputs:
+          outcome: sent.outcome
+          code: sent.error.code if sent.error != null else ""
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: "the first part"}
+        failure: {code: GDX5204}
+    status: success
+    output: {outcome: "unknown", code: "GDX5204"}
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: http.post
+        args: {url: "https://artifacts.example.com/v1/upload"}
+      - open: build01
+      - close: build01
+  - name: a body whose session cannot be opened did not start the request
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      http.post "https://artifacts.example.com/v1/upload" as sent:
+          body: artifact.output
+
+          policy:
+              allowFail: true
+
+      output: sent.outcome
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}, open: [{failure: {code: "GDX5303"}}]}
+    world: []
+    status: success
+    output: "notStarted"
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: http.post
+        args: {url: "https://artifacts.example.com/v1/upload"}
+      - open: build01
+
   # Dry runs (network.md, section 9.3, is not normative yet: until it is, a
   # dry run leaves every network operation out)
   - name: a dry run leaves the network operations out

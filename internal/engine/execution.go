@@ -686,10 +686,14 @@ func (o *operation) evaluate(env *eval.Env) error {
 }
 
 func (o *operation) connect(ctx context.Context, s *execution) error {
-	if o.op.Module != nil || contract.Commands()[o.op.Name].Interface == "" {
+	if o.op.Module != nil {
 		return nil
 	}
-	o.machine, o.event = o.Host, s.event
+	o.event = s.event // read opens the session of its source with it
+	if contract.Commands()[o.op.Name].Interface == "" {
+		return nil
+	}
+	o.machine = o.Host
 	if o.op.Name == "fs.stream" { // it does not open the session (network.md, section 10.1)
 		switch {
 		case o.session == nil:

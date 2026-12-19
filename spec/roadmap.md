@@ -184,10 +184,10 @@ The requirement stays the same when parts of a scenario are compiled and run on 
 
 ### Network operations and byte streams
 
-[network.md](network.md) is the design. The extension `godexer/http` and the type `stream` are implemented; `read` is not. It has two parts:
+[network.md](network.md) is the design. The extension `godexer/http`, the type `stream` and `read` are implemented. It has two parts:
 
 - The extension `godexer/http`: requests with a typed answer, a check of a service, and the transfer of a file from or to a URL. An operation runs on the machine of its session.
-- The type `stream`: a reference to bytes, such as a file on a machine, that operations pass on without holding them. It makes it possible to copy a large or a binary file from one machine to another. This part is implemented, except `read`.
+- The type `stream`: a reference to bytes, such as a file on a machine, that operations pass on without holding them. It makes it possible to copy a large or a binary file from one machine to another, or to send it to a service. `read` turns a stream into `bytes` with a limit.
 
 The first implementation runs `curl` on the machine of the session, so a target host needs nothing new but that program. The contracts do not name `curl`, and a later engine can open the connection itself.
 
@@ -315,7 +315,7 @@ The converter maps what has a counterpart: tasks to operations, `when` to guards
 - Whether the tool should run top-level groups by name.
 - A source for the current time. The language has no function that reads the clock, because a function is pure. An engine could bind the start time of the run as a value.
 - Case mapping outside ASCII. `lower` and `upper` change ASCII letters only, so that no implementation needs Unicode tables. Unicode case mapping would need a table shipped with the specification.
-- Binary files as values: `readfile` returns text. `writefile` takes `bytes` and streams; [network.md](network.md), section 10, proposes the operation `read` for bytes.
+- Functions on `bytes`. `read` gives the bytes of a stream (network.md, section 10.2), but a scenario can only compare them, measure them, and pass them on. Decoding them as text, or as base64, needs functions that the language does not have yet.
 - A YAML form for `collect` and for typed construction.
 - A script of `sh` from a text resource. Today a script is a literal or a constant, so that no value can be a part of it (gdx.md, section 12.11). A resource is as fixed as a literal, and could be allowed.
 - Insertions in a here-document of a script. The rule for references does not follow here-documents and rejects an insertion after one. It can learn them without a change to scripts that are valid today.

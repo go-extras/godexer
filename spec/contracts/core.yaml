@@ -371,6 +371,33 @@ commands:
     capabilities:
       planning: true
 
+  # Reads a stream into a value (network.md, section 10.2). The output has
+  # the level of the source: it is sensitive if the source is not public.
+  read:
+    primary: source
+
+    arguments:
+      source:
+        type: stream
+        required: true
+        sensitive: accept
+
+      limit:
+        type: int
+        default: 1048576
+        minimum: 0
+
+    result:
+      output:
+        type: bytes
+        sensitive: source
+
+    capabilities:
+      cancellation: true
+      inspection: true
+      planning: true
+      reconciliation: true
+
   # Proposed.
   password:
     primary: prompt

@@ -158,6 +158,7 @@ var operations = map[string]func(context.Context, *call) error{
 	"fs.stat":   stat,
 	"fs.list":   list,
 	"fs.stream": fsStream,
+	"read":      readStream,
 	"facts":     facts,
 	"directory": directory,
 	"package":   packages,

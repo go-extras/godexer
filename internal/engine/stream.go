@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/go-extras/godexer/diag"
@@ -27,6 +28,29 @@ func fsStream(_ context.Context, c *call) error {
 		name = c.session.name
 	}
 	c.output = rt.Stream{File: arg[string](c, "path"), Session: name, Source: &streamSource{session: c.session}}
+	return nil
+}
+
+// readStream is read: it reads a stream into bytes, and holds at most
+// limit bytes and one more (network.md, section 10.2).
+func readStream(ctx context.Context, c *call) error {
+	c.changed = new(false)
+	limit := arg[int64](c, "limit")
+	in, err := c.stream(ctx, "source")
+	if err != nil {
+		return err
+	}
+	defer in.close()
+	data := []byte(in.text)
+	if in.reader != nil {
+		if data, err = io.ReadAll(io.LimitReader(in.reader, limit+1)); err != nil {
+			return err
+		}
+	}
+	if int64(len(data)) > limit {
+		return &host.Error{Code: diag.DataTooLarge, Msg: fmt.Sprintf("the stream has more than %d bytes", limit)}
+	}
+	c.output = data
 	return nil
 }
 

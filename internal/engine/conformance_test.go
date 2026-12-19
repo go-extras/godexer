@@ -705,8 +705,16 @@ func (m *machine) Request(ctx context.Context, r host.Request) (host.Response, e
 	case "http.check":
 	default:
 		args["maxBody"] = r.MaxBody
+		text := ""
 		if r.Body != nil {
-			args["body"] = *r.Body
+			text = *r.Body
+		}
+		if r.Body != nil || r.BodyFile != "" || r.BodySource != nil {
+			body, err := input(text, r.BodyFile, r.BodySource)
+			if err != nil { // the source failed while the machine read it
+				return host.Response{}, err
+			}
+			args["body"] = body
 		}
 	}
 	a, err := m.answer(ctx, r.Operation, args)

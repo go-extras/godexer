@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"slices"
@@ -52,9 +53,18 @@ type Transfer struct {
 // Request is a request with an answer.
 type Request struct {
 	Transfer
-	Operation string  // the name of the operation, as http.get
-	Method    string  // GET, POST, PUT, PATCH or DELETE
-	Body      *string // nil for no body
+	Operation string // the name of the operation, as http.get
+	Method    string // GET, POST, PUT, PATCH or DELETE
+	// Body is the body of the request, or nil for none. BodyFile and
+	// BodySource replace it.
+	Body *string
+	// BodyFile is the path of a file of the machine whose content is the
+	// body, or "". Its bytes do not leave the machine.
+	BodyFile string
+	// BodySource is a reader whose bytes are the body, or nil. Its length is
+	// not known before the end, so HTTP/1.1 sends it in chunks. If a Read
+	// fails, the request is ended and Request returns the error of the Read.
+	BodySource io.Reader
 	// Upload is the path of a file on the machine whose content is the body,
 	// or "".
 	Upload string
@@ -113,21 +123,29 @@ gdx_size() { wc -c < "$1" | tr -d ' '; }
 `
 
 // requestScript performs a request. Its arguments after those of prepare
-// are the largest body, or -1 if the body is not wanted; 1 if the rest of
-// the input is the body of the request; and the path of a file to upload, or
-// "". It writes "C", the exit code of curl and the status; then the length of
-// the headers and the headers; then the length of the body and the body, or
-// the length and "-" if the body is too large or not wanted.
-const requestScript = prepare + `gdx_max=$3 gdx_data=$4 gdx_up=$5
-if [ -n "$gdx_up" ]; then
-[ -e "$gdx_up" ] || gdx_fail ` + diag.FileNotFound + ` "$gdx_up does not exist"
-[ -f "$gdx_up" ] || gdx_fail ` + diag.WrongFileKind + ` "$gdx_up is not a regular file"
-[ -r "$gdx_up" ] || gdx_fail ` + diag.PermissionDenied + ` "$gdx_up cannot be read"
+// are the largest body, or -1 if the body is not wanted; 1 if the request
+// has a body; the path of a file to upload, or ""; the path of a file whose
+// content is the body, or "" if the rest of the input is the body; and 1 if
+// the script gives the length of that file in the header Content-Length.
+// curl reads the body in pieces (-T -). It writes "C", the exit code of curl
+// and the status; then the length of the headers and the headers; then the
+// length of the body and the body, or the length and "-" if the body is too
+// large or not wanted.
+const requestScript = prepare + `gdx_max=$3 gdx_data=$4 gdx_up=$5 gdx_in=$6 gdx_len=$7
+for gdx_f in "$gdx_up" "$gdx_in"; do
+[ -n "$gdx_f" ] || continue
+[ -e "$gdx_f" ] || gdx_fail ` + diag.FileNotFound + ` "$gdx_f does not exist"
+[ -f "$gdx_f" ] || gdx_fail ` + diag.WrongFileKind + ` "$gdx_f is not a regular file"
+[ -r "$gdx_f" ] || gdx_fail ` + diag.PermissionDenied + ` "$gdx_f cannot be read"
+done
+if [ -n "$gdx_in" ]; then
+exec 3< "$gdx_in" || gdx_fail ` + diag.PermissionDenied + ` "$gdx_in cannot be read"
+[ "$gdx_len" != 1 ] || printf 'header = "Content-Length: %s"\nheader = "Transfer-Encoding:"\n' "$(gdx_size "$gdx_in")" >> "$gdx_t/c"
 fi
 : > "$gdx_t/b"
 gdx_o=$gdx_t/b; [ "$gdx_max" -ge 0 ] || gdx_o=/dev/null
 if [ "$gdx_data" = 1 ]; then
-curl -q --config "$gdx_t/c" -D "$gdx_t/h" -o "$gdx_o" -w '%{response_code}' --data-binary @- <&3 > "$gdx_t/w" 2> "$gdx_t/e" &
+curl -q --config "$gdx_t/c" -D "$gdx_t/h" -o "$gdx_o" -w '%{response_code}' -T - <&3 > "$gdx_t/w" 2> "$gdx_t/e" &
 else
 curl -q --config "$gdx_t/c" -D "$gdx_t/h" -o "$gdx_o" -w '%{response_code}' < /dev/null > "$gdx_t/w" 2> "$gdx_t/e" &
 fi
@@ -214,13 +232,7 @@ printf 'P %s' "$gdx_f"
 
 // Request implements Network.
 func (c curl) Request(ctx context.Context, r Request) (Response, error) {
-	data := "0"
-	input := r.config() + "\n"
-	if r.Body != nil {
-		data = "1"
-		input += *r.Body
-	}
-	out, err := c.run(ctx, requestScript, input, "", r.CA, strconv.FormatInt(r.MaxBody, 10), data, r.Upload)
+	out, err := c.exec(ctx, c.request(r))
 	if err != nil {
 		return Response{}, err
 	}
@@ -256,6 +268,28 @@ func (c curl) Request(ctx context.Context, r Request) (Response, error) {
 	return resp, nil
 }
 
+// request returns the process that performs a request. The configuration
+// and the body are its input.
+func (c curl) request(r Request) Process {
+	data, length := "0", ""
+	if r.hasBody() {
+		data = "1"
+	}
+	if r.BodyFile != "" && !r.header("Content-Length") && !r.header("Transfer-Encoding") {
+		length = "1"
+	}
+	p := c.script(requestScript, "", r.CA, strconv.FormatInt(r.MaxBody, 10), data, r.Upload, r.BodyFile, length)
+	p.Stdin = r.config() + "\n"
+	switch {
+	case r.BodyFile != "":
+	case r.BodySource != nil:
+		p.Input = io.MultiReader(strings.NewReader(p.Stdin), r.BodySource)
+	case r.Body != nil:
+		p.Stdin += *r.Body
+	}
+	return p
+}
+
 // config returns the configuration of curl for a request.
 func (r Request) config() string {
 	var cfg strings.Builder
@@ -276,12 +310,22 @@ func (r Request) config() string {
 	if r.MaxBody > 0 {
 		option(&cfg, "max-filesize", strconv.FormatInt(r.MaxBody, 10))
 	}
-	if r.Body != nil && !slices.ContainsFunc(slices.Collect(maps.Keys(r.Headers)), func(name string) bool {
-		return strings.EqualFold(name, "Content-Type")
-	}) {
+	if r.hasBody() && !r.header("Content-Type") {
 		option(&cfg, "header", "Content-Type:") // curl would add one for the body
 	}
+	if r.Body != nil && r.BodyFile == "" && r.BodySource == nil && !r.header("Content-Length") && !r.header("Transfer-Encoding") {
+		// The length is known, so the body is not sent in chunks.
+		option(&cfg, "header", "Content-Length: "+strconv.Itoa(len(*r.Body)))
+		option(&cfg, "header", "Transfer-Encoding:")
+	}
 	return cfg.String()
+}
+
+func (r Request) hasBody() bool { return r.Body != nil || r.BodyFile != "" || r.BodySource != nil }
+
+// header reports whether the author gives a header.
+func (r Request) header(name string) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Keys(r.Headers)), func(h string) bool { return strings.EqualFold(h, name) })
 }
 
 // Download implements Network.
@@ -324,7 +368,19 @@ func (c curl) Download(ctx context.Context, d Download) (bool, error) {
 // run runs a script with sh. A script that writes a line "F", a code and a
 // message fails with them.
 func (c curl) run(ctx context.Context, script, input string, args ...string) (Exit, error) {
-	out, err := c.h.Exec(ctx, Process{Args: append([]string{"sh", "-c", script, "sh"}, args...), Stdin: input, Private: true})
+	p := c.script(script, args...)
+	p.Stdin = input
+	return c.exec(ctx, p)
+}
+
+// script returns the process that runs a script with sh.
+func (curl) script(script string, args ...string) Process {
+	return Process{Args: append([]string{"sh", "-c", script, "sh"}, args...), Private: true}
+}
+
+// exec runs a script, as run does.
+func (c curl) exec(ctx context.Context, p Process) (Exit, error) {
+	out, err := c.h.Exec(ctx, p)
 	if known, ok := errors.AsType[*Error](err); ok && known.Code == diag.ProgramNotFound {
 		return out, &Error{Code: diag.StartFailed, Msg: "the machine has no program sh"}
 	}

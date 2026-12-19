@@ -87,7 +87,13 @@ The script stands for the machine and the server together:
 | `http.upload` | `path`, `to`, `method`, `headers`, `user`, `password`, `ca`, `connectTimeout` | `statusCode`, missing for a scheme without a status |
 
 `redirects` is `0` where the operation follows none. A missing `password` is
-null, and a missing `headers` is an empty map.
+null, and a missing `headers` is an empty map. `body` is missing without a
+body. It is a stream as the README of the specification says for every
+stream: `{$stream: {file: …}}` for a file of the machine of the request, and
+otherwise the content that the engine read, a string or `bytes`.
+
+`read` has no machine. It reads a stream through `fs.open` of the machine of
+the file, also of `local`.
 
 The engine under test judges what the machine returns: it applies `expect`,
 compares the length of `body` with `maxBody` (`GDX5008`), and sets `outcome`

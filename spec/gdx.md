@@ -5970,7 +5970,7 @@ The key `sensitive` of an argument gives its sink class (section 24.4).
 
 For a list or a map the class holds for every element. The keys of a map are always public.
 
-A result field with `sensitive: true` is always sensitive.
+A result field with `sensitive: true` is always sensitive. A result field whose `sensitive` names an argument of the command has the level of the value of that argument: it is sensitive if that value is not public. The output of `read` is an example: `sensitive: source`.
 
 The result field `output` gives the type of the published output of an operation.
 
@@ -6120,6 +6120,7 @@ All collection-transforming functions preserve their input collections.
 | `fs.stat` | `string` | Inspect filesystem state |
 | `fs.list` | `string` | Return structured directory entries |
 | `fs.stream` | `string` | Refer to a file as a stream, without reading it ([network.md](network.md), section 10.1) |
+| `read` | `stream` | Read a stream into `bytes`, with a limit ([network.md](network.md), section 10.2) |
 | `facts` | None | Describe the machine: operating system, version, architecture |
 | `directory` | `string` | Make a directory exist |
 | `package` | `list[string]` | Install or remove packages |
