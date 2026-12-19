@@ -88,7 +88,7 @@ go run ./example/local
 See also the SSH example at `example/ssh` (requires an SSH server and key; see the file header for flags).
 
 ## The GDX language (preview)
-Version 2 of godexer has its own language with types, values and functions. [spec/](spec) defines it, and [spec/roadmap.md](spec/roadmap.md) says what comes next. The language can still change. YAML and JSON scenarios keep working as before.
+Version 2 of godexer has its own language with types, values and functions. [spec/](spec) defines it, and [spec/roadmap.md](spec/roadmap.md) says what comes next. The language can still change. YAML and JSON scenarios keep working as before; [docs/from-version-1.md](docs/from-version-1.md) shows how to move one to GDX.
 
 ```gdx
 ## The directory to write to.
