@@ -3,6 +3,7 @@ package host
 import (
 	"cmp"
 	"context"
+	"io"
 	"strings"
 
 	"github.com/go-extras/godexer/diag"
@@ -45,12 +46,12 @@ func (m *sudo) command(args ...string) []string {
 	return append(append(out, "-u", m.user, "--"), args...)
 }
 
-func (m *sudo) exec(ctx context.Context, args []string, input string) (Exit, error) {
+func (m *sudo) exec(ctx context.Context, args []string, input io.Reader, output io.Writer) (Exit, error) {
 	if m.password != "" {
 		// If sudo does not ask, the script skips this line.
-		input = m.password + "\n" + input
+		input = io.MultiReader(strings.NewReader(m.password+"\n"), input)
 	}
-	return m.via.Exec(ctx, Process{Args: m.command(args...), Stdin: input})
+	return m.via.Exec(ctx, Process{Args: m.command(args...), Input: input, Output: output})
 }
 
 func notElevated(raw Exit) error {

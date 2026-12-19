@@ -376,7 +376,11 @@ func (c *checker) outputValue(o *syntax.Output) ir.Expr {
 		return c.record(&syntax.Record{Range: o.Range, Fields: o.Fields}, nil)
 	}
 	if o.Type == nil {
-		return c.value(o.Value, nil)
+		x := c.value(o.Value, nil)
+		if !c.data(x) {
+			return c.invalid(o.Value)
+		}
+		return x
 	}
 	want := c.typeOf(o.Type)
 	x := c.value(o.Value, &want)

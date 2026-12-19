@@ -14,6 +14,9 @@ import (
 // generic holds the built-in types with one type argument.
 var generic = []string{"list", "map", "partial", "secret", "session"}
 
+// resources holds the resource types that a scenario cannot write at all.
+var resources = []string{"stream"}
+
 // typeDecl is a declared record type. Its fields can contain the formal type
 // parameters.
 type typeDecl struct {
@@ -36,7 +39,7 @@ func (c *checker) declareTypes(f *syntax.File) []*typeDecl {
 		}
 		name := d.Name.Name
 		_, isBuiltin := types.Builtin[name]
-		if _, dup := c.types[name]; dup || isBuiltin || slices.Contains(slices.Concat(generic, generated), name) {
+		if _, dup := c.types[name]; dup || isBuiltin || slices.Contains(slices.Concat(generic, generated, resources), name) {
 			c.reportf(diag.DuplicateDeclaration, d.Name.Range, "the type %q exists already", name)
 			continue
 		}
@@ -72,7 +75,7 @@ func (c *checker) resolveDecl(d *typeDecl) types.Type {
 		switch {
 		case dup:
 			c.reportf(diag.DuplicateDeclaration, f.Range, "%q is declared twice", f.Name)
-		case declared, isBuiltin, slices.Contains(slices.Concat(generic, generated), f.Name):
+		case declared, isBuiltin, slices.Contains(slices.Concat(generic, generated, resources), f.Name):
 			c.reportf(diag.Shadowing, f.Range, "%q hides a type", f.Name)
 		}
 		formals[f.Name] = types.Type{Kind: types.Var, Name: f.Name}
@@ -131,7 +134,7 @@ func (c *checker) typeOf(t *syntax.Type) types.Type { return c.resolveType(t, ni
 
 // resolveType returns the type that a type expression denotes.
 func (c *checker) resolveType(t *syntax.Type, formals map[string]types.Type) types.Type {
-	if name := t.Name.String(); name == "session" || name == "secret" {
+	if name := t.Name.String(); name == "session" || name == "secret" || slices.Contains(resources, name) {
 		c.reportf(diag.ResourceEscape, t.Range, "a %s cannot be used as data", name)
 		return types.Type{}
 	}

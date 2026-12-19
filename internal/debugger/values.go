@@ -73,6 +73,8 @@ func write(b *strings.Builder, v any) {
 		b.WriteString(strconv.Quote(v))
 	case []byte:
 		fmt.Fprintf(b, "bytes(%d)", len(v))
+	case rt.Stream:
+		b.WriteString(v.String())
 	case []any:
 		b.WriteByte('[')
 		for i, el := range v {

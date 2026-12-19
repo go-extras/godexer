@@ -147,6 +147,9 @@ func resolveType(t *syntax.Type, params map[string]types.Type) (types.Type, erro
 	if k, builtin := types.Builtin[name]; builtin {
 		out, ok = types.Of(k), true
 	}
+	if name == "stream" { // a resource type that only a contract can name
+		out, ok = types.Of(types.Stream), true
+	}
 	if k := map[string]types.Kind{"list": types.List, "map": types.Map}[name]; k != 0 && len(t.Args) == 1 {
 		elem, err := resolveType(t.Args[0], params)
 		if err != nil {
