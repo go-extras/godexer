@@ -87,7 +87,7 @@ A tool takes the value of a secret from the first source that applies ([secrets.
 
 A secret that no source gives is reported with the other errors of the arguments, and nothing runs.
 
-The sessions that the entry scenario requires are bound by the tool as well. They are not options.
+The sessions that the entry scenario requires are bound by the tool as well. They are not options. A tool binds a required session to the machine that it runs on, if the declared type accepts the session type `local` ([sessions.md](sessions.md), section 3). A scenario that works on other machines declares its sessions itself.
 
 ## Names of the tool
 

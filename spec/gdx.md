@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [secrets.md](secrets.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [secrets.md](secrets.md), [sessions.md](sessions.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -38,6 +38,7 @@
 | Modules | Defined the files of a project, import cycles, what a module exports, and the result of a module invocation |
 | Execution | `execution.md` defines repetition, groups, selection, policies, hooks, deadlines and cancellation |
 | Sensitive values | `secrets.md` defines the levels of sensitivity, the sinks, redaction, and where a tool gets secrets |
+| Sessions | `sessions.md` defines the lifetime of a session, the session types `local`, `ssh` and `sudo`, the operations of `host` on another machine, and lost connections |
 
 ## Changes in Draft 2
 
@@ -4438,6 +4439,8 @@ Managed sessions belong to their declaring execution scope.
 
 Sessions are acquired lazily unless their provider requires eager initialization.
 
+[sessions.md](sessions.md) defines sessions exactly: when the settings are evaluated, when a session is opened and closed, how it is bound in `using`, the settings of `ssh` and `sudo`, and the diagnostics.
+
 ## 25.3. Resource sharing
 
 ```gdx
@@ -4666,6 +4669,8 @@ target.file path:
 ```
 
 The last example requires a file provider supporting reconciliation.
+
+[sessions.md](sessions.md), section 6, defines the failures of a session with their codes, what happens when a connection is lost, and what `recovery` then decides.
 
 ## 26.4. Recovery decision table
 
@@ -5463,13 +5468,13 @@ sessions:
 
       identity:
         type: secret[ssh.identity]
-        required: true
 
     capabilities:
       reconnect: true
       concurrentOperations: true
-      credentialRefresh: true
 ```
+
+[contracts/ssh.yaml](contracts/ssh.yaml) is the complete contract of this session type.
 
 A provider defines how session operations are acquired, executed, recovered and released.
 
@@ -5619,7 +5624,9 @@ The result field `output` gives the type of the published output of an operation
 
 ## 30.13. Types in contracts
 
-An extension declares its record types under `types`, each with `fields`. A field has `type`, and optionally `optional` or `default`, with the meaning of section 4.3.
+An extension declares its record types under `types`, each with `fields`. A field has `type`, and optionally `optional` or `default`, with the meaning of section 4.3. It can also have the limits of an argument (section 30.4).
+
+A type with `scalar: string` in the place of `fields` is a scalar type of the extension. Its values are text. It is assignable only to itself, and a secret or a setting of this type is given as a string.
 
 A contract uses the types of this specification and the types that contracts declare. It names no type, package or symbol of a programming language. How a contract name maps to code is the business of an engine or of a compilation target.
 

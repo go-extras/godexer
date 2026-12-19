@@ -13,8 +13,10 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [operations.md](operations.md) | The primitive operations, the result of an operation, failures, the end of a run | Normative |
 | [execution.md](execution.md) | Repetition, groups, selection, policies, hooks, deadlines and cancellation | Normative |
 | [secrets.md](secrets.md) | Sensitive values: levels, sinks, redaction, sources of secrets | Normative |
+| [sessions.md](sessions.md) | Sessions: lifetime, the session types, operations on another machine, lost connections | Normative |
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
 | [contracts/core.yaml](contracts/core.yaml) | Contracts of the core operations and of the interface `host` | Normative in part; the file says where |
+| [contracts/ssh.yaml](contracts/ssh.yaml) | Contract of the session type `ssh` | Normative |
 | [diagnostics.yaml](diagnostics.yaml) | Codes of diagnostics and their positions | Normative |
 | [command-line.md](command-line.md) | How a tool turns the parameters of a scenario into options | Normative for tools |
 | [conformance/](conformance/) | Test cases as data | Tests, not law |
@@ -217,12 +219,13 @@ A run case replaces the machines with a script.
 | `error` | For a failed run: `code` and `at`; `file` if the failure is not in the entry file; `frames` if it is inside a module; `message` for the code `GDX5001` |
 | `calls` | The operations that the run performs, in their order |
 | `cancelAt` | The time on the clock of the case at which the run is canceled |
+| `machines`, `sessions` | The scripted machines of the case by name, and the machines of the required sessions of the entry scenario (sessions.md, section 9) |
 
 An entry of `world`:
 
 | Key | Meaning |
 |---|---|
-| `machine` | `local` for the machine that runs the engine. Later, the name of a scripted machine that a session is bound to |
+| `machine` | `local` for the machine that runs the engine, or the name of a machine of `machines` |
 | `operation` | An operation of `host`: `exec`, `readfile`, `writefile`, `fs.stat` or `fs.list` |
 | `args` | Arguments that the operation must have, in the notation of portability.md, section 16. An argument that is not listed is not compared |
 | `result` | The result fields that the machine returns: `exitCode`, `stdout` and `stderr` for `exec`; `output` for `readfile`, `fs.stat` and `fs.list`; `changed` for `writefile` |

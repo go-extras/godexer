@@ -5,8 +5,8 @@
 # results hold and how they fail.
 #
 # Status: this file is normative, except for the parts that are marked with
-# "proposed". Those belong to operations and session types that are not
-# specified in detail yet.
+# "proposed". Those belong to operations that are not specified in detail
+# yet. sessions.md defines the session types.
 #
 # The result field "output" gives the type of the published output of an
 # operation. Every result also has the common fields of operations.md,
@@ -142,6 +142,7 @@ interfaces:
         capabilities:
           inspection: true
           planning: true
+          reconciliation: true
 
       writefile:
         primary: path
@@ -183,6 +184,7 @@ interfaces:
         capabilities:
           inspection: true
           planning: true
+          reconciliation: true
 
       fs.list:
         primary: path
@@ -203,13 +205,18 @@ interfaces:
         capabilities:
           inspection: true
           planning: true
+          reconciliation: true
 
 sessions:
   # The machine that runs the engine.
   local:
     implements: [host]
 
-  # Proposed. The machine of another session, as another user.
+    capabilities:
+      concurrentOperations: true
+
+  # The machine of another session, as another user (sessions.md, section
+  # 4.3).
   sudo:
     implements: [host]
 
@@ -224,6 +231,9 @@ sessions:
 
       password:               # without it, sudo must not ask
         type: secret[string]
+
+    capabilities:
+      concurrentOperations: true
 
 commands:
   message:

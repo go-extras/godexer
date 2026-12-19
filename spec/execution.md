@@ -98,11 +98,11 @@ With `each`, a policy holds for each iteration on its own: every iteration has i
 | Category | Failures |
 |---|---|
 | `execution` | `GDX5005`, `GDX5006`, `GDX5101` to `GDX5104`, `GDX5201` to `GDX5205`, and a failure of an extension that the extension puts into no other category |
-| `connection` | A session cannot reach its machine. The session type `local` has no such failure |
+| `connection` | A session cannot reach its machine, or loses it: `GDX5301` and `GDX5304` (sessions.md, section 6). The session type `local` has no such failure |
 | `timeout` | `GDX5003` that an operation or a session reports by itself. The deadline of a policy is not in this category |
 | `decode` | `failedWhen`, `changedWhen`, `output` or `outputs` cannot be evaluated |
 
-Never tried again: a failure of the guard or of the binding, `GDX5001`, `GDX5002`, `GDX5003` from the deadline of a policy, and `GDX5004`.
+Never tried again: a failure of the guard or of the binding, `GDX5001`, `GDX5002`, `GDX5003` from the deadline of a policy, `GDX5004`, and the failures of a session that have no category: `GDX5302`, `GDX5303` and `GDX5305`.
 
 Before the next try the engine waits. After `k` tries the wait is:
 

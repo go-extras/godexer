@@ -520,6 +520,33 @@ GDX5205:
   title: The content of a file, or a file name, is not valid UTF-8
   at: the operation
 
+GDX5301:
+  name: HostUnreachable
+  title: >-
+    A machine cannot be reached: its name cannot be resolved, it refuses the
+    connection, or it does not answer in time
+  at: the operation
+
+GDX5302:
+  name: HostKeyRejected
+  title: The key of a machine is not the expected one, or the machine is not known
+  at: the operation
+
+GDX5303:
+  name: AuthenticationFailed
+  title: A machine does not accept the user with the given key, agent or password
+  at: the operation
+
+GDX5304:
+  name: ConnectionLost
+  title: The connection to a machine ended while the operation ran
+  at: the operation
+
+GDX5305:
+  name: ElevationFailed
+  title: The machine refused to run the operation as another user
+  at: the operation
+
 # ---------------------------------------------------------------------------
 # External data
 #
