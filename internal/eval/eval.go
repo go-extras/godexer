@@ -3,6 +3,7 @@ package eval
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -53,6 +54,15 @@ func (e *Env) Get(v *ir.Var) any {
 		}
 	}
 	panic("the variable " + v.Name + " has no value") // a bug in the checker
+}
+
+// Copy returns a copy of e and of the Envs around it that a debugger can
+// read while the run goes on. The values themselves are not copied.
+func (e *Env) Copy() *Env {
+	if e == nil {
+		return nil
+	}
+	return &Env{parent: e.parent.Copy(), vars: maps.Clone(e.vars), unknowns: e.unknowns}
 }
 
 // Visible returns the variables that e and the Envs around it bind, the

@@ -159,12 +159,13 @@ func (a *adapter) resume(next mode) {
 // framesOf returns the stack trace of a stop, the innermost frame first.
 // Each logical frame shows the place where it is: the step for the
 // innermost one, and the step that opened the next inner one for the
-// others.
+// others. The scopes are copies: the engine changes its own after the
+// hook returns, while the editor can still read them.
 func framesOf(s *engine.Stop) []frame {
 	out := make([]frame, len(s.Frames))
 	at, env := s.Span, s.Env
 	for i, f := range s.Frames {
-		out[i] = frame{name: frameName(&f), span: at, env: env}
+		out[i] = frame{name: frameName(&f), span: at, env: env.Copy()}
 		at, env = f.Span, f.Caller
 	}
 	return out
