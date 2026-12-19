@@ -62,6 +62,15 @@ cases:
       lib.gdx: |
         message "x"
     error: {code: GDX2105, at: "5:9"}
+  - name: reconcile with the capability
+    source: |
+      writefile "/tmp/a":
+          content: "a"
+
+          policy:
+              attempts: 2
+              recovery: "reconcile"
+    ok: true
   - name: reconcile without the capability
     source: |
       exec ["a"]:

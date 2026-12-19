@@ -23,6 +23,9 @@ type Command struct {
 	Result []types.Field
 	// Output is the type of the published output, or nil.
 	Output *types.Type
+	// Reconciles says that the operation can be performed again after an
+	// unknown outcome.
+	Reconciles bool
 }
 
 // CommandArg is an argument of an operation.
@@ -206,6 +209,7 @@ func (f fieldText) field(name string, named map[string]types.Type) (types.Field,
 
 func (c commandText) command(name string, named map[string]types.Type) (*Command, error) {
 	out := &Command{Name: name, Primary: c.Primary}
+	out.Reconciles, _ = c.Capabilities["reconciliation"].(bool)
 	for _, a := range c.Arguments {
 		f, err := a.value.field(a.key, named)
 		if err != nil {

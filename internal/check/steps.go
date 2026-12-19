@@ -252,8 +252,9 @@ func (c *checker) variable(id *syntax.Ident, t types.Type) *ir.Var {
 }
 
 // policies checks the policies of an operation or of a module invocation
-// that judge a result, or the others (execution.md, section 3.1).
-func (c *checker) policies(x *syntax.Invoke, out *ir.Op, conditions bool) { //nolint:revive // two halves of one list
+// that judge a result, or the others (execution.md, section 3.1). cmd is nil
+// if the operation is unknown.
+func (c *checker) policies(x *syntax.Invoke, cmd *contract.Command, out *ir.Op, conditions bool) { //nolint:revive // two halves of one list
 	for _, f := range x.Policy {
 		p := contract.FindPolicy(f.Key)
 		if p != nil && p.Condition != conditions || p == nil && conditions {
@@ -272,7 +273,7 @@ func (c *checker) policies(x *syntax.Invoke, out *ir.Op, conditions bool) { //no
 			continue
 		}
 		c.constantLimit(v, p.Check)
-		if word, _ := constant(v); p.Name == "recovery" && word == "reconcile" {
+		if word, _ := constant(v); p.Name == "recovery" && word == "reconcile" && cmd != nil && !cmd.Reconciles {
 			c.reportf(diag.CapabilityNotSupported, keyRange(f), "%s cannot be reconciled", out.Name)
 		}
 		out.Policies = append(out.Policies, &ir.Policy{Name: p.Name, Value: v})

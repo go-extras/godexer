@@ -36,7 +36,7 @@ func (op *operation) check(c *checker) ir.Step {
 		if x.Description != nil {
 			out.Description = c.property(x.Description, stringType)
 		}
-		c.policies(x, out, false)
+		c.policies(x, cmd, out, false)
 		if cmd == nil {
 			if x.Primary != nil {
 				c.finish(c.expr(x.Primary))
@@ -201,7 +201,7 @@ func (c *checker) result(x *syntax.Invoke, cmd *contract.Command, op *ir.Op) typ
 	op.Result = &ir.Var{Name: "result", Type: resultType(cmd.Name, cmd.Output, cmd.Result), Span: op.Span, Result: true}
 	c.within(succeeded(op.Result), func() {
 		c.scope.names["result"] = &binding{v: op.Result}
-		c.policies(x, op, true)
+		c.policies(x, cmd, op, true)
 		if x.Output != nil {
 			op.Output = c.output(x.Output)
 		}
