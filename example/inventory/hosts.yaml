@@ -1,0 +1,12 @@
+hosts:
+  - name: web1
+    address: 10.0.0.11
+    groups: [web]
+  - name: web2
+    address: 10.0.0.12
+    groups: [web]
+    httpPort: 8080
+  - name: db1
+    address: 10.0.0.21
+    user: admin
+    groups: [db]

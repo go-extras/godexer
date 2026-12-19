@@ -209,6 +209,8 @@ group "Server":
 
 `godexer run --history runs/ scenario.gdx` keeps a record of the run in `runs/`: who ran which scenario, when, the steps with their status and whether they changed something, and the error. Secrets are never recorded. `godexer history runs/` lists the runs, and `godexer history runs/ --last` shows the last one.
 
+An inventory of hosts is typed data: a list of records in a YAML or JSON file that `--args-file` passes, or the output of a program that `json.decode` reads. The scenario selects the hosts, for example by a group, and opens a session for each. [example/inventory](example/inventory) shows a static and a dynamic inventory.
+
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
 What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).

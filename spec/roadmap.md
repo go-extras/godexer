@@ -62,6 +62,8 @@ values:
 - **How a run selects a part.** The scenario declares a parameter and filters, as above. The tool only passes arguments.
 - **Left out.** Group variables, variable precedence and host patterns. A default belongs to the record type, and a difference between groups is a value that the scenario computes, for example with `match`.
 
+`example/inventory` in the repository shows a static inventory in a YAML file, a dynamic one from a program, groups and a selection by group.
+
 Open point: a standard record type `Host` and a standard argument name would let the tool offer `--limit` without knowing the scenario. This is a convention, not a language feature. It can wait until real scenarios show the common shape.
 
 ### Privilege elevation

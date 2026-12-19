@@ -1,0 +1,117 @@
+# An inventory is typed data: hosts from the arguments or from a program,
+# selected by a group, each with its own session (roadmap.md, "Inventory")
+cases:
+  - name: hosts of a group with a session each
+    source: |
+      type Host:
+          name: string
+          address: string
+          user: string = "deploy"
+          groups: list[string] = []
+          httpPort: int = 80
+
+      param hosts: list[Host]
+      param group: string = ""
+
+      secret key: ssh.identity
+
+      values:
+          selected: collect
+              each: host in hosts
+              when: group == "" or group in host.groups
+              item: host
+
+      group "Configure" as configured:
+          each: host in selected
+
+          sessions:
+              remote: ssh
+                  host: host.address
+                  user: host.user
+                  identity: key
+
+          steps:
+              remote.writefile "/etc/app/http.conf":
+                  content: "port = $(host.httpPort)\n"
+
+          output: host.name
+
+      output: configured.items
+    args:
+      hosts:
+        - {name: "web1", address: "10.0.0.11", groups: ["web"]}
+        - {name: "db1", address: "10.0.0.21", user: "admin", groups: ["db"]}
+        - {name: "web2", address: "10.0.0.12", groups: ["web"], httpPort: 8080}
+      group: "web"
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      web1: {type: "ssh", settings: {host: "10.0.0.11", user: "deploy"}}
+      web2: {type: "ssh", settings: {host: "10.0.0.12", user: "deploy"}}
+    world:
+      - machine: web1
+        operation: writefile
+        args: {path: "/etc/app/http.conf", content: "port = 80\n"}
+        result: {changed: true}
+      - machine: web2
+        operation: writefile
+        args: {path: "/etc/app/http.conf", content: "port = 8080\n"}
+        result: {changed: false}
+    status: success
+    output: ["web1", "web2"]
+    calls:
+      - open: web1
+      - machine: web1
+        operation: writefile
+        args: {path: "/etc/app/http.conf", content: "port = 80\n"}
+      - close: web1
+      - open: web2
+      - machine: web2
+        operation: writefile
+        args: {path: "/etc/app/http.conf", content: "port = 8080\n"}
+      - close: web2
+  - name: hosts from a program
+    source: |
+      type Host:
+          name: string
+          address: string
+
+      exec ["./list-hosts"] as listed:
+          readOnly: true
+          output: json.decode[list[Host]](result.stdout)
+
+      message "configure $(host.name) at $(host.address)":
+          each: host in listed.output
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["./list-hosts"]}
+        result: {exitCode: 0, stdout: "[{\"name\": \"a\", \"address\": \"10.0.0.1\"}, {\"name\": \"b\", \"address\": \"10.0.0.2\"}]\n", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["./list-hosts"]}
+      - operation: message
+        args: {text: "configure a at 10.0.0.1"}
+      - operation: message
+        args: {text: "configure b at 10.0.0.2"}
+  - name: host from a program that does not fit the type
+    source: |
+      type Host:
+          name: string
+          address: string
+
+      exec ["./list-hosts"] as listed:
+          readOnly: true
+          output: json.decode[list[Host]](result.stdout)
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["./list-hosts"]}
+        result: {exitCode: 0, stdout: "[{\"name\": \"a\"}]", stderr: ""}
+    status: failed
+    error: {code: GDX6103, at: "7:13"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["./list-hosts"]}

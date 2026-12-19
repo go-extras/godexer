@@ -1,0 +1,23 @@
+import "./inventory.gdx" as inventory
+import "./deploy.gdx" as deploy
+
+## A program that prints the hosts as a JSON list, for example from the API
+## of a cloud.
+param source: string = "./list-hosts.sh"
+
+param group: string = ""
+
+secret deployKey: ssh.identity
+
+exec [source] as listed:
+    readOnly: true
+    output: json.decode[list[inventory.Host]](result.stdout)
+
+deploy as done:
+    hosts: listed.output
+    group: group
+
+    using:
+        deployKey: deployKey
+
+output: done.output
