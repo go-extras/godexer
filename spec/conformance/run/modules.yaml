@@ -351,6 +351,31 @@ cases:
     status: success
     output: {url: "http://x:8080", port: 8080, server: "x", host: "main"}
     calls: []
+  - name: defaults of parameters that are embedded twice
+    files:
+      main.gdx: |
+        import "./mid.gdx" as mid
+
+        params:
+            embed mid.Params
+
+        output: params
+      mid.gdx: |
+        import "./db.gdx" as db
+
+        params:
+            embed db.Params
+
+        message "$a"
+      db.gdx: |
+        param a: int = b + 1
+        param b: int = 2
+
+        message "$a"
+    world: []
+    status: success
+    output: {a: 3, b: 2}
+    calls: []
   - name: include of a path
     files:
       main.gdx: |

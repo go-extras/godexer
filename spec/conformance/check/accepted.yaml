@@ -107,3 +107,6 @@ cases:
       values:
           a: join([], ",")
     ok: true
+  - name: empty file
+    source: ""
+    ok: true

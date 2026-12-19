@@ -297,7 +297,9 @@ func (ps *paramsOf) embedParams(d *syntax.Embed, fields []types.Field, m *ir.Pro
 			}
 		}
 		if b := ps.add(&syntax.Ident{Range: d.Type.Range, Name: f.Name}, in, def); b != nil {
-			bindings[from.Var] = b
+			for _, v := range in.Also { // also those of the modules that this one embeds
+				bindings[v] = b
+			}
 		}
 	}
 }

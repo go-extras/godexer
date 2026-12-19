@@ -71,7 +71,7 @@ func (c *checker) resolveDecl(d *typeDecl) types.Type {
 		switch {
 		case dup:
 			c.reportf(diag.DuplicateDeclaration, f.Range, "%q is declared twice", f.Name)
-		case declared, isBuiltin, slices.Contains(generic, f.Name):
+		case declared, isBuiltin, slices.Contains(slices.Concat(generic, generated), f.Name):
 			c.reportf(diag.Shadowing, f.Range, "%q hides a type", f.Name)
 		}
 		formals[f.Name] = types.Type{Kind: types.Var, Name: f.Name}
@@ -303,10 +303,5 @@ func (c *checker) importedType(t *syntax.Type, args []types.Type) types.Type {
 
 // partOf returns the range of a name from one of its parts on.
 func partOf(name *syntax.QName, i int) syntax.Range {
-	r := name.Range
-	for _, part := range name.Parts[:i] {
-		r.Start.Offset += len(part) + 1
-		r.Start.Col += len(part) + 1
-	}
-	return r
+	return syntax.Range{Start: name.Starts[i], End: name.End}
 }

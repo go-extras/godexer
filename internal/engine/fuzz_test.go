@@ -47,7 +47,7 @@ func FuzzSoundness(f *testing.F) {
 		changed := names[r.IntN(len(names))]
 		text, _ := source.Read(changed)
 		words := word.FindAllString(text, -1)
-		for range r.IntN(4) {
+		for range min(r.IntN(4), len(words)) { // the file can be empty
 			i := r.IntN(len(words))
 			if strings.TrimSpace(words[i]) != "" {
 				words[i] = pool[r.IntN(len(pool))]

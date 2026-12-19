@@ -100,7 +100,12 @@ func findRoot(dir string) string {
 }
 
 func (s *Scenario) read(name string) (string, error) {
-	text, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(name)))
+	// On Windows a part such as "..\x" could leave the project root.
+	native, err := filepath.Localize(name)
+	if err != nil {
+		return "", fs.ErrNotExist
+	}
+	text, err := os.ReadFile(filepath.Join(s.root, native))
 	if err != nil {
 		if cause, ok := errors.AsType[*fs.PathError](err); ok {
 			err = cause.Err // the path is that of the machine

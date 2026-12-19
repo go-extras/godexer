@@ -68,6 +68,7 @@ type run struct {
 	changed bool // an operation changed something
 	unknown bool // it is not known whether an operation changed something
 	lost    bool // the outcome of the last operation is not known
+	ended   bool // every step ended, and the output is next
 }
 
 func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (any, error) {
@@ -83,6 +84,7 @@ func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (any, e
 			return nil, err
 		}
 	}
+	r.ended = true
 	if p.Output == nil {
 		return rt.Missing, nil
 	}
@@ -190,9 +192,9 @@ func (s *operation) perform(ctx context.Context) error {
 	}
 	if err == nil && s.Op.Output != nil {
 		err = s.publish()
-		if err == nil && ctx.Err() != nil { // the deadline covers the output
-			err = canceled(ctx, s.Op)
-		}
+	}
+	if err == nil && ctx.Err() != nil && (s.Op.Output != nil || s.Module != nil) { // the deadline covers the outputs
+		err = canceled(ctx, s.Op)
 	}
 	if err != nil {
 		s.result.output = rt.Missing
@@ -233,7 +235,7 @@ func (s *operation) module(ctx context.Context) error {
 	switch {
 	case inner.lost:
 		s.result.outcome = unknown
-	case !inner.began:
+	case !inner.began && !inner.ended:
 		s.result.outcome = notStarted
 	}
 	return s.within(err)

@@ -511,6 +511,15 @@ cases:
 
         message "$name $n"
     ok: true
+  - name: spaces in the name of a missing type
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        param a: lib . Nope
+      lib.gdx: |
+        param n: int = 1
+    error: {code: GDX2005, at: "3:16"}
   - name: arguments of a module embedded
     files:
       main.gdx: |

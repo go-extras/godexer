@@ -76,6 +76,42 @@ func TestEngine_Canceled(t *testing.T) {
 	}
 }
 
+// A module that fails at its output has ended its steps, and the deadline
+// covers the output too.
+func TestEngine_ModuleOutput(t *testing.T) {
+	tests := []struct{ name, module, code, at string }{
+		{"error", "param n: int = 0\n\noutput: 1 / n\n", diag.DivisionByZero, "3:11"},
+		{"canceled", "message \"a\"\n\noutput: 1\n", diag.Canceled, "3:1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			p := load(t, conformance.Program{Files: map[string]string{
+				conformance.Entry: "import \"./lib.gdx\" as lib\n\nlib as r\n", "lib.gdx": tt.module,
+			}})
+			env, err := eval.Bind(p, nil)
+			c.Assert(err, qt.IsNil)
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			var last map[string]any
+			e := &engine.Engine{Host: host.Local{}, Report: func(ev engine.Event) {
+				last = ev.Result
+				if ev.Kind == engine.Finished && ev.Operation == "message" {
+					cancel(errors.New("stop"))
+				}
+			}}
+			_, err = e.Run(ctx, p, env)
+			failure, ok := errors.AsType[*eval.Error](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(failure.Code, qt.Equals, tt.code)
+			c.Assert(failure.Span.Start.String(), qt.Equals, tt.at)
+			c.Assert(last["outcome"], qt.Equals, "completed")
+			_, published := last["output"]
+			c.Assert(published, qt.IsFalse)
+		})
+	}
+}
+
 // slow is a machine that ends an operation after the deadline.
 type slow struct {
 	host.Local

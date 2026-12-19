@@ -37,7 +37,8 @@ type (
 	// QName is a name with a namespace: "http.get".
 	QName struct {
 		Range
-		Parts []string
+		Parts  []string
+		Starts []diag.Pos // of the parts
 	}
 
 	// Import is import "path" as name.

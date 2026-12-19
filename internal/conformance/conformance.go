@@ -102,7 +102,7 @@ const Entry = "main.gdx"
 
 // Read returns the text of a file of a case.
 func (p Program) Read(name string) (string, error) {
-	if name == Entry && p.Source != "" {
+	if name == Entry && p.Files == nil { // the source can be empty
 		return p.Source, nil
 	}
 	if text, ok := p.Files[name]; ok {

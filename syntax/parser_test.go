@@ -273,6 +273,29 @@ func TestDocComments(t *testing.T) {
 	}
 }
 
+func TestModuleDoc(t *testing.T) {
+	tests := []struct{ name, source, want string }{
+		{"empty line below", "## One.\n## Two.\n\na\n", "One.\nTwo."},
+		{"after other comments", "# no\n\n## One.\n\na\n", "One."},
+		{"alone in the file", "## One.\n", "One."},
+		{"declaration below", "## One.\nparam a: int\n", ""},
+		{"comment after code", "a \"x\" ## One.\nb\n", ""},
+		{"comment after code and an empty line", "a \"x\" ## One.\n\nb\n", ""},
+		{"none", "a\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, diags := syntax.Parse("t", tt.source)
+			if len(diags) > 0 {
+				t.Fatal(diags)
+			}
+			if f.Doc != tt.want {
+				t.Errorf("got %q, want %q", f.Doc, tt.want)
+			}
+		})
+	}
+}
+
 func TestDeepNesting(t *testing.T) {
 	for _, src := range []string{
 		strings.Repeat("(", 100000), strings.Repeat("a[", 100000), strings.Repeat("-", 100000) + "1",
