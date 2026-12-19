@@ -75,6 +75,30 @@ the script.
 
 `output` is missing if the scenario declares none.
 
+A network operation of the extension `godexer/http` (network.md) is an entry
+of `world` with its name, such as `http.get`, as an operation of `host` is.
+The script stands for the machine and the server together:
+
+| Operation | `args` that reach the machine | `result` |
+|---|---|---|
+| `http.get`, `http.post`, `http.put`, `http.patch`, `http.delete` | `url`, `headers`, `body`, `user`, `password`, `ca`, `connectTimeout`, `redirects`, `maxBody` | `statusCode`, `headers` with names in lower case, and `body` |
+| `http.check` | `url`, `headers`, `user`, `password`, `ca`, `connectTimeout`, `redirects` | `statusCode` |
+| `http.download` | `url`, `to`, `sha256` in lower case, `permissions`, `headers`, `user`, `password`, `ca`, `connectTimeout`, `redirects` | `changed` |
+| `http.upload` | `path`, `to`, `method`, `headers`, `user`, `password`, `ca`, `connectTimeout` | `statusCode`, missing for a scheme without a status |
+
+`redirects` is `0` where the operation follows none. A missing `password` is
+null, and a missing `headers` is an empty map.
+
+The engine under test judges what the machine returns: it applies `expect`,
+compares the length of `body` with `maxBody` (`GDX5008`), and sets `outcome`
+and `changed`. A failure of the transfer, such as `GDX5501` or `GDX5505`, is
+a `failure` of the entry. For `http.download` the machine does the whole
+work, including the digest (`GDX5506`) and a status outside 200 to 299
+(`GDX5503`).
+
+The cases do not test how a machine reaches the network. Tests against real
+servers do that, as for the session types.
+
 A case with `dryRun: true` makes a dry run. [dry-run.md](../dry-run.md),
 section 10, defines what `world` and `calls` hold in such a case.
 

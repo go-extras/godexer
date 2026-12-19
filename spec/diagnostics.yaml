@@ -574,6 +574,13 @@ GDX5007:
   title: A state operation has no tool for the operating system of the machine
   at: the operation
 
+GDX5008:
+  name: DataTooLarge
+  title: >-
+    Data is larger than the limit that the operation has for holding it in
+    memory
+  at: the operation
+
 GDX5101:
   name: UnacceptedExitCode
   title: A process ended with an exit code that is not accepted
@@ -659,6 +666,42 @@ GDX5401:
   at: >-
     the operation; or the group or the module invocation that cannot start
     again because it holds such an operation
+
+# network.md, section 9.1, defines when these failures occur.
+
+GDX5501:
+  name: ServerUnreachable
+  title: >-
+    A server cannot be reached: its name cannot be resolved, it refuses the
+    connection, or it does not answer in time
+  at: the operation
+
+GDX5502:
+  name: ServerNotTrusted
+  title: The certificate or the key of a server is not trusted
+  at: the operation
+
+GDX5503:
+  name: UnacceptedStatus
+  title: A server answered with a status that is not accepted
+  at: the operation
+
+GDX5504:
+  name: RequestRefused
+  title: >-
+    A server refused a request in a way that is no HTTP status, such as a
+    login that it does not accept or a file that it does not have
+  at: the operation
+
+GDX5505:
+  name: TransferInterrupted
+  title: The connection ended before the answer or the data was complete
+  at: the operation
+
+GDX5506:
+  name: DigestMismatch
+  title: Fetched content does not have the expected SHA-256 digest
+  at: the operation
 
 # ---------------------------------------------------------------------------
 # External data

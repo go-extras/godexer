@@ -309,7 +309,7 @@ func (s *execution) try(ctx context.Context) error {
 		(s.result.changed == nil || *s.result.changed) {
 		s.result.state = statePlanned
 	}
-	if err == nil || codeOf(err) == diag.UnacceptedExitCode {
+	if err == nil || codeOf(err) == diag.UnacceptedExitCode || codeOf(err) == diag.UnacceptedStatus {
 		err = s.judge(err)
 	}
 	if err == nil && errors.Is(context.Cause(ctx), errDeadline) { // it covers the output
@@ -495,7 +495,8 @@ func (s *execution) category(err error) string {
 		return ""
 	case codeOf(err) == diag.Timeout:
 		return "timeout"
-	case codeOf(err) == diag.HostUnreachable, codeOf(err) == diag.ConnectionLost:
+	case codeOf(err) == diag.HostUnreachable, codeOf(err) == diag.ConnectionLost,
+		codeOf(err) == diag.ServerUnreachable, codeOf(err) == diag.TransferInterrupted:
 		return "connection"
 	}
 	return "execution"
@@ -504,7 +505,7 @@ func (s *execution) category(err error) string {
 // final has the codes of failures that another try cannot help.
 var final = []string{
 	diag.ExplicitFailure, diag.Canceled, diag.HostKeyRejected, diag.AuthenticationFailed, diag.ElevationFailed,
-	diag.NoPrivateDelivery,
+	diag.NoPrivateDelivery, diag.ServerNotTrusted, diag.DigestMismatch, diag.DataTooLarge,
 }
 
 func codeOf(err error) string {

@@ -141,7 +141,7 @@ type call struct {
 }
 
 // operations holds the implementations of the contracts in
-// contracts/core.yaml. Each completes a result that is a success with an
+// contracts/core.yaml and contracts/http.yaml. Each completes a result that is a success with an
 // unknown effect at first.
 var operations = map[string]func(context.Context, *call) error{
 	"message":   message,
@@ -156,6 +156,15 @@ var operations = map[string]func(context.Context, *call) error{
 	"directory": directory,
 	"package":   packages,
 	"service":   service,
+
+	"http.get":      request("GET"),
+	"http.post":     request("POST"),
+	"http.put":      request("PUT"),
+	"http.patch":    request("PATCH"),
+	"http.delete":   request("DELETE"),
+	"http.check":    checkService,
+	"http.download": download,
+	"http.upload":   upload,
 }
 
 // Supports reports whether the engine has an implementation of an operation.

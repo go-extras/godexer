@@ -1,15 +1,14 @@
-# Proposed contract of the extension godexer/http of GDX, Version 2, Draft 3.
+# Contract of the extension godexer/http of GDX, Version 2, Draft 3.
 #
-# Status: proposed. Nothing in this file is implemented, and none of it is
-# normative yet. network.md describes the operations and lists the steps in
-# which they become normative. No profile has this extension, and no engine
-# reads this file.
-#
-# gdx.md, sections 30.4 and 30.12, defines the keys. The type "stream" is
-# proposed in network.md, section 10.
+# This file is normative. gdx.md, sections 30.4 and 30.12, defines the keys.
+# network.md, sections 2 to 9, defines what the operations do. Section 9.3
+# of network.md, about dry runs, is not normative yet.
 #
 # Every command has the receiver "host": it runs on the machine of its
 # session, or on the machine of the engine if it is written without one.
+#
+# "body" has the type string. network.md, section 10, proposes the type
+# "stream" for it; the step that adds the type changes it here.
 #
 # "expect" has no default, because a contract cannot write a range. Without
 # the argument, every status from 200 to 299 is accepted.
@@ -98,7 +97,7 @@ commands:
         sensitive: accept
 
       body:
-        type: stream
+        type: string
         sensitive: accept
 
       expect:
@@ -163,7 +162,7 @@ commands:
         sensitive: accept
 
       body:
-        type: stream
+        type: string
         sensitive: accept
 
       expect:
@@ -227,7 +226,7 @@ commands:
         sensitive: accept
 
       body:
-        type: stream
+        type: string
         sensitive: accept
 
       expect:

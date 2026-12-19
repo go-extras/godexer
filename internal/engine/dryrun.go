@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/contract"
@@ -53,6 +54,8 @@ const (
 func dryMode(cmd *contract.Command, args map[string]any) int {
 	readOnly, _ := args["readOnly"].(bool)
 	switch {
+	case strings.HasPrefix(cmd.Name, "http."): // network.md, section 9.3, is not implemented yet (#144)
+		return leftOut
 	case cmd.Planning == "true" && cmd.Applies:
 		return compared
 	case cmd.Planning == "true", cmd.Planning == "conditional" && readOnly:

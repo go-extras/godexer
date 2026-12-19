@@ -130,6 +130,7 @@ const (
 	ConditionFailed   = "GDX5005"
 	OperationFailed   = "GDX5006"
 	UnsupportedSystem = "GDX5007"
+	DataTooLarge      = "GDX5008"
 )
 
 // Codes for processes.
@@ -161,6 +162,16 @@ const (
 // Codes for resumed runs.
 const (
 	UnknownOutcome = "GDX5401"
+)
+
+// Codes for network operations.
+const (
+	ServerUnreachable   = "GDX5501"
+	ServerNotTrusted    = "GDX5502"
+	UnacceptedStatus    = "GDX5503"
+	RequestRefused      = "GDX5504"
+	TransferInterrupted = "GDX5505"
+	DigestMismatch      = "GDX5506"
 )
 
 // Codes for external data.
