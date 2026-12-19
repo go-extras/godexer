@@ -179,7 +179,14 @@ func limited(x ir.Expr, env *eval.Env, check func(any) error) (any, error) {
 // (execution.md, section 3.2).
 func (s *execution) tries(ctx context.Context) error {
 	start := time.Now()
-	defer func() { s.result.duration = time.Since(start) }()
+	var earlier effects // of the tries before the last one
+	defer func() {
+		s.result.duration = time.Since(start)
+		if s.result.attempts > 1 {
+			earlier.add(s.result.effects())
+			s.result.changed = earlier.aggregate()
+		}
+	}()
 	for {
 		if ctx.Err() != nil {
 			return interrupted(ctx, s.Span)
@@ -189,6 +196,7 @@ func (s *execution) tries(ctx context.Context) error {
 		if err == nil || !s.again(ctx, err) {
 			return err
 		}
+		earlier.add(s.result.effects())
 		if wait := s.wait(); wait > 0 {
 			s.event.Wait = wait
 			s.tell(Waiting)
@@ -425,11 +433,14 @@ func (o *operation) perform(ctx context.Context, _ *eval.Env, res *result) error
 		return nil
 	}
 	if known, ok := errors.AsType[*host.Error](err); ok {
+		if known.Code == diag.OperationFailed && res.outcome == completed {
+			res.outcome = unknown
+		}
 		return failure(o.op.Span, known.Code, known.Error())
 	}
 	res.outcome = unknown
 	if ctx.Err() == nil { // the host broke its contract
-		return failure(o.op.Span, "", err.Error())
+		return failure(o.op.Span, diag.OperationFailed, err.Error())
 	}
 	return interrupted(ctx, o.op.Span)
 }

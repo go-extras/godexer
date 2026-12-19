@@ -136,7 +136,7 @@ func TestEngine_Failures(t *testing.T) {
 		outcome string
 	}{
 		{"deadline during the output", slow{}, diag.Timeout, "the deadline has passed", "completed"},
-		{"error without a code", slow{err: errors.New("broken")}, "", "broken", "unknown"},
+		{"error without a code", slow{err: errors.New("broken")}, diag.OperationFailed, "broken", "unknown"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

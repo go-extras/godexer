@@ -284,7 +284,7 @@ func (c *checker) binary(x *syntax.Binary) ir.Expr {
 		ok = c.equality(l, r)
 		filled = func() bool { return c.present(l) && c.present(r) }
 	case "in", "not in":
-		if list, isList := r.(*ir.List); isList && l.Base().Type.Kind != types.Null {
+		if list, isList := r.(*ir.List); isList && l.Base().Type.Kind != types.Null && !floats(l, list) {
 			l.Base().Type = types.Settle(l.Base().Type)
 			if !c.fit(list, types.ListOf(l.Base().Type)) {
 				return c.invalid(x)
@@ -395,6 +395,13 @@ func (c *checker) contains(l, r ir.Expr) bool {
 		return a.Kind == types.String || a.Kind == types.Null
 	}
 	return false
+}
+
+// floats reports whether an integer literal is looked for in floats, and is
+// one of them.
+func floats(l ir.Expr, list *ir.List) bool {
+	elem := list.Type.Elem
+	return l.Base().Type.Kind == types.Literal && elem != nil && elem.Kind == types.Float
 }
 
 // holdsNull reports whether null can be an element of a collection.

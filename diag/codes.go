@@ -108,6 +108,7 @@ const (
 	Timeout           = "GDX5003"
 	Canceled          = "GDX5004"
 	ConditionFailed   = "GDX5005"
+	OperationFailed   = "GDX5006"
 )
 
 // Codes for processes.

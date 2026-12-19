@@ -66,7 +66,7 @@ func (r *result) of(sum effects, err error) {
 func (r *result) effects() effects {
 	return effects{
 		began: r.outcome != notStarted, lost: r.outcome == unknown,
-		changed: r.changed != nil && *r.changed, unknown: r.changed == nil,
+		changed: r.changed != nil && *r.changed, unknown: r.changed == nil || r.outcome == unknown,
 	}
 }
 

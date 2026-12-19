@@ -1837,3 +1837,52 @@ cases:
         args: {text: "in time"}
       - operation: sleep
         args: {duration: {"$duration": "20s"}}
+  - name: unknown try before a try that changes nothing
+    source: |
+      writefile "/a" as x:
+          content: "a"
+
+          policy:
+              attempts: 2
+              recovery: "reconcile"
+
+      outputs:
+          changed: x.changed
+          outcome: x.outcome
+          attempts: x.attempts
+    world:
+      - machine: local
+        operation: writefile
+        failure: {code: GDX5006}
+      - machine: local
+        operation: writefile
+        result: {changed: false}
+    calls:
+      - {machine: local, operation: writefile, args: {path: "/a"}}
+      - {machine: local, operation: writefile, args: {path: "/a"}}
+    status: success
+    output: {changed: null, outcome: "completed", attempts: 2}
+  - name: hook that fails in an iteration that succeeded
+    source: |
+      exec ["a"] as x:
+          each: n in [1, 2, 3]
+
+          policy:
+              allowFail: true
+
+          always:
+              fail "hook $n":
+                  when: n == 2
+
+          output: n
+
+      output: x.items
+    world:
+      - {machine: local, operation: exec, result: {exitCode: 0, stdout: "", stderr: ""}}
+      - {machine: local, operation: exec, result: {exitCode: 0, stdout: "", stderr: ""}}
+    calls:
+      - {machine: local, operation: exec, args: {cmd: ["a"]}}
+      - {machine: local, operation: exec, args: {cmd: ["a"]}}
+      - {operation: fail, args: {text: "hook 2"}}
+    status: failed
+    error: {code: GDX5001, at: "8:9", message: "hook 2"}

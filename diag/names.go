@@ -69,6 +69,7 @@ var names = map[string]string{
 	Timeout:                   "Timeout",
 	Canceled:                  "Canceled",
 	ConditionFailed:           "ConditionFailed",
+	OperationFailed:           "OperationFailed",
 	UnacceptedExitCode:        "UnacceptedExitCode",
 	ProgramNotFound:           "ProgramNotFound",
 	StartFailed:               "StartFailed",
