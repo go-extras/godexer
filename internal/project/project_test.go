@@ -2,6 +2,7 @@ package project_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,53 +27,66 @@ func firstError(c *qt.C, load func() (*project.Scenario, error)) *diag.Diagnosti
 }
 
 func TestLoad_Size(t *testing.T) {
-	full := strings.Repeat("x", project.MaxFileSize)
+	const resource = "resources:\n    a: text \"./a.raw\"\n\noutput: len(resources.a)\n"
+	small := project.Limits{File: 100, Project: 350}
+	full := strings.Repeat("x", 100)
 	tests := []struct {
-		name  string
-		files map[string]string
-		code  string // "" if the scenario is accepted
-		line  int
+		name   string
+		files  fstest.MapFS
+		limits project.Limits
+		code   string // "" if the scenario is accepted
+		line   int
 	}{
 		{
-			name: "file at the limit",
-			files: map[string]string{
-				"main.gdx": "resources:\n    a: text \"./a.raw\"\n\noutput: len(resources.a)\n",
-				"a.raw":    full,
-			},
+			// 16 MiB was the limit before; a built program is often larger.
+			name:  "file of 17 MiB with the defaults",
+			files: fstest.MapFS{"main.gdx": text(resource), "a.raw": text(strings.Repeat("x", 17<<20))},
 		},
 		{
-			name: "file over the limit",
-			files: map[string]string{
-				"main.gdx": "resources:\n    a: text \"./a.raw\"\n\noutput: len(resources.a)\n",
-				"a.raw":    full + "x",
-			},
-			code: diag.FileTooLarge, line: 2,
+			name:  "file at the default limit",
+			files: fstest.MapFS{"main.gdx": text(resource), "a.raw": sized(project.MaxFileSize)},
 		},
 		{
-			name: "module over the limit",
-			files: map[string]string{
-				"main.gdx": "import \"./lib.gdx\" as lib\n\nlib\n",
-				"lib.gdx":  "message \"x\"\n#" + full,
-			},
-			code: diag.FileTooLarge, line: 1,
+			name:  "file over the default limit",
+			files: fstest.MapFS{"main.gdx": text(resource), "a.raw": sized(project.MaxFileSize + 1)},
+			code:  diag.FileTooLarge, line: 2,
+		},
+		{
+			name:   "file at the limit",
+			files:  fstest.MapFS{"main.gdx": text(resource), "a.raw": text(full)},
+			limits: small,
+		},
+		{
+			name:   "file over the limit",
+			files:  fstest.MapFS{"main.gdx": text(resource), "a.raw": text(full + "x")},
+			limits: small,
+			code:   diag.FileTooLarge, line: 2,
+		},
+		{
+			name:   "module over the limit",
+			files:  fstest.MapFS{"main.gdx": text("import \"./lib.gdx\" as lib\n\nlib\n"), "lib.gdx": text("message \"x\"\n#" + full)},
+			limits: small,
+			code:   diag.FileTooLarge, line: 1,
 		},
 		{
 			name: "project over the limit",
-			files: map[string]string{
-				"main.gdx": "resources:\n    a: text \"./a.raw\"\n    b: text \"./b.raw\"\n    c: text \"./c.raw\"\n    d: text \"./d.raw\"\n\noutput: len(resources.a)\n",
-				"a.raw":    full, "b.raw": full, "c.raw": full, "d.raw": full,
+			files: fstest.MapFS{
+				"main.gdx": text("resources:\n    a: text \"./a.raw\"\n    b: text \"./b.raw\"\n    c: text \"./c.raw\"\n\noutput: len(resources.a)\n"),
+				"a.raw":    text(full), "b.raw": text(full), "c.raw": text(full),
 			},
-			code: diag.FileTooLarge, line: 5,
+			limits: project.Limits{File: 200, Project: 350},
+			code:   diag.FileTooLarge, line: 4,
+		},
+		{
+			name:   "no limits",
+			files:  fstest.MapFS{"main.gdx": text(resource), "a.raw": text(full + "x")},
+			limits: project.NoLimits,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			files := fstest.MapFS{}
-			for name, text := range tt.files {
-				files[name] = &fstest.MapFile{Data: []byte(text)}
-			}
-			got := firstError(c, func() (*project.Scenario, error) { return project.Load(files, "main.gdx", nil) })
+			got := firstError(c, func() (*project.Scenario, error) { return project.Load(sizedFS{tt.files}, "main.gdx", nil, tt.limits) })
 			if tt.code == "" {
 				c.Assert(got, qt.IsNil)
 				return
@@ -85,8 +99,44 @@ func TestLoad_Size(t *testing.T) {
 	}
 }
 
+func text(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+
+// sized is a file whose size says that it has n bytes. The limits check the
+// size before they read a file, so its text can be short.
+func sized(n int64) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte("x"), Sys: n}
+}
+
+// sizedFS gives a file the size that its Sys holds.
+type sizedFS struct{ fstest.MapFS }
+
+func (f sizedFS) Open(name string) (fs.File, error) {
+	file, err := f.MapFS.Open(name)
+	if n, ok := f.MapFS[name].Sys.(int64); ok && err == nil {
+		return sizedFile{file, n}, nil
+	}
+	return file, err
+}
+
+type sizedFile struct {
+	fs.File
+	size int64
+}
+
+func (f sizedFile) Stat() (fs.FileInfo, error) {
+	info, err := f.File.Stat()
+	return sizedInfo{info, f.size}, err
+}
+
+type sizedInfo struct {
+	fs.FileInfo
+	size int64
+}
+
+func (i sizedInfo) Size() int64 { return i.size }
+
 func TestDir(t *testing.T) {
-	big := strings.Repeat("x", project.MaxFileSize-1)
+	big := strings.Repeat("x", 999)
 	tests := []struct {
 		name  string
 		files map[string]string // in the project
@@ -155,7 +205,7 @@ func TestDir(t *testing.T) {
 			got := firstError(c, func() (*project.Scenario, error) {
 				files, err := project.Dir(via)
 				c.Assert(err, qt.IsNil)
-				return project.Load(files, "main.gdx", nil)
+				return project.Load(files, "main.gdx", nil, project.Limits{File: 1000, Project: 2000})
 			})
 			if tt.code == "" {
 				c.Assert(got, qt.IsNil)

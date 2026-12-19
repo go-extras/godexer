@@ -176,6 +176,16 @@ retention "/opt/releases":
 
 The nearest directory above the scenario with a file `godexer.yaml` is the root of the project, and imports cannot leave it. Without such a file, the root is the directory of the scenario. `--project-root` names another one.
 
+A file of the project, such as a module or a resource `bytes "./dist/application"`, can have up to 256 MiB, and all files together up to 1 GiB. `--max-file-size 512MiB` and `--max-project-size 2GiB` change the limits for `run`, `validate`, `test` and `compile`, and so do the keys of `godexer.yaml`:
+
+```yaml
+limits:
+  file: 512MiB
+  project: 2GiB
+```
+
+The option wins over the file. [spec/command-line.md](spec/command-line.md) has the units of a size.
+
 `exec` runs a program without a shell. Its command can be a list or one line of text, which the checker splits into words. An inserted value is always one word, whatever it holds, and `|`, `;`, `>` and the other characters of a shell are errors outside single quotes. `sh` runs a script with a shell, for pipelines and redirections. Each inserted value reaches the shell as a variable and never becomes part of the script:
 
 ```gdx

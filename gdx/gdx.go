@@ -46,12 +46,44 @@ type Scenario struct {
 // project when its fs.FileInfo comes from the operating system and
 // os.SameFile says so; otherwise each name is a file of its own. files is
 // trusted: Load does not check where its symbolic links lead.
+//
+// Load uses the default limits of LoadOptions.
 func Load(files fs.FS, entry string) (*Scenario, error) {
-	s, err := project.Load(files, entry, nil)
+	return LoadWith(files, entry, LoadOptions{})
+}
+
+// LoadOptions are the settings of LoadWith.
+//
+// A file larger than MaxFileSize, or one that makes all files together
+// larger than MaxProjectSize, is the error GDX2107 at its path. A limit
+// that is zero takes its default: 256 MiB for one file and 1 GiB for all
+// files (spec/portability.md, section 18). The files of a Files value are
+// in memory already, so for them a limit that is zero means no limit.
+type LoadOptions struct {
+	MaxFileSize    int64 // in bytes
+	MaxProjectSize int64 // in bytes
+}
+
+// LoadWith is Load with settings.
+func LoadWith(files fs.FS, entry string, opts LoadOptions) (*Scenario, error) {
+	s, err := project.Load(files, entry, nil, opts.limits(files))
 	if err != nil {
 		return nil, err
 	}
 	return &Scenario{s: s}, nil
+}
+
+func (o LoadOptions) limits(files fs.FS) project.Limits {
+	l := project.Limits{File: o.MaxFileSize, Project: o.MaxProjectSize}
+	if _, inMemory := files.(Files); inMemory {
+		if l.File <= 0 {
+			l.File = project.NoLimits.File
+		}
+		if l.Project <= 0 {
+			l.Project = project.NoLimits.Project
+		}
+	}
+	return l
 }
 
 // Options are the settings of a run.

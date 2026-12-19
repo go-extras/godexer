@@ -216,3 +216,57 @@ func TestValidateCmd_GDX(t *testing.T) {
 		})
 	}
 }
+
+// TestValidateCmd_Limits checks the limits of size of a project
+// (spec/command-line.md, "The project"). The resource is a sparse file, so
+// that its size costs no disk.
+func TestValidateCmd_Limits(t *testing.T) {
+	tests := []struct {
+		name     string
+		manifest string // godexer.yaml, "" for none
+		flags    []string
+		code     int
+		err      string
+	}{
+		{name: "17 MiB with the defaults"},
+		{name: "option", flags: []string{"--max-file-size", "10MiB"}, code: 3, err: `(?s).*main.gdx:2:\d+: error\[GDX2107\].*`},
+		{name: "option in bytes", flags: []string{"--max-file-size=17825792"}},
+		{name: "project option", flags: []string{"--max-project-size", "17MiB"}, code: 3, err: `(?s).*error\[GDX2107\].*`},
+		{name: "godexer.yaml", manifest: "limits:\n  file: 10MiB\n", code: 3, err: `(?s).*main.gdx:2:\d+: error\[GDX2107\].*`},
+		{name: "option wins over godexer.yaml", manifest: "limits:\n  file: 10MiB\n", flags: []string{"--max-file-size", "1GiB"}},
+		{name: "lower option wins", manifest: "limits:\n  file: 1GiB\n", flags: []string{"--max-file-size", "10MiB"}, code: 3, err: `(?s).*error\[GDX2107\].*`},
+		{name: "bad option", flags: []string{"--max-file-size", "10MB"}, code: 2, err: `--max-file-size: "10MB" is not a size.*`},
+		{name: "zero option", flags: []string{"--max-project-size", "0"}, code: 2, err: `--max-project-size: the size "0" is zero`},
+		{name: "bad godexer.yaml", manifest: "limits:\n  file: big\n", code: 2, err: `.*godexer.yaml: limits.file: "big" is not a size.*`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			main := filepath.Join(dir, "main.gdx")
+			c.Assert(os.WriteFile(main, []byte("resources:\n    app: bytes \"./app\"\n\noutput: len(resources.app)\n"), 0o600), qt.IsNil)
+			app, err := os.Create(filepath.Join(dir, "app"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(app.Truncate(17<<20), qt.IsNil)
+			c.Assert(app.Close(), qt.IsNil)
+			if tt.manifest != "" {
+				c.Assert(os.WriteFile(filepath.Join(dir, "godexer.yaml"), []byte(tt.manifest), 0o600), qt.IsNil)
+			}
+			cmd := validatecmd.New(&shared.Context{}).Cmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs(append(tt.flags, main))
+			err = cmd.Execute()
+			if tt.code == 0 {
+				c.Assert(err, qt.IsNil)
+				c.Assert(out.String(), qt.Equals, "Scenario is valid.\n")
+				return
+			}
+			c.Assert(err, qt.ErrorMatches, tt.err)
+			exitErr, ok := errors.AsType[*shared.ExitError](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(exitErr.Code, qt.Equals, tt.code)
+		})
+	}
+}

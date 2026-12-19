@@ -34,7 +34,7 @@ func (c *Command) runGDX(cmd *cobra.Command, path string, argv []string, level i
 	if err := c.checkResume(); err != nil {
 		return err
 	}
-	s, err := shared.LoadGDX(path, c.projectRoot)
+	s, err := shared.LoadGDX(path, c.load)
 	if err != nil {
 		return err
 	}

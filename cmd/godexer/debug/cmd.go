@@ -57,6 +57,10 @@ type launchArgs struct {
 	// "godexer run".
 	Args        []string `json:"args"`
 	ProjectRoot string   `json:"projectRoot"`
+	// MaxFileSize and MaxProjectSize are the limits of size, as the
+	// options of "godexer run" give them.
+	MaxFileSize    string `json:"maxFileSize"`
+	MaxProjectSize string `json:"maxProjectSize"`
 	// Env has environment variables in which the secrets are looked up
 	// before those of the process. The processes of the scenario do not
 	// get them.
@@ -72,7 +76,9 @@ func Launch(ctx context.Context, raw json.RawMessage, output io.Writer) (*debugg
 	if !shared.IsGDX(args.Program) {
 		return nil, fmt.Errorf("the program %q is not a .gdx scenario", args.Program)
 	}
-	s, err := shared.LoadGDX(args.Program, args.ProjectRoot)
+	s, err := shared.LoadGDX(args.Program, shared.LoadOptions{
+		ProjectRoot: args.ProjectRoot, MaxFileSize: args.MaxFileSize, MaxProjectSize: args.MaxProjectSize,
+	})
 	if err != nil {
 		return nil, err
 	}

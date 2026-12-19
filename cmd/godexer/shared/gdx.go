@@ -40,11 +40,26 @@ func IsGDX(path string) bool {
 // projectFile marks the root of a project (spec/command-line.md).
 const projectFile = "godexer.yaml"
 
-// AddProjectRoot adds the flag that names the root of a project.
-func AddProjectRoot(f *pflag.FlagSet, dir *string) {
-	f.StringVar(dir, "project-root", "",
+// LoadOptions say how a .gdx scenario is loaded.
+type LoadOptions struct {
+	// ProjectRoot is the root of the project, or "" to find it.
+	ProjectRoot string
+	// MaxFileSize and MaxProjectSize are the limits of size as a person
+	// wrote them, such as 512MiB. "" takes the limit of godexer.yaml, or
+	// else the default.
+	MaxFileSize    string
+	MaxProjectSize string
+}
+
+// AddLoadFlags adds the flags that say how a .gdx scenario is loaded.
+func AddLoadFlags(f *pflag.FlagSet, o *LoadOptions) {
+	f.StringVar(&o.ProjectRoot, "project-root", "",
 		"Directory that a .gdx scenario can import files from (default: the nearest directory above the scenario with a "+
 			projectFile+", or else the directory of the scenario)")
+	f.StringVar(&o.MaxFileSize, "max-file-size", "",
+		"Largest file of a .gdx project, such as 512MiB (default: limits.file of "+projectFile+", or else 256MiB)")
+	f.StringVar(&o.MaxProjectSize, "max-project-size", "",
+		"Largest size of all files of a .gdx project together, such as 2GiB (default: limits.project of "+projectFile+", or else 1GiB)")
 }
 
 // Scenario is a checked .gdx scenario with the files that it uses.
@@ -55,11 +70,14 @@ type Scenario struct {
 	shown string // dir as the user wrote it
 }
 
-// LoadGDX reads and checks a .gdx scenario. root is the root of its project,
-// or "" to find it.
-func LoadGDX(path, root string) (*Scenario, error) {
+// LoadGDX reads and checks a .gdx scenario.
+func LoadGDX(path string, opts LoadOptions) (*Scenario, error) {
 	s := &Scenario{}
-	entry, err := s.locate(path, root)
+	entry, err := s.locate(path, opts.ProjectRoot)
+	if err != nil {
+		return nil, NewExitError(ExitArguments, err)
+	}
+	limits, err := s.limits(opts)
 	if err != nil {
 		return nil, NewExitError(ExitArguments, err)
 	}
@@ -67,7 +85,7 @@ func LoadGDX(path, root string) (*Scenario, error) {
 	if err != nil {
 		return nil, NewExitError(ExitArguments, err)
 	}
-	s.Scenario, err = project.Load(files, entry, s.show)
+	s.Scenario, err = project.Load(files, entry, s.show, limits)
 	if errors.Is(err, project.ErrRead) {
 		return nil, NewExitError(ExitArguments, err)
 	}
@@ -109,6 +127,41 @@ func findRoot(dir string) string {
 			return dir
 		}
 	}
+}
+
+// limits returns the limits of size: those of the options, else those of
+// godexer.yaml, else the defaults.
+func (s *Scenario) limits(opts LoadOptions) (project.Limits, error) {
+	var out project.Limits
+	data, err := os.ReadFile(filepath.Join(s.root, projectFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return out, err
+	default:
+		manifest, err := cmdline.ReadManifestLimits(data)
+		if err != nil {
+			return out, fmt.Errorf("%s: %w", filepath.Join(s.root, projectFile), err)
+		}
+		out = project.Limits{File: manifest.File, Project: manifest.Project}
+	}
+	for _, o := range []struct {
+		flag, text string
+		to         *int64
+	}{
+		{"--max-file-size", opts.MaxFileSize, &out.File},
+		{"--max-project-size", opts.MaxProjectSize, &out.Project},
+	} {
+		if o.text == "" {
+			continue
+		}
+		size, err := cmdline.ParseSize(o.text)
+		if err != nil {
+			return out, fmt.Errorf("%s: %w", o.flag, err)
+		}
+		*o.to = size
+	}
+	return out, nil
 }
 
 // show gives a path that starts where the path of the scenario on the
