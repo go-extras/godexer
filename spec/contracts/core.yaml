@@ -146,7 +146,7 @@ interfaces:
           reconciliation: false
 
       # A script for a shell (gdx.md, section 12.11). It is performed as
-      # "exec" (operations.md, section 3.6): a session type has no code for
+      # "exec" (operations.md, section 3.7): a session type has no code for
       # it. The variables of the script are added to "env".
       sh:
         primary: script

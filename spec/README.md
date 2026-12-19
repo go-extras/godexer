@@ -262,7 +262,7 @@ Rules:
 - An operation is answered by the first entry that was not used before and that has its machine, its operation and its arguments. An operation without such an entry fails the case. So does an entry that is not used.
 - `calls` lists every operation that started, also `message`, `sleep` and `fail`. An operation that was skipped is not listed.
 - A composed operation, such as `facts` or `package`, has one entry in `calls`. The calls of `host` that it makes are answered by entries of `world` and are not listed in `calls`.
-- An invocation of `sh` is an `exec` (operations.md, section 3.6). In `world` and in `calls` it is an entry of `exec`, with the `cmd` and the `env` of that section. A command line is the list of its words.
+- An invocation of `sh` is an `exec` (operations.md, section 3.7). In `world` and in `calls` it is an entry of `exec`, with the `cmd` and the `env` of that section. A command line is the list of its words.
 - The `duration` of a result is never part of a case.
 
 **Which stages an implementation must pass**

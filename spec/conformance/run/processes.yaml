@@ -1,4 +1,4 @@
-# Command lines and scripts (gdx.md, sections 12.10 and 12.11; operations.md, section 3.6).
+# Command lines and scripts (gdx.md, sections 12.10 and 12.11; operations.md, section 3.7).
 #
 # A command line reaches the machine as the list of its words. An invocation
 # of "sh" reaches it as an "exec" of the shell, with the variables of the

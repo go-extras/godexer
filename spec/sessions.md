@@ -194,7 +194,7 @@ The operations of `host` give the same results on every session type. operations
 - No terminal is given to the process. Its standard output and its standard error stay separate.
 - A program that is not found, that cannot be started, or whose working directory does not exist gives `GDX5102` or `GDX5103`, as on `local`. These cases are told apart from a program that ends with the exit code 126 or 127.
 - A value of `env` or of `stdin` that is not public never becomes part of a command line, on no machine. A session type that cannot guarantee this fails the operation with `GDX5002` before it starts.
-- `sh` is the `exec` of a shell (operations.md, section 3.6), and all these rules hold for it. The variables of a script are entries of `env`: a value that is not public reaches the shell as privately as every such entry.
+- `sh` is the `exec` of a shell (operations.md, section 3.7), and all these rules hold for it. The variables of a script are entries of `env`: a value that is not public reaches the shell as privately as every such entry.
 
 The shell of `sh` is a program of the machine of the session.
 

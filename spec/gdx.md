@@ -2445,7 +2445,7 @@ Three things follow.
 - The shell gets a value as the content of a variable. It never reads a value as a script, whatever the value holds: a `;`, a quote, `$(...)`.
 - The operation receives the variables in its argument `env`, after the entries that the invocation gives. A variable replaces an entry with the same name. The names `gdx_` with digits behind them belong to scripts.
 
-[operations.md](operations.md), section 3.6, defines the operation `sh` and its shell. `sh` has the arguments `env`, `stdin`, `workdir`, `readOnly` and `okCodes` of `exec`, and its result.
+[operations.md](operations.md), section 3.7, defines the operation `sh` and its shell. `sh` has the arguments `env`, `stdin`, `workdir`, `readOnly` and `okCodes` of `exec`, and its result.
 
 ### The reference
 

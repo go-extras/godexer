@@ -157,7 +157,7 @@ exec ["tar", "-xzf", archive, "-C", "/opt/app"]:
 
 The check looks at the path only. It does not look at what the file holds, and a process that failed half-way and left the file behind is skipped next time.
 
-## 3.6. sh
+## 3.7. sh
 
 `sh` runs a script with a shell and waits for it. Section 12.11 of gdx.md says how a script is written, and how the values that are inserted into it become variables.
 
