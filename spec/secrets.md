@@ -176,7 +176,8 @@ An engine never shows the value of an expression that is not public. In events, 
 | The arguments of an operation in an event | A value that is not public is redacted. A list or a block that is written in place is redacted part by part; the keys of a map stay |
 | The pieces of the output of a process | None are reported for a stream whose result field is sensitive |
 | The message of an error | It never contains the value of an expression that is not public. An evaluation error that would quote such a value quotes nothing |
-| A diff or a plan of a file | Sensitive content is not shown. Only the fact of a change is |
+| The diff of a file in a dry run | None is reported if the new content is not public, or if the operation has `sensitive: true`. Only the fact of a change is reported (operations.md, section 4.5) |
+| An unknown value in a dry run | It is redacted like a known one, if its expression is not public |
 | The output of the scenario | A sensitive output is given to a program as it is. A command-line tool does not accept one (section 4) |
 | The help of a tool | It names the secrets with their types and documentation comments. It shows no value and no length |
 

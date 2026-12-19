@@ -790,7 +790,7 @@ Conformance cases, plans and events hold GDX values in JSON or in YAML. The nota
 | Record | An object with the fields that are present |
 | A missing value on its own | `{"$missing": true}` |
 | A sensitive value | `{"$redacted": true}` |
-| A value that a plan does not know yet | `{"$unknown": true}` |
+| A value that is unknown in a dry run (dry-run.md, section 3) | `{"$unknown": true}` |
 
 Rules:
 

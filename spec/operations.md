@@ -2,7 +2,7 @@
 
 This document is normative. It belongs to [gdx.md](gdx.md), Version 2, Draft 3.
 
-It defines what the primitive operations do, what their results hold and how they fail: `message`, `sleep`, `fail`, and the operations of the interface `host`, which are `exec`, `readfile`, `writefile`, `fs.stat` and `fs.list`. [contracts/core.yaml](contracts/core.yaml) holds their contracts.
+It defines what the primitive operations do, what their results hold and how they fail: `message`, `sleep`, `fail`, and the operations of the interface `host`, which are `exec`, `readfile`, `writefile`, `fs.stat` and `fs.list`. It also defines the composed operations of the core library: `facts`, and the state operations `directory`, `package` and `service`. [contracts/core.yaml](contracts/core.yaml) holds their contracts.
 
 The rules for `host` describe the session type `local` on a POSIX system. Another session type gives the same results for the same state of its machine. Where a rule names the engine, such as its working directory or its environment, another session type names its own.
 
@@ -197,6 +197,45 @@ A symbolic link at the end of the path is not followed: the output describes the
 
 `changed` is `false`.
 
+## 4.5. writefile in a dry run
+
+In a dry run ([dry-run.md](dry-run.md)) `writefile` reads and compares. It writes nothing. It makes these calls of `host` and no others:
+
+1. `fs.stat` of the path.
+2. `readfile` of the path, if the first call found a file or a link. `readfile` follows a link.
+
+| What the calls find | Result |
+|---|---|
+| Nothing has the path; or the path is a link to nothing, so that `readfile` fails with `GDX5201` | A run creates the file. `changed` is `true` |
+| A directory, or an entry of another kind | The failure `GDX5203`, as in a run |
+| A file with other content | `changed` is `true` |
+| A file that is not text, so that `readfile` fails with `GDX5205` | `changed` is `true` |
+| A file with this content. `permissions` is not given, or the file has these permissions | `changed` is `false` |
+| A file with this content and with other permissions than `permissions` | `changed` is `true` |
+| A link to a file with this content, and `permissions` is given | `changed` is unknown: `fs.stat` describes the link, not the file behind it |
+| `fs.stat` fails, or `readfile` fails in another way | That failure, as in a run |
+
+- Where the table gives `changed`, the operation is a success with one try. It is planned unless `changed` is `false` (dry-run.md, section 4).
+- The comparison does not look at the directory of the path, at the owner, or at the right to write. A run can still fail there. A directory that is missing is no failure in a dry run, because a step that was left out may create it.
+- If an argument is unknown, the operation is left out and makes no call (dry-run.md, section 5.1).
+
+**The diff.** The event of the end of the operation has the field `diff` when the content changes and both sides can be shown.
+
+| Field of `diff` | Value |
+|---|---|
+| `before` | The content of the file; null if a run creates the file |
+| `after` | The new content |
+
+There is no diff in these cases:
+
+- Only the permissions change.
+- The old content is not text.
+- The value of `content` is not public, or the operation has `sensitive: true`. The event then says only that the file changes ([secrets.md](secrets.md), section 7).
+
+An engine cannot know whether the old content of a file is a secret. An author who knows it marks the operation with `sensitive: true`.
+
+A tool shows a diff to a person as it likes, for example in the unified format. The two texts are normative, the form of the difference is not.
+
 ---
 
 # 5. message, sleep and fail
@@ -244,6 +283,7 @@ An operation whose own work succeeded still fails if its `output` cannot be eval
 | `GDX5004` | Canceled | The run was canceled while the operation ran | `unknown` |
 | `GDX5005` | ConditionFailed | `failedWhen` was true after the operation did its work (execution.md, section 3.3) | `completed` |
 | `GDX5006` | OperationFailed | The machine failed in a way that has no code of its own | `unknown`, unless the machine knows that nothing started |
+| `GDX5007` | UnsupportedSystem | A state operation has no tool for the operating system of the machine (section 9.2) | `completed` |
 | `GDX5101` | UnacceptedExitCode | A process ended with a code that is not in `okCodes` | `completed` |
 | `GDX5102` | ProgramNotFound | No program has the name or the path of `cmd` | `notStarted` |
 | `GDX5103` | StartFailed | The program or its working directory cannot be used | `notStarted` |
@@ -300,3 +340,217 @@ The values of the file follow os-release(5): a line is `KEY=value`, a line that 
 | `uname` fails, or ends with a code other than 0 | That of the failure of `exec`; `GDX5101` for the code |
 | The output of `uname` does not have four fields | `GDX5006` |
 | `readfile` fails other than with `GDX5201` | That of the failure |
+
+---
+
+# 9. State operations
+
+`directory`, `package` and `service` make a machine have a state: a directory exists, packages are installed, a service runs. They are composed operations (gdx.md, sections 30.10 and 31.3). Each works through calls of `host`, on the machine of its session or on the machine that runs the engine.
+
+## 9.1. Rules for all of them
+
+**Calls.** The section of an operation lists its calls of `host`, with their arguments and their order. The operation makes these calls and no others. An engine can implement it as a GDX module or in its own language; the calls are the same.
+
+- An `exec` call has the `cmd` that the section gives, and an `env` only where the section gives one. It has no `stdin` and no `workdir`.
+- A call is a probe if it only reads: `readfile`, `fs.stat`, and an `exec` that the section calls a probe. Every other call is a change.
+- The operation is one operation in the events of a run. Its calls are not operations of their own: they have no events, and the `calls` of a conformance case do not list them. This holds for `facts` too.
+
+**Probe, compare, change.** The operation looks at the machine first and changes only what differs. On a machine that already has the wanted state it makes its probes and nothing else.
+
+Performed again on a machine that nothing else has changed, a state operation therefore changes nothing and reports `changed: false`. The states `restarted` and `reloaded` of `service` are the exception: they are actions, and they act every time.
+
+**changed.**
+
+| The operation | `changed` |
+|---|---|
+| Made no change | `false` |
+| Made at least one change, and no call failed | `true` |
+| Failed after a change that succeeded | `true` |
+| Failed in a change that started, and no change succeeded before | Null |
+| Failed in another way | `false` |
+
+**Failures.**
+
+- A call that fails fails the operation with the failure of the call. Its position is the operation. No further call is made, and the result has no output.
+- An `exec` call that ends with an exit code that the section does not accept is the failure `GDX5101`. A change accepts the code 0 only.
+- The outcome follows the rule for a module (gdx.md, section 13.14) over the calls: `notStarted` if no call has another outcome, `unknown` if the call that failed has it, `completed` otherwise.
+
+**Arguments.** A name of a package or of a service is not empty and does not start with `-` (`GDX4005`, at the value of the argument). A tool would read such a name as an option.
+
+**Policies.** The policies hold for the operation as a whole, and a new try starts with the first call. A deadline or a cancellation ends the call that is running (section 3.5). All three operations have the capability `reconciliation`: to perform them again after an unknown outcome is safe.
+
+**Privileges.** The calls run as the user of the session. An operation that changes the system needs a session with the rights for that, for example a `sudo` session.
+
+**In a dry run** ([dry-run.md](dry-run.md)) the operation makes its probes and leaves out its changes. No probe of these operations depends on a change of the same operation.
+
+| Field | Value |
+|---|---|
+| `status` | `"success"`, with one try |
+| `changed` | `true` if a change was left out; `false` otherwise |
+| `output` | What a run does: the value that a run publishes after it made the changes that were left out |
+
+The operation is planned if a change was left out, and performed otherwise (dry-run.md, section 4). A probe that fails is a failure of the operation; dry-run.md, section 6, says when it fails the dry run.
+
+## 9.2. The system of a machine
+
+`package` and `service` choose their tool by the operating system of the machine, unless the argument `manager` names the tool.
+
+Without `manager`, the first call of the operation is `readfile "/etc/os-release"`. The operation takes `os.id`, `os.like` and `os.version` from the file by the rules of section 8. It does not call `uname`.
+
+The identifiers of the system are `os.id` and then the elements of `os.like`, in their order. The first identifier that the table has gives the family.
+
+| Identifier | Family |
+|---|---|
+| `debian`, `ubuntu` | `debian` |
+| `rhel`, `centos`, `fedora` | `redhat` |
+| `suse`, `opensuse` | `suse` |
+| `alpine` | `alpine` |
+
+| Family | Tool for packages | Tool for services |
+|---|---|---|
+| `debian` | `apt` | `systemd` |
+| `redhat` | `yum` if the major version is below 8, `dnf` otherwise | `systemd` |
+| `suse` | `zypper` | `systemd` |
+| `alpine` | `apk` | `openrc` |
+
+The major version is the number that the decimal digits at the start of `os.version` form. A version that does not start with a digit gives `dnf`.
+
+| Situation | Failure |
+|---|---|
+| The file does not exist (`GDX5201`), or no identifier is in the table | `GDX5007` |
+| `readfile` fails in another way | That failure |
+
+With `manager`, the operation does not read the file, and the tool is used whatever the system is.
+
+Nothing is remembered between operations. Every operation without `manager` reads the file.
+
+## 9.3. directory
+
+`directory` makes a directory exist.
+
+| Argument | Type | Without it | Meaning |
+|---|---|---|---|
+| `path` | `string` | Required. The primary argument | The path of the directory |
+| `permissions` | `int` | See below | The permission bits, from 0 to `0o777` (`GDX4005`) |
+
+It has no output.
+
+The calls, in this order:
+
+1. `fs.stat` of the path.
+2. If nothing has the path: `exec ["mkdir", "-p", "-m", mode, "--", path]`. `mode` is `permissions`, or `0o755` without it, written as four octal digits: `0755`.
+3. If the path is a directory, `permissions` is given, and the lowest nine permission bits of the directory differ from it: `exec ["chmod", mode, "--", path]`.
+
+- Directories on the way that do not exist are created too. They get the permissions that `mkdir -p` gives them on the machine.
+- Without `permissions`, a directory that exists keeps its permissions.
+- The bits above `0o777` of a directory are not compared and not set.
+- If the path is a file, a link or another kind of entry, the operation fails with `GDX5203`. A link is not followed, also if it points to a directory.
+
+## 9.4. package
+
+`package` installs or removes packages with the package manager of the system.
+
+| Argument | Type | Without it | Meaning |
+|---|---|---|---|
+| `names` | `list[string]` | Required. The primary argument | The names of the packages; at least one |
+| `state` | `string` | `"present"` | `"present"`: the packages are installed. `"absent"`: they are not |
+| `refresh` | `bool` | `false` | Refresh the index of the package manager before an installation |
+| `manager` | `string` | Chosen by section 9.2 | `"apt"`, `"dnf"`, `"yum"`, `"zypper"` or `"apk"` |
+
+The output is a `PackageChanges` record.
+
+| Field | Type | Value |
+|---|---|---|
+| `installed` | `list[string]` | The names that the operation installed, in the order of `names` |
+| `removed` | `list[string]` | The names that the operation removed, in the order of `names` |
+
+A name is the name of a package as the package manager knows it, without a version. A name that stands twice in `names` counts once, at its first place.
+
+The calls, in this order:
+
+1. `readfile "/etc/os-release"`, if `manager` is not given (section 9.2).
+2. One probe for each name, in the order of `names`.
+3. For `"present"`: the names that are not installed are installed with one call. If `refresh` is true, the refresh call comes before it. If every name is installed, there is no further call, also no refresh.
+4. For `"absent"`: the names that are installed are removed with one call. `refresh` plays no part.
+
+A probe is an `exec` call that accepts the exit codes 0 and 1.
+
+| Tool | `cmd` of the probe | The package is installed if |
+|---|---|---|
+| `apt` | `dpkg-query` `--show` `--showformat=${db:Status-Status}\n` *name* | The exit code is 0 and a line of the standard output is `installed` |
+| `dnf`, `yum`, `zypper` | `rpm` `--query` `--quiet` `--whatprovides` *name* | The exit code is 0 |
+| `apk` | `apk` `info` `--installed` *name* | The exit code is 0 |
+
+In the format of `dpkg-query`, `\n` stands for two characters, a backslash and the letter `n`. It is not a line feed.
+
+| Tool | Refresh | Install | Remove |
+|---|---|---|---|
+| `apt` | `apt-get` `update` | `apt-get` `install` `--yes` `-o` `Dpkg::Options::=--force-confdef` `-o` `Dpkg::Options::=--force-confold` *names* | `apt-get` `remove` `--yes` *names* |
+| `dnf` | `dnf` `makecache` | `dnf` `install` `--assumeyes` *names* | `dnf` `remove` `--assumeyes` *names* |
+| `yum` | `yum` `makecache` | `yum` `install` `--assumeyes` *names* | `yum` `remove` `--assumeyes` *names* |
+| `zypper` | `zypper` `--non-interactive` `refresh` | `zypper` `--non-interactive` `install` *names* | `zypper` `--non-interactive` `remove` *names* |
+| `apk` | `apk` `update` | `apk` `add` *names* | `apk` `del` *names* |
+
+- Every word of a cell is one element of `cmd`. *names* stands for the names that differ from the wanted state, in the order of `names`, each as one element.
+- The three calls of `apt-get` have the `env` entry `DEBIAN_FRONTEND` with the value `noninteractive`. No other call has an `env`.
+- With these options `apt-get` keeps a configuration file that exists on the machine when a package brings its own.
+- The refresh call is a change, but it does not count for `changed` (section 9.1): only an installation or a removal does.
+
+The operation trusts the exit code of the package manager. It does not probe again after a change.
+
+## 9.5. service
+
+`service` starts or stops a service, and says whether the service starts when the machine starts.
+
+| Argument | Type | Without it | Meaning |
+|---|---|---|---|
+| `name` | `string` | Required. The primary argument | The name of the service, as its manager knows it |
+| `state` | `string` | The service is left as it is | `"started"`, `"stopped"`, `"restarted"` or `"reloaded"` |
+| `enabled` | `bool` | The setting is left as it is | Whether the service starts when the machine starts |
+| `manager` | `string` | Chosen by section 9.2 | `"systemd"` or `"openrc"` |
+
+- At least one of `state` and `enabled` is given. Otherwise the operation fails with `GDX4005` before it starts, at the operation. This is tested when the operation is about to start; the checker does not report it.
+- A name contains no `/` (`GDX4005`), in addition to the rule of section 9.1.
+
+The output is a `ServiceChanges` record.
+
+| Field | Type | Value |
+|---|---|---|
+| `actions` | `list[string]` | What the operation did, in its order: `"enable"`, `"disable"`, `"start"`, `"stop"`, `"restart"`, `"reload"` |
+
+The calls, in this order:
+
+1. `readfile "/etc/os-release"`, if `manager` is not given (section 9.2).
+2. If `enabled` is given: the probe "enabled". If its answer differs from `enabled`: the change `enable` or `disable`.
+3. If `state` is given, by this table.
+
+| `state` | Calls |
+|---|---|
+| `"started"` | The probe "active". If the service is not active: `start` |
+| `"stopped"` | The probe "active". If the service is active: `stop` |
+| `"restarted"` | `restart`, without a probe |
+| `"reloaded"` | The probe "active". If the service is active: `reload`. Otherwise: `start` |
+
+| | `systemd` | `openrc` |
+|---|---|---|
+| Probe "active" | `systemctl` `is-active` `--quiet` *name* | `rc-service` *name* `status` |
+| Probe "enabled" | `systemctl` `is-enabled` `--quiet` *name* | `fs.stat` of the path `/etc/runlevels/default/` followed by *name* |
+| `enable` | `systemctl` `enable` *name* | `rc-update` `add` *name* `default` |
+| `disable` | `systemctl` `disable` *name* | `rc-update` `del` *name* `default` |
+| `start`, `stop`, `restart`, `reload` | `systemctl` *action* *name* | `rc-service` *name* *action* |
+
+- A probe that is an `exec` call accepts every exit code. The answer is yes if the code is 0, and no otherwise. A service that the machine does not know is therefore neither active nor enabled, and the change that follows fails in a run.
+- The probe of `openrc` for "enabled" answers yes if the output of `fs.stat` is not null.
+- `systemd` counts a unit as enabled if `is-enabled` ends with 0. That includes a unit that cannot be enabled or disabled, such as a static one.
+
+`restarted` and `reloaded` are for handlers: they act every time, and `changed` is `true` whenever they succeed.
+
+## 9.6. Left out
+
+- A version of a package, and the state "newest version".
+- Repositories and their keys, and the removal of configuration files.
+- Other package managers and service managers.
+- The owner and the group of a directory, the removal of a directory, and permissions of everything below it.
+- Users, groups and scheduled jobs.
+- Reloading the configuration of the service manager itself, masked units, and units of a user.
+- A check after a change that the machine has the wanted state.

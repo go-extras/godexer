@@ -61,6 +61,8 @@ A session that no operation uses is never opened.
 
 If the session cannot be opened, the operation that needed it fails (section 6). The session stays closed, and the next operation that needs it tries again.
 
+In a dry run, an operation that is left out does not need its session ([dry-run.md](dry-run.md), section 8).
+
 ## 2.3. Use
 
 An open session stays open and is used by every operation that names it, also inside the modules that borrow it.
@@ -221,6 +223,14 @@ The file operations need no SFTP subsystem. `stat` can be that of GNU or of BSD.
 An implementation can support more machines, for example one without `sh`. The results stay those of operations.md.
 
 `facts` is a composed operation. It works through `exec` and `readfile` and needs nothing more than `uname` and the file `/etc/os-release`.
+
+The state operations are composed operations too (operations.md, section 9). They work through `exec`, `readfile` and `fs.stat`, and each needs the tools of its task on the machine:
+
+| Operation | The machine has |
+|---|---|
+| `directory` | `mkdir` and `chmod` |
+| `package` | The package manager of the system, and `dpkg-query` or `rpm` to ask what is installed |
+| `service` | `systemctl`; or `rc-service` and `rc-update` |
 
 ---
 
