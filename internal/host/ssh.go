@@ -214,9 +214,11 @@ func (m *remote) watch(every time.Duration) {
 }
 
 // channel opens a channel for one command. Servers have a limit for their
-// number, so if one is refused it waits for another one to end.
+// number, so if one is refused it waits for another one to end. The server
+// can count a channel a little longer than the client, so a refusal without
+// other channels is tried again a few times.
 func (m *remote) channel() (*ssh.Session, error) {
-	for {
+	for try := 1; ; try++ {
 		m.mu.Lock()
 		freed := m.freed
 		m.mu.Unlock()
@@ -229,11 +231,16 @@ func (m *remote) channel() (*ssh.Session, error) {
 		}
 		others := m.count > 0
 		m.mu.Unlock()
-		if _, refused := errors.AsType[*ssh.OpenChannelError](err); !refused || !others {
+		if _, refused := errors.AsType[*ssh.OpenChannelError](err); !refused || !others && try > 5 {
 			return nil, err
+		}
+		var later <-chan time.Time
+		if !others {
+			later = time.After(time.Duration(try) * 50 * time.Millisecond)
 		}
 		select {
 		case <-freed:
+		case <-later:
 		case <-m.gone:
 			return nil, errNotSent
 		}

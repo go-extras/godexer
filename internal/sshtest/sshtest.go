@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -36,13 +37,14 @@ type Server struct {
 	conns  []net.Conn
 	logins int
 	open   int
+	frozen chan struct{} // closed when the server reads again; nil if it reads
 }
 
 // Options says what a server accepts.
 type Options struct {
-	Password string // "" for no password
-	Key      string // an accepted key, as a line of authorized_keys
-	Dir      string // the home directory of the user
+	Password string   // "" for no password
+	Keys     []string // the accepted keys, as lines of authorized_keys
+	Dir      string   // the home directory of the user
 	// MaxSessions is the number of commands that one connection can run at
 	// the same time, or 0 for any.
 	MaxSessions int
@@ -61,9 +63,9 @@ func Start(t testing.TB, o Options) *Server {
 			return nil, nil
 		}
 	}
-	if o.Key != "" {
+	if o.Keys != nil {
 		s.config.PublicKeyCallback = func(_ ssh.ConnMetadata, got ssh.PublicKey) (*ssh.Permissions, error) {
-			if string(ssh.MarshalAuthorizedKey(got)) != o.Key {
+			if !slices.Contains(o.Keys, string(ssh.MarshalAuthorizedKey(got))) {
 				return nil, errRefused
 			}
 			return nil, nil
@@ -94,8 +96,9 @@ func Start(t testing.TB, o Options) *Server {
 
 var errRefused = errors.New("not accepted")
 
-// NewKey returns a key and its text.
-func NewKey(t testing.TB) (signer ssh.Signer, text string) {
+// NewKey returns a key and its text in the format of OpenSSH, locked with
+// the passphrase if there is one.
+func NewKey(t testing.TB, passphrase ...string) (signer ssh.Signer, text string) {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -105,6 +108,9 @@ func NewKey(t testing.TB) (signer ssh.Signer, text string) {
 		t.Fatal(err)
 	}
 	block, err := ssh.MarshalPrivateKey(key, "")
+	if len(passphrase) > 0 {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(key, "", []byte(passphrase[0]))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +124,32 @@ func (s *Server) Logins() int {
 	return s.logins
 }
 
+// Freeze stops reading from the connections that are open, as a machine that
+// has vanished from the network. Close ends it.
+func (s *Server) Freeze() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.frozen == nil {
+		s.frozen = make(chan struct{})
+	}
+}
+
+// gate is a connection that the server can stop reading from.
+type gate struct {
+	net.Conn
+	server *Server
+}
+
+func (g gate) Read(b []byte) (int, error) {
+	g.server.mu.Lock()
+	frozen := g.server.frozen
+	g.server.mu.Unlock()
+	if frozen != nil {
+		<-frozen
+	}
+	return g.Conn.Read(b)
+}
+
 // Cut ends all connections without a word.
 func (s *Server) Cut() {
 	s.mu.Lock()
@@ -126,6 +158,10 @@ func (s *Server) Cut() {
 		_ = c.Close()
 	}
 	s.conns = nil
+	if s.frozen != nil {
+		close(s.frozen)
+		s.frozen = nil
+	}
 }
 
 func (s *Server) serve() {
@@ -137,7 +173,7 @@ func (s *Server) serve() {
 		s.mu.Lock()
 		s.conns = append(s.conns, conn)
 		s.mu.Unlock()
-		go s.connection(conn)
+		go s.connection(gate{conn, s})
 	}
 }
 
