@@ -15,7 +15,7 @@ import (
 
 // notImplemented lists the operations that have a contract and that the
 // engine does not have yet.
-var notImplemented = []string{"facts", "password"}
+var notImplemented = []string{"password"}
 
 // operation is an operation or a module invocation whose name is declared.
 type operation struct {

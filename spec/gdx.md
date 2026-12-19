@@ -5797,6 +5797,8 @@ The operations fall into two layers.
 | Primitive | `message`, `sleep`, `fail`, `password`, the operations of `host`, and every session type | An engine or the runtime library of a compilation target, in its own language |
 | Composed | `facts`, and the operations for packages, services, users and similar state | GDX modules on top of `host` (section 30.10) |
 
+An engine can implement a composed operation in its own language, if it makes the same calls of `host` and gives the same result.
+
 The primitive layer is small on purpose. It is all that a new engine or a new compilation target has to write. Its profile (section 30.14) lists the session types that it has; `local` is always among them.
 
 A composed operation is compiled or interpreted like any module. An engine can replace it with native code if the contract and the observable behavior stay the same.

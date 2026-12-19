@@ -119,6 +119,7 @@ var operations = map[string]func(context.Context, *call) error{
 	"writefile": writeFile,
 	"fs.stat":   stat,
 	"fs.list":   list,
+	"facts":     facts,
 }
 
 // Supports reports whether the engine has an implementation of an operation.

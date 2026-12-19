@@ -47,7 +47,7 @@ types:
       permissions:
         type: int
 
-  # Proposed. The fields of /etc/os-release. On a system without this file,
+  # The fields of /etc/os-release (operations.md, section 8). On a system without this file,
   # "id" is the name of the kernel in lower case, "like" is empty and
   # "version" is the release of the kernel.
   OsRelease:
@@ -62,7 +62,7 @@ types:
         type: string        # VERSION_CODENAME
         optional: true
 
-  # Proposed.
+  # What "facts" returns (operations.md, section 8).
   HostFacts:
     fields:
       os:

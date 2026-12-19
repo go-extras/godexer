@@ -271,3 +271,32 @@ values:
 ```
 
 A timeout and a cancellation leave the outcome unknown, because the engine cannot say how far the operation got.
+
+---
+
+# 8. facts
+
+`facts` describes the machine of its session, or the machine that runs the engine. It has no arguments and changes nothing: `changed` is `false`. Its output has the type `HostFacts` ([contracts/core.yaml](contracts/core.yaml)).
+
+It is a composed operation (gdx.md, section 30.10). It makes two calls of `host`, in this order:
+
+1. `exec ["uname", "-s", "-n", "-r", "-m"]`. The output is four fields separated by white space: the name of the kernel, the name of the node, the release of the kernel and the type of the machine.
+2. `readfile "/etc/os-release"`. A file that does not exist (`GDX5201`) is no failure.
+
+| Field | Value |
+|---|---|
+| `kernel` | The name of the kernel, for example `Linux` |
+| `hostname` | The name of the node |
+| `machine` | The type of the machine, for example `x86_64` |
+| `os.id` | `ID` of the file; `linux` if the file has no `ID`. Without the file, the name of the kernel in lower case |
+| `os.like` | `ID_LIKE` of the file, split at white space; an empty list without it |
+| `os.version` | `VERSION_ID` of the file, or `""`. Without the file, the release of the kernel |
+| `os.codename` | `VERSION_CODENAME` of the file; missing without it |
+
+The values of the file follow os-release(5): a line is `KEY=value`, a line that starts with `#` is a comment, and quotes around a value are removed. Inside double quotes a backslash before `"`, `\`, `$` or `` ` `` escapes it.
+
+| Failure | Code |
+|---|---|
+| `uname` fails, or ends with a code other than 0 | That of the failure of `exec`; `GDX5101` for the code |
+| The output of `uname` does not have four fields | `GDX5006` |
+| `readfile` fails other than with `GDX5201` | That of the failure |
