@@ -329,3 +329,9 @@ cases:
 
       message render(line, token)
     error: {code: GDX2401, at: "8:9"}
+  - name: unknown type of a session
+    source: |
+      sessions:
+          box: ftp
+              host: "a"
+    error: {code: GDX2005, at: "2:10"}
