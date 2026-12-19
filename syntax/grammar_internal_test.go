@@ -85,7 +85,7 @@ func loadGrammar(t testing.TB) map[string]*rule {
 
 	rules := make(map[string]*rule)
 	for _, text := range fences(section(t, spec, "# 33. Complete native grammar"), "ebnf") {
-		for _, def := range strings.Split(text, "\n\n") {
+		for def := range strings.SplitSeq(text, "\n\n") {
 			name, body, ok := strings.Cut(def, "\n    = ")
 			if !ok {
 				t.Fatalf("not a rule: %q", def)

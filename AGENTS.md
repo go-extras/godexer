@@ -1,9 +1,8 @@
 # AGENTS.md
 
 godexer runs declarative scenarios. Version 1 reads YAML and JSON; version 2 is
-the GDX language, which is specified in `spec/` or, until that directory
-exists, in `docs/design/`. These are the rules for every change, for people and
-for coding agents.
+the GDX language, which is specified in [spec/](spec). These are the rules for
+every change, for people and for coding agents.
 
 ## Where work happens
 
