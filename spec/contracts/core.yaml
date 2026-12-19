@@ -127,6 +127,12 @@ interfaces:
             type: list[int]
             default: [0]
 
+          creates:              # the step is skipped if this path exists
+            type: string
+
+          removes:              # the step is skipped if this path does not exist
+            type: string
+
         result:
           stdout:
             type: string
@@ -179,12 +185,6 @@ interfaces:
           okCodes:
             type: list[int]
             default: [0]
-
-          creates:              # the step is skipped if this path exists
-            type: string
-
-          removes:              # the step is skipped if this path does not exist
-            type: string
 
         result:
           stdout:
