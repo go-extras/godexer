@@ -70,7 +70,7 @@ type Related struct {
 type Diagnostic struct {
 	Severity    Severity
 	Span        Span
-	Code        string // stable identifier, for example "undefined-name"
+	Code        string // one of the constants in this package
 	Message     string
 	Suggestions []Suggestion
 	Related     []Related
@@ -125,14 +125,18 @@ func (ds List) Err() error {
 	return nil
 }
 
-// Sort orders the diagnostics by file and position.
+// Sort orders the diagnostics by file, position and code (portability.md,
+// section 17).
 func (ds List) Sort() {
 	sort.SliceStable(ds, func(i, j int) bool {
 		a, b := ds[i].Span, ds[j].Span
 		if a.File != b.File {
 			return a.File < b.File
 		}
-		return a.Start.Offset < b.Start.Offset
+		if a.Start.Offset != b.Start.Offset {
+			return a.Start.Offset < b.Start.Offset
+		}
+		return ds[i].Code < ds[j].Code
 	})
 }
 

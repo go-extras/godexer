@@ -60,11 +60,11 @@ type block struct {
 func (t *token) isWord(s string) bool { return t.kind == tWord && t.text == s }
 func (t *token) isOp(s string) bool   { return t.kind == tOp && t.text == s }
 
-// reserved words cannot name a value. They can be field names.
+// reserved words cannot name a value or a command. They can be field names.
 var reserved = map[string]bool{
-	"true": true, "false": true, "null": true,
-	"and": true, "or": true, "not": true, "in": true, "is": true,
-	"if": true, "else": true, "as": true,
+	"true": true, "false": true, "null": true, "missing": true, "present": true,
+	"and": true, "or": true, "not": true, "in": true, "is": true, "has": true,
+	"if": true, "else": true, "as": true, "match": true,
 }
 
 func (t *token) describe() string {

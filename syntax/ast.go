@@ -1,5 +1,5 @@
 // Package syntax parses and formats scenarios written in GDX, the language
-// specified in docs/design/gdx-spec.md. It checks structure only: names,
+// specified in spec/gdx.md. It checks structure only: names,
 // types and schemas are the job of the checker.
 package syntax
 
@@ -18,11 +18,12 @@ type Node interface{ Position() Range }
 
 // File is a module: definitions, an executable scenario, or both.
 type File struct {
-	Name    string
-	Imports []*Import
-	Decls   []Decl
-	Steps   []Step
-	Output  *Output // nil if the scenario publishes nothing
+	Name       string
+	Imports    []*Import
+	Extensions []*Extension
+	Decls      []Decl
+	Steps      []Step
+	Output     *Output // nil if the scenario publishes nothing
 }
 
 type (
@@ -38,15 +39,15 @@ type (
 		Parts []string
 	}
 
-	// Ref names a scenario by path or by imported name.
-	Ref struct {
-		Range
-		Path *String // nil if Name is set
-		Name *QName
-	}
-
 	// Import is import "path" as name.
 	Import struct {
+		Range
+		Path *String
+		Name *Ident
+	}
+
+	// Extension is extension "name" as namespace.
+	Extension struct {
 		Range
 		Path *String
 		Name *Ident
@@ -64,6 +65,7 @@ type (
 	Param struct {
 		Range
 		Doc     string
+		Primary bool
 		Name    *Ident
 		Type    *Type
 		Default Expr // nil if the parameter is required
@@ -107,12 +109,6 @@ type (
 		Optional bool
 		Type     *Type
 		Default  Expr
-	}
-
-	// Values declares computed values.
-	Values struct {
-		Range
-		Fields []*Field
 	}
 
 	// Resources declares static files.
@@ -216,7 +212,6 @@ func (*Param) decl()     {}
 func (*Params) decl()    {}
 func (*Need) decl()      {}
 func (*TypeDecl) decl()  {}
-func (*Values) decl()    {}
 func (*Resources) decl() {}
 func (*Sessions) decl()  {}
 func (*Defaults) decl()  {}
@@ -233,61 +228,74 @@ type Type struct {
 	Nullable bool
 }
 
-// Step is an operation: *Command, *Group, *Include or *Slot.
+// Step is an item of a sequence: an operation (*Invoke, *Group, *Slot or
+// *MatchStep), or *Values.
 type Step interface {
 	Node
 	step()
 }
 
+// InvokeForm is the way an invocation is written.
+type InvokeForm uint8
+
+// The forms of an invocation.
+const (
+	Direct    InvokeForm = iota // name argument
+	Include                     // include target, and fill ... with target
+	EmbedFill                   // embed target, which fills slots
+)
+
 type (
+	// Values declares computed values.
+	Values struct {
+		Range
+		Fields []*Field
+	}
+
 	// Common holds the properties that several kinds of steps share. The
 	// parser accepts each of them only where the grammar allows it.
 	Common struct {
-		As        *Ident
-		When      Expr
-		Uses      []*Use
-		Policy    []*Field
-		Notify    []*Ident
-		OnFailure []Step
-		Always    []Step
-		Args      []*Field // the explicit args block
-		Fields    []*Field // all other properties
-		Output    *Output
+		As          *Ident
+		Each        *Each
+		Concurrency Expr
+		MaxFailures Expr
+		When        Expr
+		Description Expr // text for the progress display; nil if absent
+		Sensitive   Expr // true, false or a list of result fields
+		Uses        []*Use
+		Policy      []*Field
+		Notify      []*Ident
+		Using       []*Field
+		OnFailure   []Step
+		Always      []Step
+		Args        []*Field // the explicit args block
+		Fields      []*Field // all other properties
+		Output      *Output
 	}
 
-	// Command performs a registered operation.
-	Command struct {
+	// Invoke performs a registered operation or runs a scenario. Which of
+	// the two a direct invocation is depends on what Name refers to.
+	Invoke struct {
 		Range
 		Common
-		Name    *QName
-		Primary Expr // nil if absent
+		Form    InvokeForm
+		Name    *QName  // nil if Path is set
+		Path    *String // Include and EmbedFill only
+		Primary Expr    // Direct only; nil if absent
+		Forward *Forward
+		Fills   []*Fill
 	}
 
 	// Group is a list of steps with its own scope.
 	Group struct {
 		Range
 		Common
-		Name        *String
-		Each        *Each
-		Concurrency Expr
-		MaxFailures Expr
-		Defaults    []*Defaults
-		Values      []*Values
-		Sessions    []*Sessions
-		Handlers    []*Handler
-		Steps       []Step
-	}
-
-	// Include invokes another scenario. Embed is true for "embed", which
-	// also fills slots.
-	Include struct {
-		Range
-		Common
-		Embed   bool
-		Target  *Ref
-		Forward *Forward
-		Using   []*Field
-		Fills   []*Fill
+		Name     *String
+		Defaults []*Defaults
+		Values   []*Values
+		Sessions []*Sessions
+		Handlers []*Handler
+		Steps    []Step
 	}
 
 	// Forward passes the fields of a record as arguments.
@@ -306,7 +314,7 @@ type (
 		Steps []Step
 		// Output is the output of Steps.
 		Output *Output
-		With   *Include // nil for the form with steps
+		With   *Invoke // nil for the form with steps
 	}
 
 	// Slot is an extension point.
@@ -314,12 +322,30 @@ type (
 		Range
 		Common
 		Name          *Ident
-		Using         []*Field
 		Returns       []Node // *Member or *Embed
 		Optional      bool
 		HasDefault    bool
 		Default       []Step
 		DefaultOutput *Output
+	}
+
+	// MatchStep runs the steps of the case that has a pattern equal to X.
+	MatchStep struct {
+		Range
+		X     Expr
+		As    *Ident
+		Cases []*Case
+	}
+
+	// Case is one case of a match. A case of a *MatchStep has Steps and an
+	// optional Output; a case of a *Match has a Value.
+	Case struct {
+		Range
+		Patterns []Expr // literals; nil for "else"
+		Else     bool
+		Steps    []Step
+		Output   *Output
+		Value    Value
 	}
 
 	// Output is "output: value" or "outputs:" with named values.
@@ -339,10 +365,11 @@ type (
 	}
 )
 
-func (*Command) step() {}
-func (*Group) step()   {}
-func (*Include) step() {}
-func (*Slot) step()    {}
+func (*Values) step()    {}
+func (*Invoke) step()    {}
+func (*Group) step()     {}
+func (*Slot) step()      {}
+func (*MatchStep) step() {}
 
 // Field is "key: value".
 type Field struct {
@@ -352,7 +379,7 @@ type Field struct {
 }
 
 // Value is the right side of a field: an Expr, *List in block form, *Record,
-// *Collect or *Construct.
+// *Collect, *Construct or *Match.
 type Value interface {
 	Node
 	value()
@@ -380,6 +407,13 @@ type (
 		Type    *Type
 		Forward *Forward
 		Fields  []*Field
+	}
+
+	// Match is the value of the case that has a pattern equal to X.
+	Match struct {
+		Range
+		X     Expr
+		Cases []*Case
 	}
 
 	// BlockList is a list with one "-" per element.
@@ -492,6 +526,13 @@ type (
 		Args  []*Arg
 	}
 
+	// Pipe is "x |> func[T](args)": the call func[T](x, args).
+	Pipe struct {
+		Range
+		X    Expr
+		Call *Call
+	}
+
 	// Arg is an argument with an optional name.
 	Arg struct {
 		Range
@@ -503,6 +544,7 @@ type (
 func (*Record) value()    {}
 func (*Collect) value()   {}
 func (*Construct) value() {}
+func (*Match) value()     {}
 func (*BlockList) value() {}
 
 func (*Ident) value()  {}
@@ -517,6 +559,7 @@ func (*Cond) value()   {}
 func (*Select) value() {}
 func (*Index) value()  {}
 func (*Call) value()   {}
+func (*Pipe) value()   {}
 
 func (*Ident) expr()  {}
 func (*Lit) expr()    {}
@@ -530,6 +573,7 @@ func (*Cond) expr()   {}
 func (*Select) expr() {}
 func (*Index) expr()  {}
 func (*Call) expr()   {}
+func (*Pipe) expr()   {}
 
 // Plain returns the value of a string without interpolation.
 func (s *String) Plain() (text string, ok bool) {

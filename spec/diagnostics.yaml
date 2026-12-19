@@ -1,0 +1,459 @@
+# Codes of diagnostics.
+#
+# The code and the position of a diagnostic are part of the language. The text
+# of the message is not: an implementation can word and translate it freely.
+#
+# GDX1xxx  syntax: reported by the parser, from the source text alone
+# GDX2xxx  checking: names, types, contracts and bindings, before execution
+# GDX4xxx  evaluation of expressions
+# GDX5xxx  execution of operations
+# GDX6xxx  external data
+#
+# "at" says which position a diagnostic has. A position is the line and the
+# column of the first character of the thing that "at" names (portability.md,
+# section 17).
+#
+# The checker evaluates constant expressions (gdx.md, section 8.10). It then
+# reports a GDX4xxx or GDX6xxx code before execution, at the same position.
+#
+# A code is never reused for another meaning. A code that is not listed here
+# is not part of the language; an extension reports its own failures in the
+# structured error of the operation, not with a GDX code.
+
+GDX1001:
+  name: InvalidText
+  title: The source is not valid text
+  at: the first character that is not valid UTF-8, is NUL, or is a carriage return without a line feed
+
+GDX1002:
+  name: InvalidIndentation
+  title: Invalid indentation
+  at: >-
+    the first tab of the indentation; the first character of a line with an
+    unexpected indentation; or the end of the line that should open a block
+
+GDX1003:
+  name: InvalidNumber
+  title: Invalid number or duration
+  at: the start of the number
+
+GDX1004:
+  name: InvalidString
+  title: Invalid string
+  at: the opening quote of a string that is not closed, or the backslash of an invalid escape
+
+GDX1005:
+  name: InvalidInsertion
+  title: Invalid "$" in a string
+  at: the dollar sign, or the first character that cannot follow $[...] on its line
+
+GDX1006:
+  name: InvalidBlockLiteral
+  title: The text of a block literal is not indented far enough
+  at: the start of the line
+
+GDX1007:
+  name: InvalidCharacter
+  title: Unexpected character
+  at: the character; a byte order mark at the start of a file is such a character
+
+GDX1008:
+  name: UnbalancedBracket
+  title: Unbalanced bracket
+  at: the bracket without a partner
+
+GDX1101:
+  name: UnexpectedToken
+  title: The source does not match the grammar
+  at: >-
+    the first token that cannot continue the source: the tokens before it
+    begin at least one valid file, the tokens up to it begin none
+
+GDX1102:
+  name: TooDeep
+  title: The nesting is too deep
+  at: the token that exceeds the limit of the implementation
+
+GDX1201:
+  name: Repeated
+  title: A construct that can occur once occurs again
+  at: the second occurrence
+
+GDX1202:
+  name: MissingPart
+  title: A required part is missing
+  at: >-
+    the name of the construct, or its first word if it has no name; for a limit
+    without "each", the value of the limit
+
+GDX1203:
+  name: ConflictingParts
+  title: Two parts exclude each other
+  at: the name of the construct, or the part that is not allowed
+
+GDX1204:
+  name: NotStatic
+  title: >-
+    A string that must be known before execution contains an interpolation: a
+    path, a key, the name of a test or a pattern of a match
+  at: the string
+
+GDX1205:
+  name: ReservedName
+  title: A reserved word is used as a name
+  at: the word
+
+# ---------------------------------------------------------------------------
+# Checking: names
+
+GDX2001:
+  name: UnknownName
+  title: A name is not declared
+  at: the name
+
+GDX2002:
+  name: UnknownField
+  title: >-
+    A record, a result or a contract has no field with this name, or the value
+    has no fields at all
+  at: the name of the field; in a block of fields or in an index, the key
+
+GDX2003:
+  name: UnknownFunction
+  title: No function has this name
+  at: the name of the function
+
+GDX2004:
+  name: UnknownCommand
+  title: The head of an invocation names no operation, module or session
+  at: the first name of the head that cannot be resolved
+
+GDX2005:
+  name: UnknownType
+  title: No type has this name
+  at: the name of the type
+
+GDX2006:
+  name: DuplicateDeclaration
+  title: >-
+    A name is declared twice in one scope, two embedded records have the same
+    field, or two declarations of different kinds compete for one name
+  at: the name in the second declaration
+
+GDX2007:
+  name: Shadowing
+  title: A declaration hides a binding that is visible in its scope
+  at: the name in the inner declaration
+
+GDX2008:
+  name: DependencyCycle
+  title: >-
+    Declarations depend on each other in a cycle: values, defaults of
+    parameters, record types, traits, templates, handlers or modules
+  at: the name of the first declaration in the source that is part of the cycle
+
+GDX2009:
+  name: NotVisible
+  title: >-
+    A name is declared but cannot be used here: it is bound later, in another
+    scope or in the same concurrent batch, it is "result" outside a
+    post-execution expression, or it is a value, a result, a secret or a
+    session in the default of a parameter
+  at: the name
+
+# ---------------------------------------------------------------------------
+# Checking: modules, extensions and targets
+
+GDX2101:
+  name: ModuleNotFound
+  title: A module, a resource or an external template cannot be found
+  at: the path
+
+GDX2102:
+  name: ExtensionNotAvailable
+  title: An extension is not available
+  at: the name of the extension in its declaration
+
+GDX2103:
+  name: NoEntryPoint
+  title: A module without a scenario is invoked
+  at: the head of the invocation, or the target of the include
+
+GDX2104:
+  name: NotSupported
+  title: >-
+    The engine or the compilation target does not provide an operation, a
+    session type or a feature that the scenario uses
+  at: the name of the operation or the session type, or the first word of the construct
+
+GDX2105:
+  name: CapabilityNotSupported
+  title: An operation does not have the capability that a policy needs
+  at: the name of the policy
+
+GDX2106:
+  name: InvalidPath
+  title: A path is malformed or leaves the root of the project
+  at: the path
+
+# ---------------------------------------------------------------------------
+# Checking: arguments and bindings
+
+GDX2201:
+  name: TooManyArguments
+  title: >-
+    A call has more positional arguments than its contract, or an invocation
+    has a primary argument and its target has no primary parameter
+  at: the first argument that cannot be bound
+
+GDX2202:
+  name: UnknownArgument
+  title: >-
+    A contract has no argument, property or policy with this name; also a
+    name in "only" of a forward that the receiver does not declare
+  at: the name
+
+GDX2203:
+  name: MissingArgument
+  title: A required argument or a required field is not bound
+  at: >-
+    the name of the function; the head of the invocation; the type of a typed
+    construction; or the first key of a block of fields without a type
+
+GDX2204:
+  name: DuplicateBinding
+  title: An argument, a field of a block or a slot is bound twice
+  at: the second binding
+
+GDX2205:
+  name: InvalidForward
+  title: >-
+    The source of "forward" is not a record with a known type, or a name in
+    its filter is not a field of the source
+  at: the source, or the name in the filter
+
+GDX2206:
+  name: MissingResource
+  title: A required secret or session is not bound
+  at: the head of the invocation
+
+GDX2207:
+  name: UnsatisfiedSlot
+  title: A required slot has no implementation
+  at: the target of the embed
+
+GDX2208:
+  name: NotConstant
+  title: An expression that must be constant is not
+  at: the first name or call that is not constant
+
+GDX2209:
+  name: TraitConflict
+  title: Two traits set the same property, or a trait does not fit its target
+  at: the name of the trait in the second "use"
+
+# ---------------------------------------------------------------------------
+# Checking: types
+
+GDX2301:
+  name: TypeMismatch
+  title: >-
+    An expression does not have the type that its place requires, or parts
+    that must agree have no common type
+  at: >-
+    the expression; with an expected type, the innermost part that does not
+    fit; without one, the first part that has no common type with the parts
+    before it; for a call that fits no signature, the name of the function;
+    for a block of fields in a place of another type, its first key
+
+GDX2302:
+  name: IncompatiblePipelineStage
+  title: The value on the left of a pipeline stage does not fit its first argument
+  at: the name of the function of the stage
+
+GDX2303:
+  name: MissingValueRead
+  title: A value that can be missing is used where a present value is required
+  at: >-
+    the expression that can be missing; for a forwarded field, the source of
+    the forward
+
+GDX2304:
+  name: NullValueRead
+  title: >-
+    A value that can be null, or the literal null, is used where a value is
+    required
+  at: the expression that can be null
+
+GDX2305:
+  name: InvalidTypeArguments
+  title: >-
+    Type arguments have the wrong number, do not satisfy a constraint, or are
+    given to something that takes none
+  at: >-
+    the type argument that is too many or that does not satisfy its
+    constraint; the name of the function or of the type if type arguments are
+    missing, or if an inferred type does not satisfy its constraint
+
+GDX2306:
+  name: InvalidOperands
+  title: >-
+    An operator, a type test or an index is not defined for the types of its
+    operands
+  at: >-
+    the operator; the word "is" of a type test; the opening bracket of an
+    index
+
+GDX2307:
+  name: CannotInferType
+  title: The type of an expression or of a type parameter cannot be determined
+  at: >-
+    the innermost expression whose own type is unknown: the empty list, or
+    the name of the function whose type parameter nothing determines
+
+GDX2308:
+  name: ConstantOutOfRange
+  title: A literal is outside the range of its type
+  at: the literal
+
+GDX2309:
+  name: DuplicateCase
+  title: A pattern occurs twice in one match
+  at: the second occurrence
+
+GDX2310:
+  name: InvalidPattern
+  title: A constant regular expression is not valid
+  at: the string of the pattern
+
+# ---------------------------------------------------------------------------
+# Checking: protected values and resources
+
+GDX2401:
+  name: SensitiveValueDisclosed
+  title: >-
+    A sensitive value reaches a public sink, or an exposing sink without
+    "expose"
+  at: the expression that is sensitive
+
+GDX2402:
+  name: ResourceEscape
+  title: >-
+    A session or a secret is used as data, or a place for data is declared
+    with a resource type
+  at: the expression, or the type
+
+# ---------------------------------------------------------------------------
+# Evaluation of expressions
+#
+# The position is the part of the expression that failed: the operator, the
+# name of the function, the opening bracket of an index, or the subject of a
+# match.
+
+GDX4001:
+  name: IntegerOverflow
+  title: The result is outside the range of int or of duration
+  at: the operator or the name of the function
+
+GDX4002:
+  name: DivisionByZero
+  title: Division by zero
+  at: the operator
+
+GDX4003:
+  name: NotFinite
+  title: The result of a float operation is not a finite number
+  at: the operator or the name of the function
+
+GDX4004:
+  name: IndexOutOfRange
+  title: A list has no element with this index
+  at: the opening bracket of the index
+
+GDX4005:
+  name: InvalidArgument
+  title: An argument is outside the domain of the function
+  at: the name of the function
+
+GDX4006:
+  name: ConversionFailed
+  title: A value cannot be parsed or converted to the requested type
+  at: the name of the function
+
+GDX4007:
+  name: DuplicateKey
+  title: A computed map has two entries with the same key
+  at: the word "collect"
+
+GDX4009:
+  name: DynamicTypeMismatch
+  title: A value of the type any does not have the type that an operation needs
+  at: the dot or the opening bracket of the access
+
+GDX4010:
+  name: NoMatchingCase
+  title: The subject of a match equals no pattern, and the match has no "else"
+  at: the subject
+
+GDX4011:
+  name: InvalidComputedPattern
+  title: A computed regular expression is not valid
+  at: the name of the function
+
+GDX4012:
+  name: LimitExceeded
+  title: A value or a computation exceeds a limit of the implementation
+  at: the operator or the name of the function
+
+# ---------------------------------------------------------------------------
+# Execution of operations
+#
+# Only the codes that this specification refers to are defined so far.
+
+GDX5001:
+  name: ExplicitFailure
+  title: The operation "fail" ran
+  at: the operation
+
+GDX5002:
+  name: NoPrivateDelivery
+  title: >-
+    The session cannot pass a sensitive value to the operation without
+    exposing it
+  at: the operation
+
+# ---------------------------------------------------------------------------
+# External data
+#
+# These diagnostics also name the place in the document: a line and a column
+# for GDX6101, a JSON Pointer for the others.
+
+GDX6101:
+  name: MalformedDocument
+  title: A document is not valid JSON or YAML
+  at: the name of the function that decodes
+
+GDX6102:
+  name: DuplicateDocumentKey
+  title: A mapping in a document has the same key twice
+  at: the name of the function that decodes
+
+GDX6103:
+  name: InvalidExternalData
+  title: >-
+    A value in a document does not fit the target type: wrong type, unknown
+    field, missing field, or a number outside the range
+  at: the name of the function that decodes
+
+GDX6104:
+  name: PathNotFound
+  title: The pointer of "at" selects nothing in the document
+  at: the name of the function that decodes
+
+GDX6105:
+  name: UnsupportedDocument
+  title: >-
+    A document uses something that the decoder does not accept: several
+    documents, a mapping key that is not a scalar, or a tag outside the core
+    schema
+  at: the name of the function that decodes

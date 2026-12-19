@@ -1,6 +1,7 @@
 package syntax_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -66,7 +67,7 @@ func TestBlocks(t *testing.T) {
 			if len(diags) > 0 {
 				t.Fatal(diags)
 			}
-			s, ok := f.Decls[0].(*syntax.Values).Fields[0].Value.(*syntax.String)
+			s, ok := f.Steps[0].(*syntax.Values).Fields[0].Value.(*syntax.String)
 			if !ok || decoded(s) != c.want {
 				t.Errorf("got %q, want %q", decoded(s), c.want)
 			}
@@ -146,7 +147,7 @@ func TestErrors(t *testing.T) {
 		{"stray indent", "a\n    b\n", []string{"2:5: this line is indented, but the line above does not open a block"}},
 		{"empty block", "a:\nb\n", []string{"1:3: expected an indented block"}},
 		{"braces", "a {\n", []string{"1:3: unexpected character '{'; blocks use indentation"}},
-		{"assignment", "x = 1\n", []string{`1:1: there is no assignment; name a result with "command as x"`}},
+		{"assignment", "x = 1\n", []string{`1:3: there is no assignment; name a result with "command as x"`}},
 		{"octal", "a:\n    m: 0644\n", []string{"2:8: a number cannot start with 0; write 0o644"}},
 		{"duration", "sleep 5min\n", []string{`1:7: "min" is not a duration unit`}},
 		{"unclosed bracket", "exec [\"a\",\nb\n", []string{`1:6: "[" is never closed`, "3:1: "}},
@@ -161,16 +162,26 @@ func TestErrors(t *testing.T) {
 			[]string{`2:5: "concurency" is not a property of a group, did you mean "concurrency"?`}},
 		{"group without steps", "group \"g\":\n    each: a in b\n", []string{`1:7: the group has no "steps"`}},
 		{"step in a group", "group \"g\":\n    exec [\"a\"]\n", []string{`1:7: the group has no "steps"`, `2:5: "exec" is not a property`}},
-		{"use as argument", "a:\n    use: x\n", []string{`2:5: write "use name"`}},
 		{"given twice", "a:\n    when: b\n    when: c\n", []string{`3:5: "when" is given twice`}},
 		{"order", "a\nimport \"x\" as y\nparam z: int\n",
-			[]string{"2:1: imports must come before", `3:1: "param" must come before the first step`}},
+			[]string{"2:1: imports and extensions must come before", `3:1: "param" must come before the first step`}},
 		{"dynamic path", "include \"$x\"\n", []string{"1:9: a scenario path must be a plain string"}},
 		{"embed without fill", "embed \"x\"\n", []string{`1:7: "embed" needs at least one "fill"`}},
 		{"optional with default", "type T:\n    a?: int = 1\n", []string{`2:5: the field "a" is optional and has a default`}},
 		{"collect", "values:\n    a: collect\n        each: x in y\n", []string{`2:8: "collect" has no "item"`}},
 		{"template body", "template t:\n    param a: int\n", []string{`1:10: the template "t" must have exactly one of`}},
 		{"several statements", "a b c\nd e f\ng\n", []string{"1:5: expected end of line", "2:5: expected end of line"}},
+		{"match without a case", "match x:\n    else:\n        a\n", []string{`2:5: a match needs a case before "else"`}},
+		{"else is not last", "values:\n    a: match x\n        \"a\": 1\n        else: 2\n        \"b\": 3\n",
+			[]string{`5:9: "else" must be the last case`}},
+		{"pattern", "match x:\n    y:\n        c\n", []string{"2:5: expected a string, a number, true or false"}},
+		{"pattern with interpolation", "match x:\n    \"a$b\":\n        c\n", []string{"2:5: a pattern cannot contain an interpolation"}},
+		{"match as a name", "param match: int\n", []string{`1:7: "match" is a reserved word`}},
+		{"match without cases", "values:\n    a: match(x)\n", []string{"2:16: expected an indented block with cases"}},
+		{"match value with a colon", "values:\n    a: match x:\n        \"a\": 1\n", []string{"2:15: expected cases on indented lines below"}},
+		{"description twice", "a:\n    description: \"x\"\n    description: \"y\"\n", []string{`3:5: "description" is given twice`}},
+		{"description of a group", "group \"g\":\n    description: \"x\"\n    steps:\n        a\n",
+			[]string{`2:5: "description" is not a property of a group`}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -184,6 +195,70 @@ func TestErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMatch(t *testing.T) {
+	src := `sessions:
+    here: local
+
+    there: ssh
+        host: "h"
+
+match family as install:
+    "debian", 'ubuntu':
+        exec ["apt-get", "update"]:
+            description: "Updating $family"
+
+        output: 1
+
+    -1, true:
+        exec ["true"]
+
+    else:
+        outputs:
+            done: false
+
+values:
+    match: 1
+    unit: match family
+        "debian": "apache2"
+        else: match machine
+            "x86_64": x.match
+`
+	f, diags := syntax.Parse("spec", src)
+	if len(diags) > 0 {
+		t.Fatal(diags)
+	}
+	checkFormat(t, src, f)
+
+	sessions := f.Decls[0].(*syntax.Sessions).Items
+	if sessions[0].Fields != nil || len(sessions[1].Fields) != 1 {
+		t.Errorf("sessions: got %d and %d settings", len(sessions[0].Fields), len(sessions[1].Fields))
+	}
+
+	step := f.Steps[0].(*syntax.MatchStep)
+	if step.As.Name != "install" || len(step.Cases) != 3 {
+		t.Fatalf("got %s", dump(step))
+	}
+	first, second, last := step.Cases[0], step.Cases[1], step.Cases[2]
+	if len(first.Patterns) != 2 || first.Output == nil || first.Steps[0].(*syntax.Invoke).Description == nil {
+		t.Errorf("first case: got %s", dump(first))
+	}
+	if _, negative := second.Patterns[0].(*syntax.Unary); !negative || second.Output != nil {
+		t.Errorf("second case: got %s", dump(second))
+	}
+	if !last.Else || last.Patterns != nil || len(last.Steps) != 0 || last.Output == nil {
+		t.Errorf("else: got %s", dump(last))
+	}
+
+	fields := f.Steps[1].(*syntax.Values).Fields
+	if fields[0].Key != "match" {
+		t.Errorf("a field can be named match: got %q", fields[0].Key)
+	}
+	value := fields[1].Value.(*syntax.Match)
+	if _, nested := value.Cases[1].Value.(*syntax.Match); !nested || !value.Cases[1].Else {
+		t.Errorf("value: got %s", dump(value))
 	}
 }
 
@@ -207,5 +282,21 @@ func TestDeepNesting(t *testing.T) {
 		if _, diags := syntax.ParseExpr("t", src, diag.Pos{}); len(diags) == 0 {
 			t.Errorf("%.10s: expected an error", src)
 		}
+	}
+}
+
+// BenchmarkPipelineGap shows that empty lines before a stage are scanned once:
+// the time per line must not grow with their number.
+func BenchmarkPipelineGap(b *testing.B) {
+	for _, n := range []int{1000, 100000} {
+		src := "output: x\n" + strings.Repeat("\n", n) + "    |> trim\n"
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			for b.Loop() {
+				if _, diags := syntax.Parse("spec", src); len(diags) > 0 {
+					b.Fatal(diags)
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*n), "ns/line")
+		})
 	}
 }

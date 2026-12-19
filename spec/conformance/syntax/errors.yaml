@@ -1,0 +1,434 @@
+cases:
+  # Text
+  - name: carriage return without a line feed
+    source: "a\rb\n"
+    error: {code: GDX1001, at: "1:2"}
+  - name: NUL character
+    source: "a \"\0\"\n"
+    error: {code: GDX1001, at: "1:4"}
+
+  # Indentation
+  - name: tab as indentation
+    source: "a:\n\tb: 1\n"
+    error: {code: GDX1002, at: "2:1"}
+  - name: dedent to an unknown column
+    source: |
+      a:
+          b: 1
+        c: 2
+    error: {code: GDX1002, at: "3:3"}
+  - name: indented line without a block
+    source: |
+      a
+          b
+    error: {code: GDX1002, at: "2:5"}
+  - name: block without lines
+    source: |
+      a:
+      b
+    error: {code: GDX1002, at: "1:3"}
+  - name: pipeline stage that is not indented
+    source: |
+      values:
+          a: b
+          |> trim
+    error: {code: GDX1002, at: "3:5"}
+  - name: pipeline stage after a block literal
+    source: |
+      values:
+          a: |
+              text
+              |> trim
+          |> trim
+    error: {code: GDX1002, at: "5:5"}
+
+  # Numbers
+  - name: number with a leading zero
+    source: |
+      a:
+          m: 0644
+    error: {code: GDX1003, at: "2:8"}
+  - name: unknown duration unit
+    source: |
+      sleep 5min
+    error: {code: GDX1003, at: "1:7"}
+  - name: duration that ends with a number
+    source: |
+      sleep 1h30
+    error: {code: GDX1003, at: "1:7"}
+  - name: octal number with the digit 8
+    source: |
+      a 0o78
+    error: {code: GDX1003, at: "1:3"}
+
+  # Strings
+  - name: string that is not closed
+    source: |
+      a "b
+      c
+    error: {code: GDX1004, at: "1:3"}
+  - name: unknown escape
+    source: |
+      a "x\d"
+    error: {code: GDX1004, at: "1:5"}
+  - name: half of a surrogate pair
+    source: |
+      a "\uD83D"
+    error: {code: GDX1004, at: "1:4"}
+  - name: dollar sign without a name
+    source: |
+      a "5$"
+    error: {code: GDX1005, at: "1:5"}
+  - name: interpolation that is not closed before the end of the string
+    source: |
+      a "x $(b"
+    error: {code: GDX1004, at: "1:3"}
+  - name: interpolation that is not closed
+    source: |
+      a:
+          b: f|
+              x $(c
+              d)
+    error: {code: GDX1005, at: "3:11"}
+  - name: fragment inside a line
+    source: |
+      a:
+          b: f|
+              x $[y]
+    error: {code: GDX1005, at: "3:11"}
+  - name: expression in a string
+    source: |
+      a "x $(b +)"
+    error: {code: GDX1101, at: "1:11"}
+  - name: expression in a block literal
+    source: |
+      a:
+          b: f|
+              x $(1 2)
+    error: {code: GDX1101, at: "3:15"}
+  - name: shallow text of a block literal
+    source: |
+      a:
+          b: |
+            x
+    error: {code: GDX1006, at: "3:1"}
+
+  # Characters and brackets
+  - name: braces
+    source: |
+      a {
+    error: {code: GDX1007, at: "1:3"}
+  - name: bracket that is not closed
+    source: |
+      exec ["a",
+      b
+    error: {code: GDX1008, at: "1:6"}
+  - name: bracket without a partner
+    source: |
+      a b)
+    error: {code: GDX1008, at: "1:4"}
+
+  # Grammar
+  - name: assignment
+    source: |
+      x = 1
+    error: {code: GDX1101, at: "1:3"}
+  - name: two arguments
+    source: |
+      a b c
+    error: {code: GDX1101, at: "1:5"}
+  - name: argument without a space
+    source: |
+      retention(dir)
+    error: {code: GDX1101, at: "1:10"}
+  - name: chained comparison
+    source: |
+      a b < c < d
+    error: {code: GDX1101, at: "1:9"}
+  - name: is not
+    source: |
+      a b is not null
+    error: {code: GDX1101, at: "1:8"}
+  - name: reserved word as a value
+    source: |
+      a b + as
+    error: {code: GDX1101, at: "1:7"}
+  - name: reserved word as a command
+    source: |
+      if enabled:
+          a: 1
+    error: {code: GDX1101, at: "1:1"}
+  - name: pipeline into something that is not a function
+    source: |
+      a b |> 5
+    error: {code: GDX1101, at: "1:8"}
+  - name: block literal as a default
+    source: |
+      param a: string = |
+          text
+    error: {code: GDX1101, at: "1:19"}
+  - name: quoted name of an argument
+    source: |
+      a:
+          "b": 1
+    error: {code: GDX1101, at: "2:5"}
+  - name: unknown property of a group
+    source: |
+      group "g":
+          concurency: 2
+          steps:
+              a
+    error: {code: GDX1101, at: "2:5"}
+  - name: optional parameter
+    source: |
+      param x?: string
+    error: {code: GDX1101, at: "1:8"}
+  - name: primary session
+    source: |
+      primary session remote: ssh
+    error: {code: GDX1101, at: "1:9"}
+  - name: import after a step
+    source: |
+      a
+      import "x" as y
+    error: {code: GDX1101, at: "2:1"}
+  - name: parameter after values
+    source: |
+      values:
+          a: 1
+      param b: int
+    error: {code: GDX1101, at: "3:1"}
+  - name: step after the output
+    source: |
+      output: 1
+      a
+    error: {code: GDX1101, at: "2:1"}
+
+  # Cardinality
+  - name: property given twice
+    source: |
+      a:
+          when: b
+          when: c
+    error: {code: GDX1201, at: "3:5"}
+  - name: two primary parameters
+    source: |
+      primary param a: string
+      primary param b: string
+    error: {code: GDX1201, at: "2:1"}
+  - name: two primary parameters in a block
+    source: |
+      params:
+          primary a: string
+          primary b: string
+    error: {code: GDX1201, at: "3:5"}
+  - name: group without steps
+    source: |
+      group "g":
+          each: a in b
+    error: {code: GDX1202, at: "1:7"}
+  - name: collect without an item
+    source: |
+      values:
+          a: collect
+              each: x in y
+    error: {code: GDX1202, at: "2:8"}
+  - name: embed without a fill
+    source: |
+      embed "x"
+    error: {code: GDX1202, at: "1:7"}
+  - name: template without a body
+    source: |
+      template t:
+          param a: int
+    error: {code: GDX1202, at: "1:10"}
+  - name: limit without repetition
+    source: |
+      a:
+          concurrency: 3
+    error: {code: GDX1202, at: "2:18"}
+  - name: template with two bodies
+    source: |
+      template t:
+          text: "a"
+          data: 1
+    error: {code: GDX1203, at: "1:10"}
+  - name: optional field with a default
+    source: |
+      type T:
+          a?: int = 1
+    error: {code: GDX1203, at: "2:5"}
+  - name: fill in an include
+    source: |
+      include a:
+          fill b:
+              c
+    error: {code: GDX1203, at: "2:5"}
+  - name: positional argument after a named one
+    source: |
+      a f(x: 1, 2)
+    error: {code: GDX1203, at: "1:11"}
+  - name: path with an interpolation
+    source: |
+      include "$x"
+    error: {code: GDX1204, at: "1:9"}
+  - name: key with an interpolation
+    source: |
+      values:
+          a:
+              "$b": 1
+    error: {code: GDX1204, at: "3:9"}
+  - name: reserved word as a name
+    source: |
+      param in: string
+    error: {code: GDX1205, at: "1:7"}
+
+  # Selection, descriptions and sessions (draft 3)
+  - name: else as the first case of a match
+    source: |
+      match x:
+          else:
+              a
+    error: {code: GDX1101, at: "2:5"}
+  - name: case after else
+    source: |
+      match x:
+          "a":
+              a
+          else:
+              b
+          "c":
+              d
+    error: {code: GDX1101, at: "6:5"}
+  - name: case after else in a value
+    source: |
+      values:
+          a: match x
+              "a": 1
+              else: 2
+              "b": 3
+    error: {code: GDX1101, at: "5:9"}
+  - name: match value with else only
+    source: |
+      values:
+          a: match x
+              else: 2
+    error: {code: GDX1101, at: "3:9"}
+  - name: name as a pattern
+    source: |
+      match x:
+          y:
+              c
+    error: {code: GDX1101, at: "2:5"}
+  - name: string with a minus sign as a pattern
+    source: |
+      match x:
+          -"a":
+              b
+    error: {code: GDX1101, at: "2:6"}
+  - name: comma without a pattern
+    source: |
+      match x:
+          "a", :
+              b
+    error: {code: GDX1101, at: "2:10"}
+  - name: match step without a colon
+    source: |
+      match x
+          "a":
+              b
+    error: {code: GDX1101, at: "1:8"}
+  - name: match step without a subject
+    source: |
+      match: 1
+    error: {code: GDX1101, at: "1:6"}
+  - name: match value without a subject
+    source: |
+      values:
+          a: match
+    error: {code: GDX1101, at: "2:13"}
+  - name: match as an operand
+    source: |
+      values:
+          a: match + 1
+    error: {code: GDX1101, at: "2:14"}
+  - name: match value with a colon
+    source: |
+      values:
+          a: match x:
+              "a": 1
+    error: {code: GDX1101, at: "2:15"}
+  - name: description of a group
+    source: |
+      group "g":
+          description: "x"
+          steps:
+              a
+    error: {code: GDX1101, at: "2:5"}
+  - name: session without a type
+    source: |
+      sessions:
+          here:
+    error: {code: GDX1101, at: "2:10"}
+  - name: case without steps
+    source: |
+      match x:
+          "a":
+    error: {code: GDX1002, at: "2:9"}
+  - name: match that looks like a call
+    source: |
+      values:
+          a: match(x)
+    error: {code: GDX1002, at: "2:16"}
+  - name: description given twice
+    source: |
+      a:
+          description: "x"
+          description: "y"
+    error: {code: GDX1201, at: "3:5"}
+  - name: pattern with an interpolation
+    source: |
+      match x:
+          "a$b":
+              c
+    error: {code: GDX1204, at: "2:5"}
+  - name: parameter named match
+    source: |
+      param match: int
+    error: {code: GDX1205, at: "1:7"}
+  - name: type named match
+    source: |
+      type match:
+          a: int
+    error: {code: GDX1205, at: "1:6"}
+  - name: result named match
+    source: |
+      a as match
+    error: {code: GDX1205, at: "1:6"}
+
+  # Sensitive results (gdx.md, section 34.16)
+  - name: sensitive given twice
+    source: |
+      a:
+          sensitive: true
+          sensitive: false
+    error: {code: GDX1201, at: "3:5"}
+  - name: sensitive with a block
+    source: |
+      a:
+          sensitive:
+              b: 1
+    error: {code: GDX1101, at: "2:15"}
+  - name: sensitive with a text block
+    source: |
+      a:
+          sensitive: |
+              x
+    error: {code: GDX1101, at: "2:16"}
+  - name: sensitive on a group
+    source: |
+      group "g":
+          sensitive: true
+          steps:
+              a
+    error: {code: GDX1101, at: "2:5"}
