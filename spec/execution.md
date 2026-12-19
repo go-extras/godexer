@@ -97,7 +97,7 @@ With `each`, a policy holds for each iteration on its own: every iteration has i
 
 | Category | Failures |
 |---|---|
-| `execution` | `GDX5005`, `GDX5101` to `GDX5104`, `GDX5201` to `GDX5205`, and a failure of an extension that the extension puts into no other category |
+| `execution` | `GDX5005`, `GDX5006`, `GDX5101` to `GDX5104`, `GDX5201` to `GDX5205`, and a failure of an extension that the extension puts into no other category |
 | `connection` | A session cannot reach its machine. The session type `local` has no such failure |
 | `timeout` | `GDX5003` that an operation or a session reports by itself. The deadline of a policy is not in this category |
 | `decode` | `failedWhen`, `changedWhen`, `output` or `outputs` cannot be evaluated |
@@ -119,7 +119,7 @@ If `maxDelay` is given and the wait is longer, the wait is `maxDelay`. A product
 | `5s` | `"exponential"` | | `5s`, `10s`, `20s`, `40s` |
 | `5s` | `"exponential"` | `15s` | `5s`, `10s`, `15s`, `15s` |
 
-In the result, `attempts` is the number of tries that were made. `duration` covers all tries and the waits between them. The other fields are those of the last try.
+In the result, `attempts` is the number of tries that were made. `duration` covers all tries and the waits between them. `changed` is the aggregate of gdx.md, section 16.3, over the tries; a try with the outcome `unknown` counts as unknown. The other fields are those of the last try.
 
 ## 3.3. Conditions after a try
 
@@ -243,6 +243,8 @@ There is no field `output`, and there are no result fields of the contract: they
 An iteration that was skipped, or that failed, has no entry in `items`. The number of entries says nothing about what changed.
 
 Inside the step, `result` is the result of the current iteration, in `output`, `outputs`, `changedWhen`, `failedWhen` and the hooks.
+
+A hook step that fails in an iteration whose execution succeeded, or failed and was tolerated, does not change the result of that iteration (section 4). For the repeated step it counts as a failed iteration: it counts for `maxFailures`, the step has the status `"failed"`, and `error` is the error of the hook step if no earlier iteration gave one. `allowFail` does not cover it.
 
 ---
 

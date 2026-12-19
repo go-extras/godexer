@@ -674,7 +674,10 @@ The expected type passes down into an expression.
 | `match` | The value of every case gets the expected type |
 | `collect` | `item` gets the element type of the expected list or map |
 
-Nothing else passes it on. An operator does not. A call gives its arguments the types of its contract.
+Nothing else passes it on. An operator does not, with two exceptions. A call gives its arguments the types of its contract.
+
+- For `a == b` and `a != b`, an operand whose own type is unknown, such as `[]` or `emptyMap()`, has the type of the other operand as its expected type. `servers == []` is valid. If both are unknown, the error is `GDX2307`, at the first.
+- For `x in c` and `x not in c`, the element type of a list `c` is the expected type of `x`, and the type of `x` is the expected type of the elements of a list that is written in brackets. An integer literal on the left of a `list[float]` is therefore a `float`.
 
 With an expected type, every part is checked against that type alone. The error of section 4.10 is reported at the innermost part that received an expected type and does not fit it. For a parameter of the type `list[int]` with the default `[80, "x"]`, the position is `"x"`.
 
@@ -1432,7 +1435,7 @@ A call is checked against the contract of the function (section 30.6) in the ste
 5. A named argument binds to the argument of that name. An unknown name is `GDX2202`, at the name. An argument that is bound twice is `GDX2204`, at the second binding.
 6. An argument that is not bound and has no default is `GDX2203`, at the name of the function.
 7. Type parameters that are not written are inferred. Each argument whose contract type contains the parameter gives a type for it, and several of them give their common type (section 4.11). A parameter that no argument determines is taken from the expected type of the call. A parameter that is still unknown is `GDX2307`. A type that does not satisfy its constraint is `GDX2305`: at the type argument if it is written, and at the name of the function if it is inferred, as in `sort([true])`.
-8. Every argument must fit the type that the contract requires, which is its expected type (section 4.10).
+8. Every argument must fit the type that the contract requires, which is its expected type (section 4.10). A possibly missing value fits only an argument that the contract marks with `missing`. A default does not help here: `json(x, indent: n)` with a possibly missing `n` is `GDX2303`, and the author writes `n ?? 0`.
 9. A constant argument is checked against `minimum`, `maximum` and `format` of the contract. A value outside them is `GDX4005`, at the name of the function, as it would be during the run. A constant pattern that is not valid is `GDX2310`, at the pattern.
 
 In a pipeline the value on the left is the first positional argument. If it does not fit in step 8, the error is `GDX2302`, at the name of the function of the stage.
@@ -2269,6 +2272,8 @@ An invocation is bound to the contract of its target. Every argument is checked 
 | A constant value is outside the limits of the contract | `GDX4005` | The value |
 
 An argument with a default accepts a possibly missing value: the default then applies (section 18.7).
+
+The rows do not exclude each other. An invocation with a primary argument that its target cannot take, and with a required argument that is not bound, has both `GDX2201` and `GDX2203`. The second stands at the head and is therefore the first diagnostic.
 
 `args` holds arguments in the same way as the block itself. Inside `args`, the name of a structural property is the name of an argument.
 

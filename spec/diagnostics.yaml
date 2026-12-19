@@ -452,6 +452,11 @@ GDX5005:
   title: The condition "failedWhen" of an operation was true
   at: the operation
 
+GDX5006:
+  name: OperationFailed
+  title: An operation failed in a way that has no code of its own
+  at: the operation
+
 GDX5101:
   name: UnacceptedExitCode
   title: A process ended with an exit code that is not accepted
