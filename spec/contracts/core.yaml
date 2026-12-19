@@ -1,0 +1,266 @@
+# Contracts of the core operations of GDX, Version 2, Draft 3.
+#
+# gdx.md, sections 30.4, 30.11, 30.12 and 30.13, defines the keys. Section
+# 31.3 lists the operations.
+#
+# Status: the interface "host", the session types and the sink classes
+# ("sensitive") are normative. The other arguments and the result fields are
+# those that gdx.md shows in its examples; where gdx.md says nothing, this
+# file makes a proposal and marks it with "proposed".
+#
+# The result field "output" gives the type of the published output of an
+# operation.
+#
+# Nothing in this file names a type or a package of a programming language.
+# An engine, an extension in a separate process and the runtime library of a
+# compilation target all implement these contracts.
+
+name: core
+language: 2
+
+types:
+  # An entry of the file system.
+  FileInfo:
+    fields:
+      name:
+        type: string
+      path:
+        type: string
+      kind:
+        type: string
+        enum: [file, directory, link, other]
+      size:
+        type: int
+      modified:
+        type: datetime
+      permissions:
+        type: int
+
+  # The fields of /etc/os-release. On a system without this file, "id" is the
+  # name of the kernel in lower case, "like" is empty and "version" is the
+  # release of the kernel.
+  OsRelease:
+    fields:
+      id:
+        type: string        # ID, for example "ubuntu"
+      like:
+        type: list[string]  # ID_LIKE, split at spaces
+      version:
+        type: string        # VERSION_ID, for example "24.04"; "" if absent
+      codename:
+        type: string        # VERSION_CODENAME
+        optional: true
+
+  HostFacts:
+    fields:
+      os:
+        type: OsRelease
+      kernel:
+        type: string        # the output of "uname -s", for example "Linux"
+      machine:
+        type: string        # the output of "uname -m", for example "x86_64"
+      hostname:
+        type: string
+
+interfaces:
+  # A machine that runs processes and holds files.
+  host:
+    default: local
+
+    commands:
+      exec:
+        primary: cmd
+
+        arguments:
+          cmd:
+            type: list[string]
+            required: true
+            sensitive: expose
+
+          env:
+            type: map[string]
+            sensitive: accept
+
+          stdin:
+            type: string
+            sensitive: accept
+
+          workdir:
+            type: string
+
+          readOnly:
+            type: bool
+            default: false
+
+          okCodes:
+            type: list[int]
+            default: [0]
+
+        result:
+          stdout:
+            type: string
+            optional: true
+
+          stderr:
+            type: string
+            optional: true
+
+          exitCode:
+            type: int?
+            optional: true
+
+        capabilities:
+          cancellation: true
+          planning: conditional
+          reconciliation: false
+
+      readfile:
+        primary: path
+
+        arguments:
+          path:
+            type: string
+            required: true
+
+        result:
+          output:
+            type: string      # proposed: the content as text in UTF-8
+
+        capabilities:
+          inspection: true
+          planning: true
+
+      writefile:
+        primary: path
+
+        arguments:
+          path:
+            type: string
+            required: true
+
+          content:
+            type: string
+            required: true
+            sensitive: accept
+
+          permissions:
+            type: int
+
+        capabilities:
+          inspection: true
+          planning: true
+          application: true
+          reconciliation: true
+          diff: true
+
+      fs.stat:
+        primary: path
+
+        arguments:
+          path:
+            type: string
+            required: true
+
+        result:
+          output:
+            type: FileInfo?   # proposed: null if nothing has this path
+
+        capabilities:
+          inspection: true
+          planning: true
+
+      fs.list:
+        primary: path
+
+        arguments:
+          path:
+            type: string
+            required: true
+
+          kind:               # proposed: only entries of this kind
+            type: string
+            enum: [file, directory, link, other]
+
+        result:
+          output:
+            type: list[FileInfo]  # proposed: in ascending order of "name"
+
+        capabilities:
+          inspection: true
+          planning: true
+
+sessions:
+  # The machine that runs the engine.
+  local:
+    implements: [host]
+
+  # The machine of another session, as another user.
+  sudo:
+    implements: [host]
+
+    arguments:
+      via:
+        type: session[host]
+        required: true
+
+      user:
+        type: string
+        default: root
+
+      password:               # proposed: without it, sudo must not ask
+        type: secret[string]
+
+commands:
+  message:
+    primary: text
+
+    arguments:
+      text:
+        type: string
+        required: true
+
+  sleep:
+    primary: duration
+
+    arguments:
+      duration:
+        type: duration
+        required: true
+
+    capabilities:
+      cancellation: true
+
+  # Always fails, with the code GDX5001 and the text as its message.
+  fail:
+    primary: text
+
+    arguments:
+      text:
+        type: string
+        required: true
+
+  password:
+    primary: prompt
+
+    arguments:
+      prompt:
+        type: string
+        required: true
+
+    result:
+      output:
+        type: string
+        sensitive: true
+
+  # A composed operation: a GDX module on top of "host" (gdx.md, sections
+  # 30.10 and 31.3). The module is not part of this draft.
+  facts:
+    receiver: host
+
+    result:
+      output:
+        type: HostFacts
+
+    capabilities:
+      inspection: true
+      planning: true

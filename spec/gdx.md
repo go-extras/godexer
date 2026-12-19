@@ -1,6 +1,6 @@
 # Godexer Scenario Language (GDX)
 
-## Language specification — Version 2, Draft 2
+## Language specification — Version 2, Draft 3
 
 | Property | Value |
 |---|---|
@@ -12,9 +12,27 @@
 | Execution models | Interpreted and compiled |
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
-| Supersedes | Version 2, Draft 1 |
+| Supersedes | Version 2, Draft 2 |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
+
+## Changes in Draft 3
+
+| Area | Change |
+|---|---|
+| Selection | Added `match`, as a step and as a value |
+| Operations | `description` is a structural property of an operation and no longer a policy |
+| Sessions | Added session interfaces, the interface `host` and the session type `local`; a session can have no settings |
+| Secrets | Defined three classes of sinks and `expose` for process arguments |
+| Standard library | Added regular expressions, `quote.sh`, `chunk` and `expose`; added the operations `fail` and `facts` |
+| Expressions | Defined operand types, equality and ordering; added `duration / duration` |
+| Type system | Defined the constraints, the typing of literals and how the checker tracks missing and null values |
+| Values | Text forms, ranges, ordering and serialization are defined in `portability.md` |
+| Functions | The contracts of all standard functions are in `contracts/functions.yaml` |
+| Diagnostics | Defined the codes for checking, evaluation and external data |
+| Grammar | Added `MatchStep`, `MatchValue` and `Describe`; `match` is a reserved word; the precedence table agrees with the grammar |
+| Conformance | `README.md` says what is normative and which stages an implementation can provide |
 
 ## Changes in Draft 2
 
@@ -147,6 +165,8 @@ It does not prescribe:
 - Plugin transport mechanisms.
 - A particular compilation target.
 
+Details that two implementations could otherwise decide differently, such as the text form of a number or the order of map keys, are fixed in [portability.md](portability.md). [README.md](README.md) lists the normative files and the stages that an implementation can provide.
+
 ## 1.9. Explicit non-goals
 
 The initial language excludes:
@@ -239,6 +259,8 @@ group "Deployment":
 | `command` | Perform an operation |
 | `as` | Bind an operation result |
 | `when` | Declare applicability |
+| `description` | Describe an operation for the person who watches the run |
+| `match` | Choose one of several cases by a value |
 | `each` | Apply an operation to multiple elements |
 | `group` | Organize operations |
 | `collect` | Construct a collection |
@@ -395,7 +417,13 @@ Arithmetic overflow, invalid conversion and division by zero produce errors.
 
 `duration` represents a signed interval with nanosecond precision.
 
-`datetime` values support comparison by instant and explicit textual parsing and formatting.
+`datetime` values support comparison by instant and explicit textual parsing and formatting. A `datetime` is an instant: it keeps no offset and no time zone.
+
+`null` is the type of the literal `null`. It cannot be written as a type; a nullable type `T?` is written instead.
+
+A `string` is a sequence of Unicode scalar values. Its length, its order and its text functions count code points, never bytes or UTF-16 units.
+
+The ranges, the rules of arithmetic and the text form of every type are in [portability.md](portability.md).
 
 ## 4.2. Composite types
 
@@ -529,17 +557,21 @@ Conversion is shallow.
 
 Registered generic functions may constrain their type parameters.
 
-Standard constraints include:
+The standard constraints are:
 
-| Constraint | Meaning |
+| Constraint | Types that satisfy it |
 |---|---|
-| `any` | Any supported data type |
-| `scalar` | A scalar data type |
-| `numeric` | An integer or floating-point value |
-| `comparable` | Supports equality comparison |
-| `ordered` | Supports ordering |
-| `record` | A structured record |
-| `serializable` | Supports the requested public serialization format |
+| `any` | Every data type |
+| `scalar` | `string`, `int`, `float`, `bool`, `duration`, `datetime` and extension-defined scalar types |
+| `numeric` | `int` and `float` |
+| `comparable` | Every data type for which `==` is defined (section 8.8) |
+| `ordered` | `int`, `float`, `string`, `duration`, `datetime`, and extension-defined scalar types that declare an order |
+| `record` | Record types |
+| `serializable` | Every data type that `json` can write (portability.md, section 12) |
+
+A data type is a primitive type, a list, a map, a record, the nullable form of one of them, or `any`. Resource types (section 4.9) are not data types and satisfy no constraint.
+
+A nullable type satisfies `comparable` and `serializable` if its base type does. It never satisfies `scalar`, `numeric` or `ordered`.
 
 For example, `reverse[T]` accepts any list element type, while `sort[T]` requires an ordered element type.
 
@@ -670,6 +702,34 @@ Explicit null remains explicit null.
 An optional value must be handled before being used in a context requiring a present value.
 
 Unknown identifiers and undeclared record fields remain compilation errors, including inside presence tests and fallback expressions.
+
+## 5.7. Presence and nullability in the checker
+
+The checker gives every expression a type and a presence. The presence is either *present* or *possibly missing*.
+
+The following expressions are possibly missing:
+
+- A read of an optional record field, including a field of `args`.
+- A map lookup `m[key]`.
+- A call of a function whose contract says that it can return missing, such as `at`, `first` and `regex.find`.
+- A result field that its contract marks as optional, and `output`, unless the checker can establish that the operation ran and succeeded. It can do so when the operation has no guard and does not allow failure, and the reader follows it in the same sequence.
+- `x ?? y` and `default(x, y)` when `y` is possibly missing; `a if c else b` when `a` or `b` is.
+- A name that `values` binds to such an expression.
+
+A possibly missing expression is accepted in these places only:
+
+- As the left operand of `??`, the first argument of `default`, and the operand of `is missing`, `is present`, `is null` and `has value`.
+- As the value of an optional field in a record or in a typed construction. A missing value omits the field.
+- As the value of an argument binding. A missing value leaves the argument unbound (section 18.7).
+- As the value of a `values` entry or of an entry of `outputs`.
+
+Every other use is the error `GDX2303`. A function contract marks the arguments that accept a possibly missing value.
+
+In the same way an expression of a nullable type `T?` is accepted where `T?` or `any` is expected, as an operand of `??`, `==`, `!=`, `is` and `has value`, and nowhere else. Every other use is the error `GDX2304`.
+
+A test narrows both (section 8.7). After `x is present` the expression `x` is present. After `x has value` it is present and has the type `T`.
+
+Narrowing applies to a name, and to a chain of field reads and constant indexes that starts at a name, such as `server.region` or `labels["region"]`. It does not apply to a function call.
 
 ---
 
@@ -1115,9 +1175,7 @@ Listed from highest to lowest.
 | Unary `-` | Numeric negation |
 | `*` `/` `%` | Multiplicative operations |
 | `+` `-` | Additive operations |
-| `==` `!=` `<` `<=` `>` `>=` | Comparison |
-| `in` `not in` | Membership |
-| `is` `has value` | Type and presence tests |
+| `==` `!=` `<` `<=` `>` `>=` `in` `not in` `is` `has value` | Comparison, membership, type and presence tests |
 | `not` | Logical negation |
 | `and` | Logical conjunction |
 | `or` | Logical disjunction |
@@ -1153,6 +1211,8 @@ when: len(servers) > 0
 
 Logical operators, fallback expressions and conditional expressions use short-circuit evaluation.
 
+Operands and arguments are evaluated from left to right, each of them once. The first error ends the evaluation of the expression.
+
 ## 8.5. Arithmetic
 
 - Integer division truncates toward zero.
@@ -1161,10 +1221,48 @@ Logical operators, fallback expressions and conditional expressions use short-ci
 - `+` concatenates strings.
 - Durations support addition and subtraction with durations.
 - Multiplication and division of a duration by an integer produce a duration.
+- Dividing a duration by a duration produces an integer.
 - Datetimes support addition and subtraction with durations.
 - Subtracting two datetimes produces a duration.
 
 Lossy numeric conversions must be explicit.
+
+The operators are defined for these operand types and for no others.
+
+| Expression | Left | Right | Result |
+|---|---|---|---|
+| `a + b` `a - b` `a * b` `a / b` `a % b` | `int` | `int` | `int` |
+| `a + b` `a - b` `a * b` `a / b` | `float` | `float` | `float` |
+| `a + b` | `string` | `string` | `string` |
+| `a + b` `a - b` | `duration` | `duration` | `duration` |
+| `a * b` | `duration` | `int` | `duration` |
+| `a * b` | `int` | `duration` | `duration` |
+| `a / b` | `duration` | `int` | `duration` |
+| `a / b` | `duration` | `duration` | `int` |
+| `a + b` | `datetime` | `duration` | `datetime` |
+| `a + b` | `duration` | `datetime` | `datetime` |
+| `a - b` | `datetime` | `duration` | `datetime` |
+| `a - b` | `datetime` | `datetime` | `duration` |
+| `-a` | `int`, `float` or `duration` | | The type of `a` |
+
+An `int` and a `float` cannot be mixed. The author converts one of them:
+
+```gdx
+values:
+    share: convert[float](done) / convert[float](total)
+```
+
+The only exception is an integer literal. Where the other operand, or the expected type, is `float`, a decimal integer literal such as `2` is a `float`. The same holds for a literal with a minus sign.
+
+```gdx
+values:
+    doubled: ratio * 2
+    half: 1 / 2.0
+```
+
+An operand of any other type, including `any`, is the error `GDX2306`. A value of the type `any` is converted first (section 17). A nullable operand is the error `GDX2304` (section 5.7).
+
+Overflow, division by zero and a result that is not a finite number are errors. Section 3 and section 4 of [portability.md](portability.md) define them exactly.
 
 ## 8.6. Function calls
 
@@ -1183,6 +1281,18 @@ json.decode[Server](body, at: "/data")
 
 Positional arguments must precede named arguments.
 
+A call is bound to the contract of the function (section 30.6) in this order:
+
+1. Positional arguments bind to the arguments of the contract in their order. If there are more, they bind to the variadic argument, or the call has too many arguments (`GDX2201`).
+2. A named argument binds to the argument of that name. An unknown name is `GDX2202`. An argument that is bound twice is `GDX2204`. An argument that the contract marks as named cannot be bound by position.
+3. An argument that is not bound and has no default is `GDX2203`.
+4. Type parameters that are not written in brackets are inferred from the arguments, then from the expected type of the call. A type parameter that is still unknown is `GDX2307`. A type argument that does not satisfy its constraint is `GDX2305`.
+5. Every argument must have the type that the contract requires (`GDX2301`).
+
+In a pipeline the value on the left is the first positional argument. If it does not have the required type, the error is `GDX2302`.
+
+If a function has several signatures, the checker tries them in the order of the contract and uses the first one that binds without an error. If none does, the error is `GDX2301` at the name of the function, or `GDX2302` for a pipeline stage.
+
 ## 8.7. Flow-sensitive type checking
 
 The checker narrows types using conditions.
@@ -1197,6 +1307,115 @@ message "Description: $description":
 Inside the command arguments, `description` is known to be a non-null string.
 
 Type narrowing applies to guards, short-circuit expressions, conditional branches, collection filters and result predicates.
+
+## 8.8. Equality, ordering and membership
+
+`a == b` and `a != b` require that both operands have the same type, or that one has the nullable form of the type of the other. The literal `null` can be compared with a value of any nullable type. Other combinations, such as an `int` with a `string` or with a `float`, are the error `GDX2306`.
+
+| Type | Two values are equal when |
+|---|---|
+| `int`, `float`, `bool`, `duration` | They are the same number or truth value |
+| `string` | They have the same code points; no normalization takes place |
+| `datetime` | They are the same instant |
+| `bytes` | They have the same octets |
+| `null` | Always |
+| `T?` | Both are null, or neither is and the values are equal |
+| `list[T]` | They have the same length and equal elements at every index |
+| `map[T]` | They have the same keys and equal values for every key |
+| Record | Every field is missing in both, or present in both with equal values |
+| `any` | They have the same dynamic type and are equal by the rule of that type |
+
+Under `any`, the integer `1` and the float `1.0` are different values. A value of the type `any` can be compared with a value of any data type.
+
+A possibly missing operand is an error (section 5.7). Inside a record a missing field equals a missing field and nothing else.
+
+`<`, `<=`, `>` and `>=` require two operands of the same ordered type (section 4.8). Strings are ordered by code point. Lists, maps, records and `bool` have no order.
+
+`x in c` and `x not in c` accept:
+
+| Right operand | Left operand | True when |
+|---|---|---|
+| `list[T]` | `T` | An element equals `x` |
+| `map[T]` | `string` | `x` is a key |
+
+A substring test uses `contains`.
+
+`x is T` is true when `x` has the type `T`. It is useful for a value of the type `any` or of a nullable type, and it narrows the type of `x`. For `any` the test is dynamic and complete: `x is list[string]` checks every element.
+
+## 8.9. Choosing a value with match
+
+`match` chooses one of several values by comparing a subject with constant patterns.
+
+```gdx
+param system: string
+
+values:
+    family: match system
+        "debian", "ubuntu": "debian"
+        "rhel", "rocky", "almalinux": "redhat"
+
+    packages: match family
+        "debian": ["apache2", "ca-certificates"]
+        "redhat": ["httpd", "mod_ssl", "ca-certificates"]
+
+    unit: match family
+        "debian": "apache2.service"
+        else: "httpd.service"
+```
+
+Rules:
+
+- The subject has the type `string`, `int` or `bool`. It is evaluated once.
+- A pattern is a literal of the type of the subject: a string without interpolation, an integer with an optional minus sign, `true` or `false`.
+- A case can list several patterns. A pattern can occur only once in a `match` (`GDX2309`).
+- The value of the `match` is the value of the case that has a pattern equal to the subject. Only that value is evaluated.
+- `else` is the last case. It is chosen when no pattern is equal.
+- Without `else`, a subject that equals no pattern is the evaluation error `GDX4010`. The error names the subject and its value.
+- The values of all cases must have a common type, as the elements of a list do. It is the type of the `match`.
+
+A case can hold any value, including a block and another `match`.
+
+```gdx
+values:
+    modules: match family
+        "debian": "/usr/lib/apache2/modules"
+        "redhat": match machine
+            "x86_64", "aarch64": "/usr/lib64/httpd/modules"
+            else: "/usr/lib/httpd/modules"
+```
+
+The subject can be a number or a truth value.
+
+```gdx
+exec ["systemctl", "is-active", "--quiet", unit] as probe:
+    readOnly: true
+    okCodes: [0, 3, 4]
+
+values:
+    state: match probe.exitCode ?? -1
+        0: "running"
+        3: "stopped"
+        4: "unknown"
+        -1: "not started"
+
+    action: match enabled
+        true: 'enable'
+        false: 'disable'
+```
+
+`match` is written on its own lines, like `collect`. A choice inside a line uses `if ... else`.
+
+A `match` step chooses steps in the same way (section 14.9).
+
+## 8.10. Constant expressions
+
+A constant expression is a literal, or an operator, a standard function, a list or a record applied to constant expressions only. It contains no name of a parameter, value, result or resource.
+
+The checker evaluates every constant expression that is not part of a larger one. If the evaluation fails, the checker reports the evaluation error with its own code, for example `GDX4002` for `1 / 0`.
+
+The checker also checks a constant argument against the limits of its contract, such as `minimum`, before the program runs.
+
+The default of a record field must be a constant expression (`GDX2208`).
 
 ---
 
@@ -1338,6 +1557,8 @@ message "User: \"$name\""
 
 Unknown escapes are compilation errors.
 
+`\uXXXX` names a UTF-16 code unit. Two escapes that form a surrogate pair give one character. Half of a pair is an error.
+
 ## 10.3. Literal strings
 
 ```gdx
@@ -1383,7 +1604,20 @@ message "Region: $(region ?? 'default')"
 
 Only non-null scalar values may be interpolated directly.
 
-Records, lists, maps, bytes, missing values and null require explicit handling.
+Records, lists, maps, bytes, missing values and null require explicit handling. So does a value of the type `any`.
+
+An interpolated value has the text that `convert[string]` gives for it:
+
+| Type | Text | Example |
+|---|---|---|
+| `string` | The string itself | `web01` |
+| `int` | Decimal digits, with `-` for a negative number | `8080` |
+| `float` | The shortest decimal number that gives the same float, always with a `.` or an exponent | `0.75`, `2.0`, `1e+21` |
+| `bool` | `true` or `false` | `true` |
+| `duration` | Whole numbers and units from `h` down to `ns`, without zero parts | `1h30m`, `1s500ms`, `0s` |
+| `datetime` | RFC 3339 in UTC with `Z` | `2026-03-01T12:00:00Z` |
+
+Section 9 of [portability.md](portability.md) defines these forms exactly.
 
 Interpolation occurs exactly once.
 
@@ -1685,6 +1919,7 @@ The following properties belong to the execution language.
 ```text
 each
 when
+description
 concurrency
 maxFailures
 policy
@@ -1755,6 +1990,36 @@ Dry-run execution must follow the configured trust policy for author-provided as
 
 A read-only operation cannot report a managed-state change.
 
+## 12.8. Descriptions
+
+An operation can say what it does in words for the person who watches the run.
+
+```gdx
+exec ["apt-get", "install", "--yes", name]:
+    each: name in packages
+    description: "Installing $name"
+
+    policy:
+        attempts: 3
+        delay: 5s
+```
+
+`description` is a structural property of a command and of a module invocation, in every form: direct, `include` and `embed`. A group has its name instead.
+
+Rules:
+
+- The value is an expression of the type `string`.
+- It is a public sink: a sensitive value is rejected (section 24.4).
+- It can use the bindings that the arguments of the operation can use, including the iteration variable. It cannot use `result`.
+- It is evaluated once for every execution of the operation, after the guard was found true and before the arguments are evaluated. Retries do not evaluate it again.
+- When the guard is false, the description is not evaluated.
+- If its evaluation fails, the operation fails and does not start.
+- An operation has at most one description. A trait and `defaults` cannot set it.
+
+The engine reports the description in the events of the operation. How a tool shows an operation that has no description is not defined by the language.
+
+An argument of an extension that is named `description` is supplied through `args` (section 12.5).
+
 ---
 
 # 13. GDX modules as commands
@@ -1794,6 +2059,12 @@ An imported module alias may be used in two contexts.
 | Scenario invocation | `retention "/opt/releases"` |
 
 The syntactic context determines which interpretation applies.
+
+A path that starts with `./` or `../` is relative to the directory of the file that contains it. Its parts are separated by `/` on every system. It cannot leave the root of the project. Two paths name the same module when they are equal after `.` and `..` were resolved; the comparison is exact and case-sensitive.
+
+The same rules hold for the paths of `include`, `embed`, static resources and external templates.
+
+A module resolver maps a path to source text. A command-line tool reads a directory, a program can hold the files inside itself, and a compiler can resolve them while it builds. The result is the same in all three: the path rules do not depend on where the files are stored.
 
 ## 13.3. Direct invocation
 
@@ -1968,7 +2239,10 @@ Resolution follows the declared symbol table.
 | `exec` | Registered unqualified operation |
 | `retention` | Imported scenario entry point |
 | `remote.exec` | Operation provided by the bound session |
+| `remote.systemd.service` | Extension command that is applied to the bound session |
 | `inventory.servers` | Registered extension operation |
+
+The first name of the head decides. If it is a session, the rest of the head names an operation of the type of the session, or of an interface that the type implements, or a command whose receiver is that type or interface (section 25.8).
 
 The compiler must reject conflicts between:
 
@@ -2192,6 +2466,59 @@ An empty input collection produces a successful empty aggregate.
 
 The number of published items must not be interpreted as the number of actual state changes.
 
+## 14.9. Choosing steps with match
+
+A `match` step runs the steps of one case. The cases follow the rules of section 8.9.
+
+```gdx
+import "./install-debian.gdx" as installDebian
+import "./install-redhat.gdx" as installRedhat
+
+param release: string
+
+session target: host
+
+target.facts as machine
+
+match machine.output.os.id as install:
+    "debian", "ubuntu":
+        installDebian release as done:
+            using:
+                target: target
+
+        output: done.output
+
+    "rhel", "rocky", "almalinux":
+        installRedhat release as done:
+            using:
+                target: target
+
+        output: done.output
+
+message "Installed $(install.output)"
+```
+
+Every module is imported with a static path, and every case is checked, whichever case a run takes. No path is computed while the program runs.
+
+Rules:
+
+- The subject is evaluated once, when execution reaches the step.
+- The steps of the chosen case run in order. The other cases do not run and publish nothing.
+- Without `else`, a subject that equals no pattern fails the step with the error `GDX4010`. The outcome is `notStarted`.
+- Every case has its own scope. The names that it binds are private. Two cases can bind the same name.
+- A case can end with `output` or `outputs`. The outputs of all cases must have a common type.
+- The result of the step has the common result fields. `changed` and `failed` follow the rules of a group. `output` is the output of the chosen case. It is possibly missing if a case has no output.
+- A `match` step has no guard, no repetition and no policy of its own. A group around it provides them.
+- In a plan, a subject that is not yet known makes every case a possible continuation.
+
+When no case should apply for some values, write a guard instead:
+
+```gdx
+exec ["setenforce", "0"]:
+    when: family == "redhat"
+    description: "Switching SELinux to permissive mode"
+```
+
 ---
 
 # 15. Groups and concurrency
@@ -2349,6 +2676,31 @@ h.file entry.path:
 is equivalent to a group containing one operation with the same iteration, scheduling and result semantics.
 
 The implementation may normalize both constructs into a common execution representation.
+
+## 15.8. Batches
+
+`concurrency` is a sliding window: a new iteration starts as soon as one has finished. Work in batches, with a check after every batch, iterates over the batches that `chunk` makes.
+
+```gdx
+param servers: list[string]
+
+group "Rolling update":
+    each: batch in chunk(servers, 2)
+
+    steps:
+        group "Batch":
+            each: server in batch
+            concurrency: 2
+
+            steps:
+                include "./update.gdx":
+                    host: server
+
+        http.check "https://$(batch[0])/health":
+            expect: 200
+```
+
+The outer group has the default concurrency of one, so the batches run one after another. A batch that fails stops the run before the next batch starts.
 
 ---
 
@@ -2510,6 +2862,17 @@ values:
 
 Parsing is strict.
 
+| Target | Accepted text | Examples |
+|---|---|---|
+| `int` | Decimal digits with an optional `-` | `8080`, `-1`, `007` |
+| `float` | A decimal number with an optional `-`, fraction and exponent | `0.75`, `3`, `1e-3` |
+| `bool` | `true` or `false` | `true` |
+| `duration` | The form of a duration literal with an optional `-` | `30s`, `1h30m`, `-1.5s` |
+| `datetime` | RFC 3339 with `T`, and with `Z` or a numeric offset | `2026-03-01T12:00:00+01:00` |
+| `string` | Any text | |
+
+Nothing else is accepted: no white space around the value, no `+`, no digit separators, no other spelling of a truth value. Text that does not fit is the error `GDX4006`. Section 10 of [portability.md](portability.md) gives the exact grammar for each type.
+
 Whitespace normalization is explicit.
 
 ```gdx
@@ -2534,6 +2897,24 @@ Lossy conversion is prohibited.
 ```gdx
 convert[int](42.7)    # Error
 ```
+
+`convert` never reads text as a number; that is the task of `parse`. These conversions exist:
+
+| From | To | Condition |
+|---|---|---|
+| `int` | `float` | The float has exactly the value of the integer |
+| `float` | `int` | The float has no fraction and is in the range of `int` |
+| Any scalar type | `string` | Always; the text form of section 10.4 |
+| `string` | `bytes` | Always; the UTF-8 encoding |
+| `bytes` | `string` | The bytes are valid UTF-8 |
+| `T?` | `T` | The value is not null |
+| `any` | `T` | The value has the type `T`, or converts to it by a rule of this table |
+| `list[A]`, `map[A]` | `list[B]`, `map[B]` | Every element converts from `A` to `B` |
+| `T` | `T`, `T?` or `any` | Always |
+
+A pair that is not in the table is the error `GDX2301`. A value that does not meet the condition is the error `GDX4006`.
+
+`bind[T]` builds a value of a record type, or of a type that contains records, from data that is already decoded: a value of the type `any`, a map, or another record. It follows the rules of `json.decode[T]`: it applies the defaults of missing fields, and it rejects unknown fields, missing required fields and values of a wrong type with the error `GDX6103`.
 
 ## 17.4. External document decoding
 
@@ -2602,6 +2983,38 @@ parse[int]("invalid") ?? 8080
 The preceding expression fails.
 
 The fallback operator cannot hide conversion errors.
+
+## 17.8. Extracting values from text
+
+The output of a command is text. Regular expressions extract values from it.
+
+```gdx
+exec ["nginx", "-v"] as probe:
+    readOnly: true
+
+    policy:
+        allowFail: true
+
+values:
+    found: regex.find(probe.stderr ?? "", 'nginx/([0-9]+\.[0-9]+\.[0-9]+)')
+    installed: found[1] if found is present else ""
+    outdated: installed == "" or version.lt(installed, "1.26.0")
+```
+
+| Function | Result |
+|---|---|
+| `regex.matches(text, pattern)` | Whether the pattern matches somewhere in the text |
+| `regex.find(text, pattern)` | The first match as a list: the whole match, then one element for every group. Missing if there is no match |
+| `regex.findAll(text, pattern)` | All matches, each as for `regex.find` |
+| `regex.replace(text, pattern, replacement)` | The text with every match replaced; `$1` in the replacement inserts a group |
+| `regex.split(text, pattern)` | The parts of the text between the matches |
+| `regex.escape(text)` | A pattern that matches the text literally |
+
+The syntax is a fixed subset of the RE2 syntax, with the same meaning in every implementation. It has no backreferences and no lookaround. `\d`, `\w`, `\s` and `\b` cover ASCII only. Section 14 of [portability.md](portability.md) defines the syntax and the matching rules.
+
+A pattern is best written as a literal string in single quotes, where a backslash has no other meaning. The checker validates a pattern that is a constant (`GDX2310`). A pattern that is computed is validated when it is used (`GDX4011`).
+
+A document in JSON or YAML is decoded, not matched (section 17.4).
 
 ---
 
@@ -3035,8 +3448,9 @@ A trait targeting an imported scenario is checked against its public argument co
 
 ```gdx
 exec ["go", "test", "./..."] as tests:
+    description: "Run application tests"
+
     policy:
-        description: "Run application tests"
         timeout: 5m
         attempts: 3
         delay: 5s
@@ -3049,7 +3463,6 @@ exec ["go", "test", "./..."] as tests:
 
 | Property | Type | Default |
 |---|---|---|
-| `description` | `string` | Generated |
 | `timeout` | `duration?` | Inherited |
 | `attempts` | `int` | `1` |
 | `delay` | `duration` | `0s` |
@@ -3064,6 +3477,8 @@ exec ["go", "test", "./..."] as tests:
 `attempts` includes the initial attempt.
 
 Negative retry delays and non-positive attempt counts are invalid.
+
+The description of an operation is not a policy. It is a property of the operation (section 12.8).
 
 ## 21.2. Timeout
 
@@ -3408,6 +3823,61 @@ Extensions identify arguments that support sensitive values.
 
 Process command-line arguments and public diagnostic messages reject sensitive data by default.
 
+Every place that receives a value is a sink of one of three classes.
+
+| Class | A sensitive value is | Examples |
+|---|---|---|
+| Protected | Accepted. The engine uses the value and never shows it | `stdin`, the values of `env`, HTTP headers, the `content` of a file, the credentials of a session |
+| Exposing | Accepted only when the author marked it with `expose` | The arguments of a process |
+| Public | Rejected | `message`, `description`, the name of a group, a path, a data parameter of a module |
+
+The contract of an operation gives the class of each argument (section 30.12). An argument without a class is public. A sensitive value in the wrong sink is the error `GDX2401`.
+
+### Secrets in process arguments
+
+Some programs accept a password only as an argument. Other users of the same machine can then read it in the process list. The author accepts this explicitly:
+
+```gdx
+secret registryToken: string
+
+exec ["registry-cli", "login", "--username", "deploy", "--password", expose(registryToken)]:
+    description: "Logging in to the registry"
+```
+
+`expose(value)` returns its argument. It adds a mark for the checker and changes nothing else:
+
+- The value stays sensitive. The engine redacts it in every output, and a public sink rejects it.
+- An exposing sink accepts a sensitive value only if it has the mark.
+- A value that is computed from marked values and public values has the mark: `expose("--password=$registryToken")` and `"--password=$(expose(registryToken))"` are both accepted.
+- A value that is computed from any sensitive value without the mark does not have it.
+- The mark does not pass through `using`, a parameter or an output. A module that receives a secret calls `expose` itself.
+
+Where a program can read the secret from its standard input, from the environment or from a file, that way is safer and needs no mark.
+
+### Environment variables and files
+
+The values of `env` are a protected sink. The names of the variables are public.
+
+A session provider passes a sensitive environment value privately. It never puts the value into a process argument or into the text of a command line, also not on a remote machine. If it cannot do so, the operation fails before it starts.
+
+The `content` of a file is a protected sink:
+
+- The engine does not show sensitive content in a diff, a plan or an event. It reports only that the content changes.
+- The file has its final permissions from the moment it holds the content. It is never readable more widely in between, and neither is a temporary copy.
+- If the content is sensitive and no permissions are given, the file is created with the permissions `0o600`.
+
+### Module boundaries
+
+A data parameter is a public sink. A sensitive value reaches a module through a `secret` declaration and `using`:
+
+```gdx
+login:
+    using:
+        token: "Bearer $registryToken"
+```
+
+The output of a module can be sensitive. The caller then holds a sensitive value without a mark.
+
 ## 24.5. Lifecycle
 
 Secret providers may implement lazy resolution, expiration, rotation, caching, renewal and audit events.
@@ -3421,6 +3891,14 @@ Retrieval failures cannot silently produce ordinary missing values.
 Sensitive values must remain protected in logs, errors, stack traces, debugger variables, execution history, dry-run output, configuration diffs and reports.
 
 Public serialization of sensitive data is prohibited.
+
+A sensitive value is redacted as a whole. No part of it is shown, also not the public text around an interpolated secret. Each element of a list is redacted on its own, so the other arguments of a process stay readable:
+
+```text
+registry-cli login --username deploy --password [redacted]
+```
+
+The text that stands for a redacted value in a message is not defined. In events and plans a redacted value has a form of its own (portability.md, section 16).
 
 ---
 
@@ -3526,6 +4004,90 @@ A group declaring sessions under `each` creates separate session instances for e
 Session providers declare their concurrency capabilities.
 
 The execution engine must respect provider limits independently of group concurrency limits.
+
+## 25.8. Session interfaces
+
+A session interface is an abstract session type. It names operations with fixed contracts. Several session types can implement it.
+
+The core library defines the interface `host`: a machine that runs processes and holds files. Its operations are `exec`, `readfile`, `writefile`, `fs.stat` and `fs.list` (section 31.3).
+
+| Session type | Provided by | The machine is |
+|---|---|---|
+| `local` | Core library | The machine that runs the engine |
+| `sudo` | Core library | The machine of another session, as another user |
+| `ssh` | `godexer/ssh` | A remote machine |
+| A container type | An extension | A container |
+
+A module that needs only the operations of `host` declares the interface.
+
+```gdx
+primary param unit: string
+
+session target: host
+
+target.exec ["systemctl", "restart", unit]:
+    description: "Restarting $unit"
+```
+
+The caller binds a session of any type that implements `host`.
+
+```gdx
+import "./restart.gdx" as restart
+
+param server: string
+
+secret deployKey: ssh.identity
+
+sessions:
+    here: local
+
+    remote: ssh
+        host: server
+        user: "deploy"
+        identity: deployKey
+
+restart "nginx.service":
+    using:
+        target: here
+
+restart "nginx.service":
+    using:
+        target: remote
+```
+
+Rules:
+
+- A session of the type `S` is accepted where `session[I]` is required if `S` implements the interface `I`. A session of the type `I` is not accepted where `S` is required.
+- Through a name of the type `session[I]`, only the operations of `I` and the commands whose receiver is `I` are available.
+- An operation of an interface has one contract. A session type cannot change its arguments or its result.
+- An extension can declare a command whose receiver is an interface. The command works with every session type that implements the interface: `remote.systemd.service "nginx"`.
+- A session type whose settings all have defaults is declared without a block, as `here: local` above.
+
+An operation of `host`, and a command whose receiver is `host`, can also be written without a session. It then acts on the machine that runs the engine. `exec ["go", "version"]` is the same operation as `here.exec ["go", "version"]`.
+
+## 25.9. Sessions that use another session
+
+The settings of a session can include another session. The new session then works through the other one.
+
+```gdx
+sessions:
+    remote: ssh
+        host: server
+        user: "deploy"
+        identity: deployKey
+
+    admin: sudo
+        via: remote
+        user: "root"
+
+remote.exec ["id", "--user", "--name"]
+
+admin.exec ["systemctl", "restart", "nginx.service"]
+```
+
+Both sessions implement `host`. An operation chooses its privileges by the session that it names. A module that declares `session target: host` receives the privileges that its caller decides to pass, and does not need to know about them.
+
+A session cannot outlive a session that it uses. A cycle between sessions is rejected.
 
 ---
 
@@ -3760,6 +4322,7 @@ Record field names and argument labels do not establish lexical variables.
 | Invocation | Module or include call site |
 | Embed | Customized scenario invocation |
 | Group | Logical operation group |
+| Case | Chosen case of a `match` step |
 | Iteration | One collection element |
 | Slot | Extension point |
 | Fill | Supplied implementation |
@@ -3955,6 +4518,8 @@ Validation does not execute external commands or retrieve dynamic secret values.
 
 ## 29.4. Diagnostics
 
+Every diagnostic has a code. [diagnostics.yaml](diagnostics.yaml) lists the codes and says which position each of them has. The code and the position are part of the language. The text of a message is not: an implementation can word and translate it freely.
+
 Example:
 
 ```text
@@ -4132,9 +4697,11 @@ commands:
       cmd:
         type: list[string]
         required: true
+        sensitive: expose
 
       env:
         type: map[string]
+        sensitive: accept
 
       workdir:
         type: string
@@ -4178,6 +4745,8 @@ h.exec ["ls", "-1", dir] as ls:
 `receiver` identifies the required session type.
 
 The operation's primary argument, named fields and result fields are checked without executing it.
+
+The manifest above shows the form of a command contract. A session type that implements an interface does not declare the operations of the interface again (section 30.11): the real `exec` belongs to the interface `host`.
 
 ## 30.5. File operation extension
 
@@ -4273,6 +4842,33 @@ A registered pure function is automatically available in pipeline syntax.
 
 No separate pipeline registration is necessary.
 
+A function contract has these keys.
+
+| Key | Meaning |
+|---|---|
+| `typeParameters` | The type parameters, each with `name` and an optional `constraint` (section 4.8) |
+| `typeParameters[].explicit` | The type argument is written in brackets at the call: `parse[int]` |
+| `arguments` | The arguments in their order, each with `name` and `type` |
+| `arguments[].default` | The value of an argument that the call omits, in the notation of portability.md, section 16. An argument without a default is required |
+| `arguments[].named` | The argument is bound by name only |
+| `arguments[].variadic` | The last positional argument; it takes zero or more further values |
+| `arguments[].lazy` | The argument is evaluated only if the function needs it |
+| `arguments[].missing` | The argument accepts a possibly missing value (section 5.7) |
+| `arguments[].minimum`, `maximum` | Limits of an `int` argument |
+| `arguments[].format` | The form of a `string` argument: `regex`, `json-pointer` or `version` |
+| `returns` | The type of the result |
+| `returnsMissing` | The result can be missing |
+| `overloads` | Several signatures of one function, each with the keys above |
+| `rule` | The name of a rule of this specification that the signature cannot express |
+| `errors` | The evaluation errors of the function, each with `code` and `when` |
+| `pure`, `deterministic` | Both are `true` when omitted |
+
+A type in a contract is written in the grammar of section 33.2. The name of a type parameter stands for a type.
+
+[contracts/functions.yaml](contracts/functions.yaml) holds the contracts of all standard functions. It is normative.
+
+A function is always pure. A function that is not deterministic, such as one that makes a random value, says so with `deterministic: false`; it is not a constant expression, and a plan shows its result as unknown.
+
 ## 30.7. Session provider contracts
 
 ```yaml
@@ -4355,6 +4951,119 @@ Consumers use the same invocation syntax for registered operations and GDX-defin
 
 Implementation ownership and execution boundaries remain visible through contract inspection and debugging.
 
+An extension can also publish a GDX module as a command of its namespace. The command contract names the module instead of native code.
+
+```yaml
+name: service
+version: 1.0.0
+language: 2
+
+commands:
+  unit:
+    receiver: host
+    module: ./unit.gdx
+    session: target
+```
+
+The parameters, the primary parameter and the output of the module are the arguments, the primary argument and the output of the command. `session` names the session declaration of the module that receives the receiver of the command.
+
+Such a command needs nothing from an engine or a compilation target beyond the operations that its module uses. The higher operations of the standard library are written this way (section 31.3).
+
+## 30.11. Session interfaces
+
+An extension declares a session interface (section 25.8) with its operations.
+
+```yaml
+name: core
+language: 2
+
+interfaces:
+  host:
+    default: local
+
+    commands:
+      exec:
+        primary: cmd
+
+        arguments:
+          cmd:
+            type: list[string]
+            required: true
+            sensitive: expose
+
+          stdin:
+            type: string
+            sensitive: accept
+
+        result:
+          stdout:
+            type: string
+            optional: true
+
+sessions:
+  local:
+    implements: [host]
+
+  sudo:
+    implements: [host]
+
+    arguments:
+      via:
+        type: session[host]
+        required: true
+
+      user:
+        type: string
+        default: root
+```
+
+| Key | Meaning |
+|---|---|
+| `interfaces.<name>.commands` | The operations of the interface. They have the form of a command contract without `receiver` |
+| `interfaces.<name>.default` | The session type that an invocation without a session uses. It needs no settings |
+| `sessions.<name>.implements` | The interfaces that the session type implements |
+
+A command of any extension can name an interface as its `receiver`.
+
+A session type named like its extension is written with the alias of the extension alone: `ssh`, not `ssh.ssh`. The names of the core library have no prefix.
+
+## 30.12. Sinks in contracts
+
+The key `sensitive` of an argument gives its sink class (section 24.4).
+
+| Value | Class |
+|---|---|
+| `accept` | Protected |
+| `expose` | Exposing |
+| `reject` or no key | Public |
+
+For a list or a map the class holds for every element. The keys of a map are always public.
+
+A result field with `sensitive: true` is always sensitive.
+
+The result field `output` gives the type of the published output of an operation.
+
+## 30.13. Types in contracts
+
+An extension declares its record types under `types`, each with `fields`. A field has `type`, and optionally `optional` or `default`, with the meaning of section 4.3.
+
+A contract uses the types of this specification and the types that contracts declare. It names no type, package or symbol of a programming language. How a contract name maps to code is the business of an engine or of a compilation target.
+
+## 30.14. Engines and compilation targets
+
+A scenario is checked against contracts, never against code. The same contracts describe:
+
+- An operation that is built into an engine.
+- An operation of an extension that runs as a separate process.
+- An operation in the runtime library of a compilation target.
+- An operation that is a GDX module (section 30.10).
+
+An engine and a compilation target each publish a profile: the extensions, session types, operations and optional capabilities that they provide. The checker receives the profile of the place where the scenario will run.
+
+A scenario that uses something outside the profile is rejected by the checker with the error `GDX2104`, at the place of the use. It does not fail during the run.
+
+A compiler generates code from the checked plan. It can target any programming language. A target provides the values, operators and standard functions of this specification, the execution rules, and the primitive operations of section 31.3. [README.md](README.md) says how a target shows that it conforms.
+
 ---
 
 # 31. Standard library
@@ -4365,7 +5074,8 @@ Implementation ownership and execution boundaries remain visible through contrac
 |---|---|
 | Presence | `default` |
 | Strings | `trim`, `lower`, `upper`, `split`, `join`, `lines`, `replace`, `startsWith`, `endsWith`, `contains` |
-| Collections | `len`, `at`, `first`, `last`, `flatten`, `unique`, `reverse`, `take`, `drop` |
+| Regular expressions | `regex.matches`, `regex.find`, `regex.findAll`, `regex.replace`, `regex.split`, `regex.escape` |
+| Collections | `len`, `at`, `first`, `last`, `flatten`, `unique`, `reverse`, `take`, `drop`, `chunk` |
 | Maps | `keys`, `values`, `merge`, `pick`, `omit`, `emptyMap` |
 | Ordering | `sort`, `sortBy` |
 | Numeric | `min`, `max`, `floor`, `ceil`, `round` |
@@ -4373,8 +5083,18 @@ Implementation ownership and execution boundaries remain visible through contrac
 | Serialization | `json`, `yaml` |
 | Decoding | `json.decode[T]`, `yaml.decode[T]` |
 | Templates | `render` |
-| Escaping | `quote.gdx`, `escape.html`, `escape.xml`, `escape.url` |
+| Escaping | `quote.gdx`, `quote.sh`, `escape.html`, `escape.xml`, `escape.url` |
 | Versions | `version.lt`, `version.le`, `version.eq`, `version.ge`, `version.gt` |
+| Secrets | `expose` |
+
+The signature of every function, with its error cases, is in [contracts/functions.yaml](contracts/functions.yaml). Where a function works on text, numbers or documents, [portability.md](portability.md) defines the result exactly.
+
+`quote.sh` quotes a value for a POSIX shell. Use it for every value that is inserted into the text of a shell command:
+
+```gdx
+exec ["sh", "-c", "umask 027 && touch $(quote.sh(path))"]:
+    description: "Creating $path"
+```
 
 ## 31.2. Collection function contracts
 
@@ -4407,7 +5127,7 @@ drop[T](
 
 ### `trim`
 
-Removes leading and trailing whitespace.
+Removes leading and trailing whitespace: the characters U+0009, U+000A, U+000C, U+000D and U+0020.
 
 ### `lines`
 
@@ -4459,14 +5179,42 @@ All collection-transforming functions preserve their input collections.
 |---|---|---|
 | `message` | `string` | Emit a public message |
 | `sleep` | `duration` | Wait with cancellation support |
+| `fail` | `string` | Fail with a message |
 | `exec` | `list[string]` | Execute a local process |
 | `readfile` | `string` | Read a runtime file |
 | `writefile` | `string` | Manage file contents |
 | `fs.stat` | `string` | Inspect filesystem state |
 | `fs.list` | `string` | Return structured directory entries |
+| `facts` | None | Describe the machine: operating system, version, architecture |
 | `password` | `string` | Obtain protected interactive input |
 
 SSH, HTTP, inventory, package management, databases and cloud integrations are supplied through extensions.
+
+`exec`, `readfile`, `writefile`, `fs.stat` and `fs.list` are the operations of the interface `host` (section 25.8). `facts` is a command whose receiver is `host`. Without a session they act on the machine that runs the engine; with a session they act on its machine.
+
+```gdx
+session target: host
+
+target.facts as machine
+
+fail "The system $(machine.output.os.id) is not supported":
+    when: machine.output.os.id not in ["debian", "ubuntu"]
+```
+
+`fail` always fails. Its result has the status `failed` and the outcome `completed`. Together with a guard it states a requirement of the scenario.
+
+The operations fall into two layers.
+
+| Layer | Operations | Implemented by |
+|---|---|---|
+| Primitive | `message`, `sleep`, `fail`, `password`, the operations of `host`, and every session type | An engine or the runtime library of a compilation target, in its own language |
+| Composed | `facts`, and the operations for packages, services, users and similar state | GDX modules on top of `host` (section 30.10) |
+
+The primitive layer is small on purpose. It is all that a new engine or a new compilation target has to write. Its profile (section 30.14) lists the session types that it has; `local` is always among them.
+
+A composed operation is compiled or interpreted like any module. An engine can replace it with native code if the contract and the observable behavior stay the same.
+
+[contracts/core.yaml](contracts/core.yaml) holds the contracts of the operations in this section.
 
 ---
 
@@ -4584,6 +5332,9 @@ content: !literal |
 | Managed `sessions` | `sessions` |
 | Command | `type`, `id`, `args` |
 | `when` | `when` |
+| `description` | `description` |
+| `match` step | `match`, `id`, `cases` with `values`, `steps` and `output`, and `else` |
+| `match` value | A mapping tagged `!match` with `on`, `cases` with `values` and `value`, and `else` |
 | `each` | `each.as`, `each.in`, optional `each.key` |
 | `group` | `group`, `steps` |
 | `include` | `include`, `args`, `forward`, `using` |
@@ -4675,6 +5426,7 @@ Step
     | Include
     | Group
     | Slot
+    | MatchStep
 
 Suite
     = NL IN Item+ OUT
@@ -4741,7 +5493,7 @@ Sessions
     = "sessions" ":" NL IN SessionDef+ OUT
 
 SessionDef
-    = ID ":" QName Fields
+    = ID ":" QName (Fields | NL)
 
 Defaults
     = "defaults" ("for" QName)? ":" Fields
@@ -4822,6 +5574,7 @@ Part
     = Each
     | Limit
     | Guard
+    | Describe
     | Use
     | Forward
     | Using
@@ -4838,6 +5591,9 @@ ArgsBlock
 
 Guard
     = "when" ":" Expr NL
+
+Describe
+    = "description" ":" Expr NL
 
 Each
     = "each" ":" ID
@@ -4884,6 +5640,26 @@ GroupPart
     | Hook
     | Output
     | "steps" ":" Suite
+
+MatchStep
+    = "match" Expr Alias?
+      ":" NL IN Case+ ElseCase? OUT
+
+Case
+    = Patterns ":" Impl
+
+ElseCase
+    = "else" ":" Impl
+
+Patterns
+    = Pattern ("," Pattern)*
+
+Pattern
+    = "-"? NUM
+    | STR
+    | RAW
+    | "true"
+    | "false"
 ```
 
 ## 33.8. Includes and embedding
@@ -4947,6 +5723,7 @@ Key
 Value
     = BLOCK
     | Collect
+    | MatchValue
     | Construct
     | Fields
     | Elements
@@ -4960,6 +5737,15 @@ CollectPart
     | Guard
     | "key" ":" Expr NL
     | "item" ":" Value
+
+MatchValue
+    = "match" Expr NL IN Arm+ ElseArm? OUT
+
+Arm
+    = Patterns ":" Value
+
+ElseArm
+    = "else" ":" Value
 
 Construct
     = Type NL IN (Forward | Field)+ OUT
@@ -5202,13 +5988,14 @@ group
 include
 embed
 slot
+match
 output
 outputs
 ```
 
 ### `VAR`
 
-An expression root excludes literal and operator keywords.
+An expression root excludes literal and operator keywords, and the word that starts a selection.
 
 ```text
 true
@@ -5225,6 +6012,7 @@ has
 in
 missing
 present
+match
 ```
 
 ### `TID`
@@ -5249,6 +6037,7 @@ each
 concurrency
 maxFailures
 when
+description
 using
 always
 policy
@@ -5353,7 +6142,10 @@ Further rules:
 | Record field | Optional marker and default cannot coexist |
 | Invocation | At most one primary argument |
 | Invocation | At most one guard, policy and output declaration |
+| Operation, group, slot, section, collection | `each`, `when`, `description`, `concurrency`, `maxFailures`, `policy`, `notify`, `using`, `args`, `key` and `separator` at most once each |
 | Invocation | Every input is bound at most once explicitly |
+| Call | Positional arguments precede named arguments |
+| Match | A pattern is a string without interpolation, a number, `true` or `false` |
 | Group | Exactly one `steps` block |
 | Repeated operation | Exactly one `each` |
 | Single operation | `concurrency` and `maxFailures` require `each` |
@@ -5565,6 +6357,58 @@ The `SlotKey` token class excludes `optional`.
 
 **Resolution:** the optional marker is recognized exclusively as a structural slot property.
 
+## 34.13. Match versus invocation, construction and expression
+
+```gdx
+match family:
+    "debian":
+        exec ["apt-get", "update"]
+
+    else:
+        exec ["dnf", "makecache"]
+```
+
+Without a restriction, the first line could invoke a command named `match` with the primary argument `family`, and `else` could be one of its arguments.
+
+```gdx
+values:
+    tool: match [family]
+        "debian": "apt-get"
+```
+
+Here `match[family]` could be a generic type followed by a record constructor, and `match (family)` at the end of a line could be a function call.
+
+The `VAR` token class excludes `match`, and so do `ROOT` and `TID`.
+
+**Resolution:** `match` at the start of a statement or of a value always introduces a selection. No value, type or command can have this name. A field or a function in a namespace can: `regex.matches` and `result.match` are not affected.
+
+## 34.14. Description versus ordinary argument
+
+```gdx
+exec ["make", "install"]:
+    description: "Installing the application"
+```
+
+Without a restriction, `description` could be an argument of the command.
+
+The `ArgKey` token class excludes `description`.
+
+**Resolution:** `description` in the block of an operation is always the description of the operation. A command-specific argument with this name remains available through `args`.
+
+## 34.15. Session without settings versus session with settings
+
+```gdx
+sessions:
+    here: local
+
+    remote: ssh
+        host: server
+```
+
+A session definition ends at the end of its line, or continues with an indented block.
+
+**Resolution:** the indentation of the next line decides. No token is shared between the two forms.
+
 ---
 
 # 35. Resolved design decisions and removed redundancy
@@ -5575,6 +6419,8 @@ The `SlotKey` token class excludes `optional`.
 |---|---|
 | `let` and `values` | Sequential immutable `values` blocks |
 | Imperative `if` statements | `when` on operations and groups |
+| `switch` statements and paths computed from values | `match` with static cases |
+| One command per transport | Operations of the interface `host` |
 | Imperative `for` statements | Declarative `each` |
 | Separate `parallel` statement | Concurrency limits |
 | `try/catch/finally` | `on failure` and `always` |
@@ -5621,6 +6467,12 @@ The `SlotKey` token class excludes `optional`.
 - Session recovery is independent of operation repetition.
 - Unknown operation outcomes remain distinguishable from confirmed failures.
 - Logical execution frames survive compile-time expansion.
+- A selection has static cases; the path of a module is never computed.
+- A module is written against the interface `host` and runs on any machine that a session reaches.
+- Privileges are chosen by the session, not by a property of an operation.
+- A secret reaches a process argument only through `expose`.
+- An `int` and a `float` are never mixed without a conversion.
+- The higher operations of the standard library are GDX modules, so every engine and every compilation target has them.
 
 ---
 
@@ -5703,6 +6555,12 @@ A conforming implementation must provide automated tests for at least the follow
 | Sensitive values | Protected throughout diagnostics |
 | Handler deduplication | Once per owning scope |
 | Cancellation | No detached local operations |
+| Match without a fitting case | Evaluation error; no case runs |
+| Duplicate pattern in a match | Compilation error |
+| Module written for `host` | Same events on a local and on a remote session |
+| Secret in a process argument | Compilation error without `expose`; redacted with it |
+| Mixed `int` and `float` operands | Compilation error |
+| Operation outside the profile of the target | Compilation error |
 | Compiled execution | Equivalent observable semantics |
 | YAML representation | Equivalent semantic execution plan |
 | Debugging | Reconstructable logical call stack |
@@ -5727,8 +6585,13 @@ Relaxing individual contextual token restrictions reproduced ambiguities involvi
 
 These checks increase confidence in the grammar. They do not constitute a formal proof of global unambiguity or conformance of a production implementation.
 
+Draft 3 adds `match`, `description` and sessions without settings to the grammar. The grammar of section 33 is now checked against the parser of the reference implementation on every example of this document and on mutations of the examples.
+
 The remaining specification work includes:
 
+- The format of the checked plan, the event stream and the protocol for extensions in a separate process ([README.md](README.md)).
+- The GDX modules of the composed standard operations.
+- A YAML form for `collect` and for typed construction.
 - A reference lexer covering all Unicode and interpolation edge cases.
 - Complete machine-readable extension and YAML schemas.
 - Exhaustive type-checking tests.
@@ -5858,3 +6721,133 @@ I would recommend the first implementation. It preserves filenames as structured
 The retention rule preserves the `keep` lexicographically greatest filenames, matching the ordering intended by the original expression. The first implementation deliberately restricts deletion to regular files. Retention by modification time requires `sortBy("modified")`.
 
 The file provider should define its hidden-file and symbolic-link behavior explicitly. For this example, `h.list` is assumed to exclude hidden entries, list immediate children and return regular files without following symbolic links.
+
+---
+
+# Appendix B. One module for several systems and machines
+
+The module below installs a web server. It runs on the local machine, over SSH and with other privileges, on two families of operating systems.
+
+### `webserver.gdx`
+
+```gdx
+param domain: string
+
+session target: host
+
+secret adminPassword: string
+
+target.facts as machine
+
+values:
+    family: match machine.output.os.id
+        "debian", "ubuntu": "debian"
+        "rhel", "rocky", "almalinux": "redhat"
+
+    unit: match family
+        "debian": "apache2.service"
+        "redhat": "httpd.service"
+
+    configDir: match family
+        "debian": "/etc/apache2/conf-enabled"
+        "redhat": "/etc/httpd/conf.d"
+
+match family:
+    "debian":
+        target.exec ["apt-get", "install", "--yes", "apache2"]:
+            description: "Installing the web server"
+
+            env:
+                DEBIAN_FRONTEND: "noninteractive"
+
+            policy:
+                attempts: 3
+                delay: 5s
+
+    "redhat":
+        target.exec ["dnf", "install", "--assumeyes", "httpd"]:
+            description: "Installing the web server"
+
+target.writefile "$configDir/$domain.conf" as config:
+    description: "Writing the configuration of $domain"
+    permissions: 0o644
+
+    content: f|
+        ServerName $domain
+
+target.exec ["htpasswd", "-b", "-c", "/etc/site.htpasswd", "admin", expose(adminPassword)]:
+    description: "Setting the password of the administrator"
+
+target.exec ["systemctl", "reload", unit]:
+    description: "Reloading $unit"
+    when: config.changed ?? true
+
+target.exec ["apachectl", "-v"] as probe:
+    readOnly: true
+
+values:
+    found: regex.find(probe.stdout, 'Apache/([0-9]+\.[0-9]+\.[0-9]+)')
+
+outputs:
+    family: family
+    version: found[1] if found is present else ""
+```
+
+A system that is not in the list fails at the first `match`, before anything was changed.
+
+### On many servers, as another user
+
+```gdx
+import "./webserver.gdx" as webserver
+
+param servers: list[string]
+
+secret deployKey: ssh.identity
+secret adminPassword: string
+
+group "Web servers" as sites:
+    each: server in servers
+    concurrency: 3
+
+    sessions:
+        remote: ssh
+            host: server
+            user: "deploy"
+            identity: deployKey
+
+        admin: sudo
+            via: remote
+
+    steps:
+        webserver as site:
+            description: "Setting up the web server on $server"
+            domain: server
+
+            using:
+                target: admin
+                adminPassword: adminPassword
+
+    outputs:
+        host: server
+        version: site.output.version
+```
+
+### On the local machine
+
+```gdx
+import "./webserver.gdx" as webserver
+
+secret adminPassword: string
+
+sessions:
+    here: local
+
+webserver:
+    domain: "localhost"
+
+    using:
+        target: here
+        adminPassword: adminPassword
+```
+
+The module is the same in both cases. It names no transport and no user.

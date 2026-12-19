@@ -148,3 +148,35 @@ cases:
     formatted: |
       exec args
           |> reverse
+  - name: match
+    source: |
+      match  x  as r :
+        "a" , - 1 :
+          b :
+            description :  "c"
+        else :
+          output :  2
+    formatted: |
+      match x as r:
+          "a", -1:
+              b:
+                  description: "c"
+          else:
+              output: 2
+  - name: match as a value
+    source: |
+      values:
+        a:  match  x
+          'b' , true :
+            c: 1
+          else : match y
+            1 : |
+                text
+    formatted: |
+      values:
+          a: match x
+              'b', true:
+                  c: 1
+              else: match y
+                  1: |
+                      text

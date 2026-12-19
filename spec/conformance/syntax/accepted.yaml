@@ -65,3 +65,48 @@ cases:
       output: 1
   - name: empty file
     source: ""
+  - name: match step with several patterns
+    source: |
+      match x as r:
+          "a", 'b':
+              c
+
+          -1, true:
+              output: 1
+
+          else:
+              d
+  - name: patterns of several types
+    source: |
+      values:
+          a: match x
+              1.5, -2, true: 1
+  - name: match as the name of a field and of a function
+    source: |
+      values:
+          match: 1
+          b: x.match
+          c: regex.match("a")
+  - name: session without settings
+    source: |
+      sessions:
+          here: local
+          there: ssh
+              host: "h"
+  - name: description of an operation
+    source: |
+      a:
+          description: "x $y"
+
+      include "./b.gdx":
+          description: "c"
+
+      embed "./d.gdx":
+          description: "e"
+
+          fill f with g:
+              description: "h"
+  - name: description as an argument of a slot
+    source: |
+      slot a:
+          description: "b"

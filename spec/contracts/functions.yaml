@@ -1,0 +1,764 @@
+# Contracts of the standard functions of GDX, Version 2, Draft 3.
+#
+# This file is normative. A checker loads it to resolve and to type-check
+# calls. gdx.md, section 30.6, defines the keys; section 8.6 says how a call
+# is bound. portability.md defines the results.
+#
+# In short:
+#   typeParameters  name, constraint (gdx.md, section 4.8), explicit
+#   arguments       name, type, default, named, variadic, lazy, missing,
+#                   minimum, maximum, format
+#   returns         the type of the result
+#   returnsMissing  the result can be missing
+#   overloads       several signatures; the first that fits is used
+#   rule            a rule that the signature cannot express (see below)
+#   errors          code and condition of every evaluation error
+#
+# A type is written in the grammar of gdx.md, section 33.2. The name of a type
+# parameter stands for a type. Every function is pure and deterministic.
+#
+# Rules:
+#   convert  The pair of the type of the argument and of T must be in the
+#            table of portability.md, section 10.2 (GDX2301).
+#   bind     T is a record type, or a list, a map or a nullable type that
+#            contains one. The argument is of the type any, a map or a record
+#            (GDX2301).
+#   render   The first argument is the name of a template. The other arguments
+#            bind to the parameters of the template, by position in the order
+#            of their declaration or by name. The result has the type of the
+#            template: string for a text template, the type after "returns"
+#            for a data template (gdx.md, section 22).
+#   sortBy   If "field" is a constant, it must name a field of T that has an
+#            ordered type and is neither optional nor nullable (GDX2002,
+#            GDX2301).
+#   expose   The result is the argument with the mark of gdx.md, section 24.4.
+
+language: 2
+
+functions:
+  # -------------------------------------------------------------------------
+  # Presence
+
+  default:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: value
+        type: T
+        missing: true
+      - name: fallback
+        type: T
+        lazy: true
+    returns: T
+
+  # -------------------------------------------------------------------------
+  # Strings (portability.md, section 2)
+
+  trim:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+
+  lower:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+
+  upper:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+
+  split:
+    arguments:
+      - name: text
+        type: string
+      - name: separator
+        type: string
+    returns: list[string]
+    errors:
+      - code: GDX4005
+        when: the separator is empty
+
+  join:
+    arguments:
+      - name: items
+        type: list[string]
+      - name: separator
+        type: string
+    returns: string
+
+  lines:
+    arguments:
+      - name: text
+        type: string
+    returns: list[string]
+
+  replace:
+    arguments:
+      - name: text
+        type: string
+      - name: old
+        type: string
+      - name: new
+        type: string
+    returns: string
+    errors:
+      - code: GDX4005
+        when: old is empty
+
+  startsWith:
+    arguments:
+      - name: text
+        type: string
+      - name: prefix
+        type: string
+    returns: bool
+
+  endsWith:
+    arguments:
+      - name: text
+        type: string
+      - name: suffix
+        type: string
+    returns: bool
+
+  contains:
+    arguments:
+      - name: text
+        type: string
+      - name: part
+        type: string
+    returns: bool
+
+  # -------------------------------------------------------------------------
+  # Regular expressions (portability.md, section 14)
+
+  regex.matches:
+    arguments:
+      - name: text
+        type: string
+      - name: pattern
+        type: string
+        format: regex
+    returns: bool
+    errors:
+      - code: GDX4011
+        when: the pattern is not valid
+      - code: GDX4012
+        when: the match exceeds a limit of the implementation
+
+  regex.find:
+    arguments:
+      - name: text
+        type: string
+      - name: pattern
+        type: string
+        format: regex
+    returns: list[string]
+    returnsMissing: true
+    errors:
+      - code: GDX4011
+        when: the pattern is not valid
+      - code: GDX4012
+        when: the match exceeds a limit of the implementation
+
+  regex.findAll:
+    arguments:
+      - name: text
+        type: string
+      - name: pattern
+        type: string
+        format: regex
+    returns: list[list[string]]
+    errors:
+      - code: GDX4011
+        when: the pattern is not valid
+      - code: GDX4012
+        when: the match exceeds a limit of the implementation
+
+  regex.replace:
+    arguments:
+      - name: text
+        type: string
+      - name: pattern
+        type: string
+        format: regex
+      - name: replacement
+        type: string
+    returns: string
+    errors:
+      - code: GDX4011
+        when: the pattern is not valid
+      - code: GDX4005
+        when: the replacement has a "$" that is not valid, or names a group that the pattern does not have
+      - code: GDX4012
+        when: the match exceeds a limit of the implementation
+
+  regex.split:
+    arguments:
+      - name: text
+        type: string
+      - name: pattern
+        type: string
+        format: regex
+    returns: list[string]
+    errors:
+      - code: GDX4011
+        when: the pattern is not valid
+      - code: GDX4012
+        when: the match exceeds a limit of the implementation
+
+  regex.escape:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+
+  # -------------------------------------------------------------------------
+  # Collections (portability.md, section 8)
+
+  len:
+    overloads:
+      - arguments:
+          - name: text
+            type: string
+        returns: int
+      - arguments:
+          - name: data
+            type: bytes
+        returns: int
+      - typeParameters:
+          - name: T
+        arguments:
+          - name: items
+            type: list[T]
+        returns: int
+      - typeParameters:
+          - name: T
+        arguments:
+          - name: items
+            type: map[T]
+        returns: int
+
+  at:
+    overloads:
+      - typeParameters:
+          - name: T
+        arguments:
+          - name: items
+            type: list[T]
+          - name: index
+            type: int
+        returns: T
+        returnsMissing: true
+      - typeParameters:
+          - name: T
+        arguments:
+          - name: items
+            type: map[T]
+          - name: key
+            type: string
+        returns: T
+        returnsMissing: true
+
+  first:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: list[T]
+    returns: T
+    returnsMissing: true
+
+  last:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: list[T]
+    returns: T
+    returnsMissing: true
+
+  flatten:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: list[list[T]]
+    returns: list[T]
+
+  unique:
+    typeParameters:
+      - name: T
+        constraint: comparable
+    arguments:
+      - name: items
+        type: list[T]
+    returns: list[T]
+
+  reverse:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: list[T]
+    returns: list[T]
+
+  take:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: list[T]
+      - name: count
+        type: int
+        minimum: 0
+    returns: list[T]
+    errors:
+      - code: GDX4005
+        when: count is negative
+
+  drop:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: list[T]
+      - name: count
+        type: int
+        minimum: 0
+    returns: list[T]
+    errors:
+      - code: GDX4005
+        when: count is negative
+
+  chunk:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: list[T]
+      - name: size
+        type: int
+        minimum: 1
+    returns: list[list[T]]
+    errors:
+      - code: GDX4005
+        when: size is less than 1
+
+  # -------------------------------------------------------------------------
+  # Maps (portability.md, section 8.2)
+
+  keys:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: map[T]
+    returns: list[string]
+
+  values:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: map[T]
+    returns: list[T]
+
+  merge:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: first
+        type: map[T]
+      - name: others
+        type: map[T]
+        variadic: true
+    returns: map[T]
+
+  pick:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: map[T]
+      - name: keys
+        type: list[string]
+    returns: map[T]
+
+  omit:
+    typeParameters:
+      - name: T
+    arguments:
+      - name: items
+        type: map[T]
+      - name: keys
+        type: list[string]
+    returns: map[T]
+
+  emptyMap:
+    typeParameters:
+      - name: T
+    arguments: []
+    returns: map[T]
+
+  # -------------------------------------------------------------------------
+  # Ordering (portability.md, section 8.5)
+
+  sort:
+    typeParameters:
+      - name: T
+        constraint: ordered
+    arguments:
+      - name: items
+        type: list[T]
+    returns: list[T]
+
+  sortBy:
+    rule: sortBy
+    typeParameters:
+      - name: T
+        constraint: record
+    arguments:
+      - name: items
+        type: list[T]
+      - name: field
+        type: string
+    returns: list[T]
+    errors:
+      - code: GDX4005
+        when: field is computed and names no ordered field that is always present and never null
+
+  # -------------------------------------------------------------------------
+  # Numeric (portability.md, sections 4 and 8.5)
+
+  min:
+    overloads:
+      - typeParameters:
+          - name: T
+            constraint: ordered
+        arguments:
+          - name: items
+            type: list[T]
+        returns: T
+        errors:
+          - code: GDX4005
+            when: the list is empty
+      - typeParameters:
+          - name: T
+            constraint: ordered
+        arguments:
+          - name: first
+            type: T
+          - name: others
+            type: T
+            variadic: true
+        returns: T
+
+  max:
+    overloads:
+      - typeParameters:
+          - name: T
+            constraint: ordered
+        arguments:
+          - name: items
+            type: list[T]
+        returns: T
+        errors:
+          - code: GDX4005
+            when: the list is empty
+      - typeParameters:
+          - name: T
+            constraint: ordered
+        arguments:
+          - name: first
+            type: T
+          - name: others
+            type: T
+            variadic: true
+        returns: T
+
+  floor:
+    arguments:
+      - name: value
+        type: float
+    returns: int
+    errors:
+      - code: GDX4001
+        when: the result is outside the range of int
+
+  ceil:
+    arguments:
+      - name: value
+        type: float
+    returns: int
+    errors:
+      - code: GDX4001
+        when: the result is outside the range of int
+
+  round:
+    arguments:
+      - name: value
+        type: float
+    returns: int
+    errors:
+      - code: GDX4001
+        when: the result is outside the range of int
+
+  # -------------------------------------------------------------------------
+  # Conversion (portability.md, section 10)
+
+  parse:
+    typeParameters:
+      - name: T
+        constraint: scalar
+        explicit: true
+    arguments:
+      - name: text
+        type: string
+    returns: T
+    errors:
+      - code: GDX4006
+        when: the text does not have the form of T, or the value is outside its range
+
+  convert:
+    rule: convert
+    typeParameters:
+      - name: T
+        explicit: true
+      - name: S
+    arguments:
+      - name: value
+        type: S
+    returns: T
+    errors:
+      - code: GDX4006
+        when: the value does not meet the condition of the conversion
+
+  bind:
+    rule: bind
+    typeParameters:
+      - name: T
+        explicit: true
+      - name: S
+    arguments:
+      - name: value
+        type: S
+    returns: T
+    errors:
+      - code: GDX6103
+        when: the value does not fit T
+
+  # -------------------------------------------------------------------------
+  # Serialization and decoding (portability.md, sections 12 and 13)
+
+  json:
+    typeParameters:
+      - name: T
+        constraint: serializable
+    arguments:
+      - name: value
+        type: T
+      - name: indent
+        type: int
+        named: true
+        default: 0
+        minimum: 0
+        maximum: 16
+    returns: string
+    errors:
+      - code: GDX4005
+        when: indent is outside 0 to 16
+
+  yaml:
+    typeParameters:
+      - name: T
+        constraint: serializable
+    arguments:
+      - name: value
+        type: T
+    returns: string
+
+  json.decode:
+    typeParameters:
+      - name: T
+        constraint: serializable
+        explicit: true
+    arguments:
+      - name: text
+        type: string
+      - name: at
+        type: string
+        named: true
+        default: ""
+        format: json-pointer
+    returns: T
+    errors:
+      - code: GDX6101
+        when: the text is not a valid JSON document
+      - code: GDX6102
+        when: an object has the same key twice
+      - code: GDX6103
+        when: a value does not fit T
+      - code: GDX6104
+        when: the pointer selects nothing
+      - code: GDX4005
+        when: at is not a JSON Pointer
+      - code: GDX4012
+        when: the document exceeds a limit of the implementation
+
+  yaml.decode:
+    typeParameters:
+      - name: T
+        constraint: serializable
+        explicit: true
+    arguments:
+      - name: text
+        type: string
+      - name: at
+        type: string
+        named: true
+        default: ""
+        format: json-pointer
+    returns: T
+    errors:
+      - code: GDX6101
+        when: the text is not a valid YAML document
+      - code: GDX6102
+        when: a mapping has the same key twice
+      - code: GDX6103
+        when: a value does not fit T
+      - code: GDX6104
+        when: the pointer selects nothing
+      - code: GDX6105
+        when: the stream has several documents, a key is not a scalar, or a tag is outside the core schema
+      - code: GDX4005
+        when: at is not a JSON Pointer
+      - code: GDX4012
+        when: the document exceeds a limit of the implementation
+
+  # -------------------------------------------------------------------------
+  # Templates (gdx.md, section 22)
+
+  render:
+    rule: render
+
+  # -------------------------------------------------------------------------
+  # Quoting and escaping (portability.md, section 15.2)
+
+  quote.gdx:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+
+  quote.sh:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+    errors:
+      - code: GDX4005
+        when: the text contains U+0000
+
+  escape.html:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+
+  escape.xml:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+
+  escape.url:
+    arguments:
+      - name: text
+        type: string
+    returns: string
+
+  # -------------------------------------------------------------------------
+  # Versions (portability.md, section 15.1)
+
+  version.lt:
+    arguments:
+      - name: a
+        type: string
+        format: version
+      - name: b
+        type: string
+        format: version
+    returns: bool
+    errors:
+      - code: GDX4005
+        when: a or b is not a version
+
+  version.le:
+    arguments:
+      - name: a
+        type: string
+        format: version
+      - name: b
+        type: string
+        format: version
+    returns: bool
+    errors:
+      - code: GDX4005
+        when: a or b is not a version
+
+  version.eq:
+    arguments:
+      - name: a
+        type: string
+        format: version
+      - name: b
+        type: string
+        format: version
+    returns: bool
+    errors:
+      - code: GDX4005
+        when: a or b is not a version
+
+  version.ge:
+    arguments:
+      - name: a
+        type: string
+        format: version
+      - name: b
+        type: string
+        format: version
+    returns: bool
+    errors:
+      - code: GDX4005
+        when: a or b is not a version
+
+  version.gt:
+    arguments:
+      - name: a
+        type: string
+        format: version
+      - name: b
+        type: string
+        format: version
+    returns: bool
+    errors:
+      - code: GDX4005
+        when: a or b is not a version
+
+  # -------------------------------------------------------------------------
+  # Secrets (gdx.md, section 24.4)
+
+  expose:
+    rule: expose
+    typeParameters:
+      - name: T
+    arguments:
+      - name: value
+        type: T
+    returns: T

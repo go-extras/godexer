@@ -282,3 +282,126 @@ cases:
     source: |
       param in: string
     error: {code: GDX1205, at: "1:7"}
+
+  # Selection, descriptions and sessions (draft 3)
+  - name: else as the first case of a match
+    source: |
+      match x:
+          else:
+              a
+    error: {code: GDX1101, at: "2:5"}
+  - name: case after else
+    source: |
+      match x:
+          "a":
+              a
+          else:
+              b
+          "c":
+              d
+    error: {code: GDX1101, at: "6:5"}
+  - name: case after else in a value
+    source: |
+      values:
+          a: match x
+              "a": 1
+              else: 2
+              "b": 3
+    error: {code: GDX1101, at: "5:9"}
+  - name: match value with else only
+    source: |
+      values:
+          a: match x
+              else: 2
+    error: {code: GDX1101, at: "3:9"}
+  - name: name as a pattern
+    source: |
+      match x:
+          y:
+              c
+    error: {code: GDX1101, at: "2:5"}
+  - name: string with a minus sign as a pattern
+    source: |
+      match x:
+          -"a":
+              b
+    error: {code: GDX1101, at: "2:6"}
+  - name: comma without a pattern
+    source: |
+      match x:
+          "a", :
+              b
+    error: {code: GDX1101, at: "2:10"}
+  - name: match step without a colon
+    source: |
+      match x
+          "a":
+              b
+    error: {code: GDX1101, at: "1:8"}
+  - name: match step without a subject
+    source: |
+      match: 1
+    error: {code: GDX1101, at: "1:6"}
+  - name: match value without a subject
+    source: |
+      values:
+          a: match
+    error: {code: GDX1101, at: "2:13"}
+  - name: match as an operand
+    source: |
+      values:
+          a: match + 1
+    error: {code: GDX1101, at: "2:14"}
+  - name: match value with a colon
+    source: |
+      values:
+          a: match x:
+              "a": 1
+    error: {code: GDX1101, at: "2:15"}
+  - name: description of a group
+    source: |
+      group "g":
+          description: "x"
+          steps:
+              a
+    error: {code: GDX1101, at: "2:5"}
+  - name: session without a type
+    source: |
+      sessions:
+          here:
+    error: {code: GDX1101, at: "2:10"}
+  - name: case without steps
+    source: |
+      match x:
+          "a":
+    error: {code: GDX1002, at: "2:9"}
+  - name: match that looks like a call
+    source: |
+      values:
+          a: match(x)
+    error: {code: GDX1002, at: "2:16"}
+  - name: description given twice
+    source: |
+      a:
+          description: "x"
+          description: "y"
+    error: {code: GDX1201, at: "3:5"}
+  - name: pattern with an interpolation
+    source: |
+      match x:
+          "a$b":
+              c
+    error: {code: GDX1204, at: "2:5"}
+  - name: parameter named match
+    source: |
+      param match: int
+    error: {code: GDX1205, at: "1:7"}
+  - name: type named match
+    source: |
+      type match:
+          a: int
+    error: {code: GDX1205, at: "1:6"}
+  - name: result named match
+    source: |
+      a as match
+    error: {code: GDX1205, at: "1:6"}
