@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/eval"
@@ -138,6 +139,10 @@ type call struct {
 	host host.Host // the machine of an operation that needs one
 	args map[string]any
 	mask *ir.Mask // of the arguments
+	// session is the session of the operation, nil for the machine of the
+	// engine; event is its event, to report the opening of another session.
+	session *session
+	event   *Event
 }
 
 // operations holds the implementations of the contracts in
@@ -152,6 +157,7 @@ var operations = map[string]func(context.Context, *call) error{
 	"writefile": writeFile,
 	"fs.stat":   stat,
 	"fs.list":   list,
+	"fs.stream": fsStream,
 	"facts":     facts,
 	"directory": directory,
 	"package":   packages,
@@ -190,7 +196,7 @@ func fail(_ context.Context, c *call) error {
 func execute(ctx context.Context, c *call) error {
 	p := host.Process{
 		Args: texts(arg[[]any](c, "cmd")), Env: make(map[string]string),
-		Stdin: arg[string](c, "stdin"), Dir: arg[string](c, "workdir"), Private: c.mask.Field("env") != nil,
+		Dir: arg[string](c, "workdir"), Private: c.mask.Field("env") != nil,
 	}
 	for name, v := range arg[map[string]any](c, "env") {
 		p.Env[name], _ = v.(string)
@@ -198,12 +204,28 @@ func execute(ctx context.Context, c *call) error {
 	if arg[bool](c, "readOnly") {
 		c.changed = new(false)
 	}
-	exit, err := c.host.Exec(ctx, p)
 	c.fields = map[string]any{"exitCode": nil}
+	in, err := c.stream(ctx, "stdin")
+	if err != nil {
+		c.outcome, c.changed = notStarted, new(false)
+		return err
+	}
+	defer in.close()
+	p.Stdin, p.InputFile = in.text, in.file
+	if in.reader != nil {
+		p.Input = in.reader
+	}
+	exit, err := c.host.Exec(ctx, p)
 	if exit.Started {
 		c.fields["stdout"], c.fields["stderr"] = host.Decode(exit.Stdout), host.Decode(exit.Stderr)
 	} else {
 		c.outcome, c.changed = notStarted, new(false)
+	}
+	if _, failed := errors.AsType[*sourceError](err); failed && exit.Started {
+		// The process got a part of its input, and was ended
+		// (network.md, section 10.4).
+		c.outcome = unknown
+		return err
 	}
 	if exit.Code != nil {
 		c.fields["exitCode"] = int64(*exit.Code)
@@ -240,22 +262,43 @@ func readFile(ctx context.Context, c *call) error {
 }
 
 func writeFile(ctx context.Context, c *call) error {
-	f := host.File{
-		Path: arg[string](c, "path"), Content: arg[string](c, "content"), Private: c.mask.Field("content") != nil,
+	f := host.File{Path: arg[string](c, "path"), Private: c.mask.Field("content") != nil}
+	_, isStream := c.args["content"].(rt.Stream)
+	if !isStream {
+		in, _ := c.stream(ctx, "content") // a value never fails
+		f.Content = in.text
 	}
 	if v, ok := c.args["permissions"].(int64); ok {
 		f.Permissions = new(int(v))
+	}
+	if c.dry && isStream { // a dry run reads no stream
+		c.setChanged(rt.Unknown)
+		return nil
 	}
 	if c.dry { // a dry run writes neither the file nor its backup
 		return compareFile(ctx, c, f)
 	}
 	if backup, ok := c.args["backup"].(string); ok {
-		if err := keepOld(ctx, c.host, f, backup); err != nil {
+		same := func(old string) bool { return !isStream && old == f.Content }
+		if err := keepOld(ctx, c.host, f, backup, same); err != nil {
 			c.changed = new(false) // the file was not written
 			return err
 		}
 	}
+	if isStream {
+		in, err := c.stream(ctx, "content")
+		if err != nil {
+			c.changed = new(false)
+			return err
+		}
+		defer in.close()
+		f.SourceFile, f.Source = in.file, in.reader
+	}
 	changed, err := c.host.WriteFile(ctx, f)
+	if _, failed := errors.AsType[*sourceError](err); failed {
+		c.changed = new(false) // the target stays as it was
+		return err
+	}
 	if known, ok := errors.AsType[*host.Error](err); err == nil || ok && known.Code != diag.ConnectionLost {
 		c.changed = &changed
 	}
@@ -267,7 +310,7 @@ func writeFile(ctx context.Context, c *call) error {
 func compareFile(ctx context.Context, c *call, f host.File) error {
 	c.changed = new(true)
 	var diff *Diff
-	if !f.Private {
+	if !f.Private && utf8.ValidString(f.Content) { // bytes have no diff
 		diff = &Diff{After: f.Content}
 	}
 	defer func() { c.diff = diff }()
@@ -314,8 +357,10 @@ func compareFile(ctx context.Context, c *call, f host.File) error {
 
 // keepOld copies the content of a file that writefile is about to replace
 // to the path backup (operations.md, section 4.2). The copy is written like
-// any file, so a reader never sees a part of it.
-func keepOld(ctx context.Context, h host.Host, f host.File, backup string) error {
+// any file, so a reader never sees a part of it. same tells whether the old
+// content is the new one. The content of a stream is never the same, because
+// the stream is read only once (network.md, section 10.4).
+func keepOld(ctx context.Context, h host.Host, f host.File, backup string, same func(old string) bool) error {
 	if backup == f.Path {
 		return &host.Error{Code: diag.InvalidArgument, Msg: "the backup has the path of the file"}
 	}
@@ -327,7 +372,7 @@ func keepOld(ctx context.Context, h host.Host, f host.File, backup string) error
 	if known, ok := errors.AsType[*host.Error](err); ok && known.Code == diag.FileNotFound {
 		return nil // a link to nothing
 	}
-	if err != nil || old == f.Content {
+	if err != nil || same(old) {
 		return err
 	}
 	// A copy is never written through a link: the link could lead to the

@@ -7,6 +7,7 @@ package host
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"syscall"
 	"time"
@@ -26,6 +27,11 @@ type Host interface {
 	Stat(ctx context.Context, path string) (Info, bool, error)
 	// List returns the entries of a directory in the order of their names.
 	List(ctx context.Context, path string) ([]Info, error)
+	// OpenFile opens a file for reading, as the source of a stream
+	// (network.md, section 11). An error can come from OpenFile or from a
+	// Read. The reader ends its work when ctx ends or when it is closed,
+	// and the caller always closes it.
+	OpenFile(ctx context.Context, path string) (io.ReadCloser, error)
 }
 
 // Machine is a Host with a connection. The connection to the machine that
@@ -44,7 +50,17 @@ type Process struct {
 	Args  []string
 	Env   map[string]string // in addition to the environment of the host
 	Stdin string
-	Dir   string // "" for the working directory of the host
+	// Input replaces Stdin if it is not nil. The process reads it until its
+	// end, or until the process ends. If a Read fails, the process is ended
+	// and Exec returns the error of the Read.
+	Input io.Reader
+	// InputFile replaces Stdin if it is not "": the path of a file of the
+	// machine. Its bytes do not leave the machine.
+	InputFile string
+	// Output gets the standard output if it is not nil. Exit.Stdout is
+	// then empty.
+	Output io.Writer
+	Dir    string // "" for the working directory of the host
 	// Private says that a value of Env is sensitive. It must not be visible
 	// to other users of a machine.
 	Private bool
@@ -61,8 +77,15 @@ type Exit struct {
 
 // File is the wanted content of a file.
 type File struct {
-	Path        string
-	Content     string
+	Path    string
+	Content string
+	// Source replaces Content if it is not nil. WriteFile reads it once,
+	// to its end. If a Read fails, WriteFile returns the error of the Read
+	// and the file stays as it was.
+	Source io.Reader
+	// SourceFile replaces Content if it is not "": the path of a file of the
+	// machine. Its bytes do not leave the machine.
+	SourceFile  string
 	Permissions *int // nil for those of the existing file
 	// Private says that the content is sensitive. A new file is then for
 	// its owner only, unless Permissions says something else.

@@ -1,0 +1,453 @@
+# Bytes as content, and byte streams (network.md, section 10).
+#
+# A stream whose file is on the machine of the operation reaches that machine
+# as {"$stream": {"file": …}}: the machine reads the file itself. A stream
+# from another machine is read with the entry "fs.open" of that machine, and
+# the operation gets the bytes. In "calls", a stream is shown by its file and
+# its session, never by its bytes.
+cases:
+  - name: binary resource as content and as input
+    files:
+      main.gdx: |
+        resources:
+            tool: bytes "./tool"
+
+        writefile "/usr/local/bin/tool":
+            content: resources.tool
+            permissions: 0o755
+
+        exec ["sh"]:
+            stdin: resources.tool
+      tool: "\x7fELF\0\x01"
+    world:
+      - machine: local
+        operation: writefile
+        args: {path: "/usr/local/bin/tool", content: {"$bytes": "f0VMRgAB"}, permissions: 493}
+        result: {changed: true}
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh"], stdin: {"$bytes": "f0VMRgAB"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/usr/local/bin/tool", content: {"$bytes": "f0VMRgAB"}}
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh"], stdin: {"$bytes": "f0VMRgAB"}}
+  - name: stream of a file on the same machine
+    source: |
+      fs.stream "/srv/app.tar.gz" as artifact
+
+      writefile "/opt/app.tar.gz":
+          content: artifact.output
+
+      exec ["tar", "-tzf", "-"] as listing:
+          stdin: artifact.output
+          readOnly: true
+
+      outputs:
+          changed: artifact.changed
+          listed: listing.stdout
+    world:
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz", content: {"$stream": {file: "/srv/app.tar.gz"}}}
+        result: {changed: true}
+      - machine: local
+        operation: exec
+        args: {cmd: ["tar", "-tzf", "-"], stdin: {"$stream": {file: "/srv/app.tar.gz"}}}
+        result: {exitCode: 0, stdout: "app/\n", stderr: ""}
+    status: success
+    output: {changed: false, listed: "app/\n"}
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/srv/app.tar.gz"}
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz", content: {"$stream": {file: "/srv/app.tar.gz", session: "local"}}}
+      - machine: local
+        operation: exec
+        args: {cmd: ["tar", "-tzf", "-"], stdin: {"$stream": {file: "/srv/app.tar.gz", session: "local"}}}
+  - name: stream that is chosen with a string
+    source: |
+      param fresh: bool
+
+      fs.stream "/srv/app.conf" as file
+
+      writefile "/etc/app.conf":
+          content: file.output if fresh else "default\n"
+    args: {fresh: false}
+    world:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "default\n"}
+        result: {changed: false}
+    status: success
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/srv/app.conf"}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "default\n"}
+  - name: stream from another machine
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+          web: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      web.writefile "/opt/app.tar.gz" as copy:
+          content: artifact.output
+
+      output: copy.changed
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+      web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: {"$bytes": "H4sIAAAAAAAAAw=="}}
+      - machine: web01
+        operation: writefile
+        args: {path: "/opt/app.tar.gz", content: {"$bytes": "H4sIAAAAAAAAAw=="}}
+        result: {changed: true}
+    status: success
+    output: true
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - open: web01
+      - machine: web01
+        operation: writefile
+        args: {path: "/opt/app.tar.gz", content: {"$stream": {file: "/srv/out/app.tar.gz", session: "build"}}}
+      - open: build01
+      - close: web01
+      - close: build01
+  - name: input of a process from another machine
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          db: ssh
+              host: "db01"
+              user: "backup"
+              identity: key
+
+      db.fs.stream "/var/backups/db.sql" as dump
+
+      exec ["psql", "--file", "-"]:
+          stdin: dump.output
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      db01: {type: "ssh", settings: {host: "db01", user: "backup"}}
+    world:
+      - machine: db01
+        operation: fs.open
+        args: {path: "/var/backups/db.sql"}
+        result: {content: "SELECT 1;\n"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["psql", "--file", "-"], stdin: "SELECT 1;\n"}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - operation: fs.stream
+        args: {path: "/var/backups/db.sql"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["psql", "--file", "-"], stdin: {"$stream": {file: "/var/backups/db.sql", session: "db"}}}
+      - open: db01
+      - close: db01
+  - name: source that fails during the read of a file
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      writefile "/opt/app.tar.gz" as copy:
+          content: artifact.output
+
+          policy:
+              allowFail: true
+
+      outputs:
+          status: copy.status
+          outcome: copy.outcome
+          changed: copy.changed
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: "the first part"}
+        failure: {code: GDX5304}
+    status: success
+    output: {status: "failed", outcome: "completed", changed: false}
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz"}
+      - open: build01
+  - name: source that fails during the input of a process
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          db: ssh
+              host: "db01"
+              user: "backup"
+              identity: key
+
+      db.fs.stream "/var/backups/db.sql" as dump
+
+      exec ["psql", "--file", "-"] as restore:
+          stdin: dump.output
+
+      message "after"
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      db01: {type: "ssh", settings: {host: "db01", user: "backup"}}
+    world:
+      - machine: db01
+        operation: fs.open
+        args: {path: "/var/backups/db.sql"}
+        result: {content: "SELECT"}
+        failure: {code: GDX5204, message: "read error"}
+    status: failed
+    error: {code: GDX5204, at: "11:1"}
+    calls:
+      - operation: fs.stream
+        args: {path: "/var/backups/db.sql"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["psql", "--file", "-"]}
+      - open: db01
+      - close: db01
+  - name: outcome of a process whose input failed
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          db: ssh
+              host: "db01"
+              user: "backup"
+              identity: key
+
+      db.fs.stream "/var/backups/db.sql" as dump
+
+      exec ["psql", "--file", "-"] as restore:
+          stdin: dump.output
+
+          policy:
+              allowFail: true
+
+      output: restore.outcome
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      db01: {type: "ssh", settings: {host: "db01", user: "backup"}}
+    world:
+      - machine: db01
+        operation: fs.open
+        args: {path: "/var/backups/db.sql"}
+        result: {content: "SELECT"}
+        failure: {code: GDX5304}
+    status: success
+    output: "unknown"
+    calls:
+      - operation: fs.stream
+        args: {path: "/var/backups/db.sql"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["psql", "--file", "-"]}
+      - open: db01
+  - name: session of the source that cannot be opened
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      writefile "/opt/app.tar.gz":
+          content: artifact.output
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}, open: [{failure: {code: "GDX5303"}}]}
+    world: []
+    status: failed
+    error: {code: GDX5303, at: "11:1"}
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz"}
+      - open: build01
+  - name: a retry reads the stream again
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      writefile "/opt/app.tar.gz":
+          content: artifact.output
+
+          policy:
+              attempts: 2
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: "the first"}
+        failure: {code: GDX5204}
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: "the whole file"}
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz", content: "the whole file"}
+        result: {changed: true}
+    status: success
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz"}
+      - open: build01
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz"}
+      - close: build01
+  - name: cancellation during the read of a stream
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      writefile "/opt/app.tar.gz":
+          content: artifact.output
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world:
+      - machine: build01
+        operation: fs.open
+        args: {path: "/srv/out/app.tar.gz"}
+        result: {content: "late"}
+        duration: {"$duration": "10s"}
+    cancelAt: {"$duration": "3s"}
+    status: failed
+    error: {code: GDX5004, at: "11:1"}
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz"}
+      - open: build01
+      - close: build01
+  - name: resumed run makes the stream again
+    source: |
+      fs.stream "/srv/app.tar.gz" as artifact
+
+      writefile "/opt/app.tar.gz":
+          content: artifact.output
+    earlier:
+      world:
+        - machine: local
+          operation: writefile
+          args: {path: "/opt/app.tar.gz", content: {"$stream": {file: "/srv/app.tar.gz"}}}
+          failure: {code: GDX5202}
+      error: {code: GDX5202, at: "3:1"}
+    world:
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz", content: {"$stream": {file: "/srv/app.tar.gz"}}}
+        result: {changed: true}
+    status: success
+    calls:
+      - machine: local
+        operation: fs.stream
+        args: {path: "/srv/app.tar.gz"}
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz", content: {"$stream": {file: "/srv/app.tar.gz", session: "local"}}}
+  - name: dry run reads no stream
+    dryRun: true
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          build: ssh
+              host: "build01"
+              user: "ci"
+              identity: key
+
+      build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+      writefile "/opt/app.tar.gz" as copy:
+          content: artifact.output
+
+      output: copy.changed
+    secrets: {key: "PRIVATE KEY"}
+    machines:
+      build01: {type: "ssh", settings: {host: "build01", user: "ci"}}
+    world: []
+    status: success
+    output: {"$unknown": true}
+    calls:
+      - operation: fs.stream
+        args: {path: "/srv/out/app.tar.gz"}
+        changed: false
+      - machine: local
+        operation: writefile
+        args: {path: "/opt/app.tar.gz"}
+        state: planned
+        changed: {"$unknown": true}

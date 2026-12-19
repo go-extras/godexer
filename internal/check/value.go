@@ -88,9 +88,12 @@ func (c *checker) record(x *syntax.Record, want *types.Type) ir.Expr {
 	for _, f := range x.Fields {
 		v := c.value(f.Value, elem)
 		n := v.Base()
-		if elem != nil {
+		switch {
+		case !c.data(v):
+			ok = false
+		case elem != nil:
 			ok = c.fit(v, *elem) && ok
-		} else {
+		default:
 			t.Fields = append(t.Fields, types.Field{Name: f.Key, Type: types.Settle(n.Type), Optional: n.Maybe})
 		}
 		ok = ok && !isInvalid(v)
@@ -283,6 +286,7 @@ func (c *checker) collect(x *syntax.Collect, want *types.Type) ir.Expr {
 			ok = c.fit(out.Key, stringType) && c.sink(out.Key, publicSink) && ok
 		}
 		out.Item = c.value(x.Item, elemOf(want, kind))
+		ok = c.data(out.Item) && ok
 	})
 	if t := c.elements(out, []ir.Expr{out.Item}); ok && t.Kind != types.Invalid {
 		out.Type = types.Type{Kind: kind, Elem: &t}
@@ -293,7 +297,7 @@ func (c *checker) collect(x *syntax.Collect, want *types.Type) ir.Expr {
 // kinds checks that the type of a value is one of some kinds, and that the
 // value is present and not null.
 func (c *checker) kinds(x ir.Expr, what string, kinds ...types.Kind) bool {
-	if !c.known(x) {
+	if !c.known(x) || !c.data(x) {
 		return false
 	}
 	t := types.Settle(x.Base().Type)

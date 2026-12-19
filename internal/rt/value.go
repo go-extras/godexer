@@ -131,6 +131,8 @@ func KindOf(v any) types.Kind {
 		return types.List
 	case map[string]any:
 		return types.Map
+	case Stream:
+		return types.Stream
 	}
 	return types.Invalid
 }
@@ -201,6 +203,8 @@ func Is(v any, t types.Type) bool {
 		return v != Missing
 	case types.Scalar:
 		return KindOf(v) == types.String
+	case types.Stream: // a string or bytes stand for the stream of their bytes
+		return slices.Contains([]types.Kind{types.Stream, types.String, types.Bytes}, KindOf(v))
 	case types.List:
 		list, ok := v.([]any)
 		return ok && !slices.ContainsFunc(list, func(el any) bool { return !Is(el, *t.Elem) })

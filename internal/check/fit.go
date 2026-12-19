@@ -49,6 +49,9 @@ func (c *checker) fitPlace(x ir.Expr, p place) bool {
 		c.reportAtf(diag.NullValueRead, n.Span, "expected %s, got null", p.typ)
 		return false
 	}
+	if !types.Assignable(n.Type.NotNull(), p.typ.OrNull()) && !c.data(x) {
+		return false
+	}
 	if !types.Assignable(n.Type.NotNull(), p.typ.OrNull()) {
 		at := n.Span
 		if _, isBlock := x.(*ir.Record); isBlock {

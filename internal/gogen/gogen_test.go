@@ -91,6 +91,11 @@ param i: list[string]? = null
 			err:   "the fields a_b and aB have the same Go name AB",
 		},
 		{
+			name:  "stream",
+			files: gdx.Files{"main.gdx": "param from: string\n\nfs.stream from as f\n\nwritefile \"/tmp/x\" as copy:\n    content: f.output\n\noutput: copy.changed\n"},
+			has:   []string{"\tFrom string `json:\"from\"`", "func Main(ctx context.Context, params MainParams, opts gdx.Options) (*bool, error) {"},
+		},
+		{
 			name:  "program",
 			files: gdx.Files{"main.gdx": "message \"hi\"\n"},
 			main:  true,

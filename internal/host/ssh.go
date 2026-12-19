@@ -259,6 +259,8 @@ func (m *remote) release() {
 // command is a program that runs on the machine.
 type command struct {
 	stdout, stderr buffer
+	output         io.Writer         // gets the standard output if it is not nil
+	input          *watched          // the input of the program
 	started        chan *ssh.Session // gets the channel of the program
 	ended          chan error
 }
@@ -266,13 +268,13 @@ type command struct {
 // exec runs a program. The user's shell there splits the command line, so
 // every argument is in quotes. "exec" lets the program replace that shell:
 // some shells would wait for it, and report a signal as an exit code.
-func (m *remote) exec(ctx context.Context, args []string, input string) (Exit, error) {
+func (m *remote) exec(ctx context.Context, args []string, input io.Reader, output io.Writer) (Exit, error) {
 	words := []string{"exec"}
 	for _, arg := range args {
 		words = append(words, quote(arg))
 	}
-	c := &command{started: make(chan *ssh.Session, 1), ended: make(chan error, 1)}
-	go func() { c.ended <- m.start(c, strings.Join(words, " "), input) }()
+	c := &command{started: make(chan *ssh.Session, 1), ended: make(chan error, 1), output: output, input: &watched{r: input}}
+	go func() { c.ended <- m.start(c, strings.Join(words, " ")) }()
 
 	var err error
 	select {
@@ -299,6 +301,9 @@ func (m *remote) exec(ctx context.Context, args []string, input string) (Exit, e
 	out := Exit{Stdout: c.stdout.text(), Stderr: c.stderr.text()}
 	failed, _ := errors.AsType[*ssh.ExitError](err)
 	switch {
+	case c.input.failure() != nil:
+		out.Started = true // the caller learns why from the error
+		return out, c.input.failure()
 	case err == nil:
 		out.Code = new(0)
 		return out, nil
@@ -316,7 +321,7 @@ func (m *remote) exec(ctx context.Context, args []string, input string) (Exit, e
 	return out, &Error{Code: diag.ConnectionLost, Msg: "the connection to " + m.name + " was lost"}
 }
 
-func (m *remote) start(c *command, line, input string) error {
+func (m *remote) start(c *command, line string) error {
 	s, err := m.channel()
 	if err != nil {
 		if _, refused := errors.AsType[*ssh.OpenChannelError](err); !refused {
@@ -331,12 +336,21 @@ func (m *remote) start(c *command, line, input string) error {
 		return err
 	}
 	s.Stdout, s.Stderr = &c.stdout, &c.stderr
+	if c.output != nil {
+		s.Stdout = c.output
+	}
 	if err := s.Start(line); err != nil {
 		return err
 	}
 	c.started <- s // a signal before the start would reach no program
 	go func() {
-		_, _ = io.WriteString(in, input) // the program can end without reading it
+		_, _ = io.Copy(in, c.input) // the program can end without reading it
+		if c.input.failure() != nil {
+			// A program that got a part of its input is ended. The signal
+			// goes first: the end of the input could let it finish.
+			_ = s.Signal(ssh.SIGTERM)
+			_ = s.Close()
+		}
 		_ = in.Close()
 	}()
 	return s.Wait()

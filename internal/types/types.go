@@ -34,13 +34,14 @@ const (
 	List
 	Map
 	Record
-	Var // a type parameter
+	Var    // a type parameter
+	Stream // a reference to bytes outside the scenario (network.md, section 10)
 )
 
 var names = map[Kind]string{
 	Invalid: "invalid", Never: "unknown", Literal: "int", Mixed: "unknown", Any: "any", Null: "null", Bool: "bool", Int: "int",
 	Float: "float", String: "string", Bytes: "bytes", Duration: "duration", Datetime: "datetime",
-	Scalar: "scalar", List: "list", Map: "map", Record: "record", Var: "type parameter",
+	Scalar: "scalar", List: "list", Map: "map", Record: "record", Var: "type parameter", Stream: "stream",
 }
 
 // Builtin holds the named types without type arguments.
@@ -142,6 +143,9 @@ func (t Type) Satisfies(constraint string) bool {
 	if t.Kind == Invalid || t.Kind == Never {
 		return true
 	}
+	if t.Has(Stream) { // a resource type satisfies no constraint
+		return false
+	}
 	switch constraint {
 	case "scalar":
 		return t.Is(String, Literal, Int, Float, Bool, Duration, Datetime, Scalar)
@@ -185,12 +189,18 @@ func Assignable(from, to Type) bool {
 	switch {
 	case to.Kind == Invalid || from.Kind == Invalid: // already reported
 		return true
-	case from.Kind == Never, to.Kind == Any:
+	case from.Kind == Never:
+		return true
+	case from.Kind == Stream && to.Kind != Stream: // a resource type, and not data
+		return false
+	case to.Kind == Any:
 		return true
 	case from.Kind == Null:
 		return to.Nullable || to.Kind == Null
 	case from.Nullable && !to.Nullable:
 		return false
+	case to.Kind == Stream: // network.md, section 10.3
+		return from.Kind == Stream || from.Kind == String || from.Kind == Bytes
 	case from.Kind == Literal:
 		return to.Kind == Int || to.Kind == Float || to.Kind == Literal
 	case from.Kind != to.Kind:

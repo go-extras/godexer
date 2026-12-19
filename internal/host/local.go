@@ -58,7 +58,7 @@ func (Local) ReadFile(ctx context.Context, path string) (string, error) {
 }
 
 // WriteFile implements Host.
-func (Local) WriteFile(_ context.Context, f File) (bool, error) {
+func (Local) WriteFile(ctx context.Context, f File) (bool, error) {
 	path, err := followLinks(f.Path)
 	if err != nil {
 		return false, fileError(err)
@@ -75,6 +75,9 @@ func (Local) WriteFile(_ context.Context, f File) (bool, error) {
 	case f.Permissions == nil:
 		mode = old.Mode() & permissionBits
 	}
+	if f.Source != nil || f.SourceFile != "" {
+		return writeStream(ctx, path, f, mode, old)
+	}
 	same := false
 	if old != nil {
 		if same, err = sameContent(path, f.Content); err != nil {
@@ -90,7 +93,61 @@ func (Local) WriteFile(_ context.Context, f File) (bool, error) {
 		}
 		return true, nil
 	}
-	if err := replace(path, f.Content, mode, old); err != nil {
+	tmp, err := writeTemp(path, strings.NewReader(f.Content), mode, old)
+	if err != nil {
+		return false, fileError(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return false, fileError(err)
+	}
+	return true, nil
+}
+
+// writeStream writes a file from a stream. The new file is written first and
+// then compared with the old one, so the content is never held in memory
+// (network.md, section 10.4).
+func writeStream(ctx context.Context, path string, f File, mode os.FileMode, old fs.FileInfo) (bool, error) {
+	src := f.Source
+	if f.SourceFile != "" {
+		file, err := openLocal(f.SourceFile)
+		if err != nil {
+			return false, err
+		}
+		defer file.Close()
+		src = file
+	}
+	in := &watched{r: bounded{ctx: ctx, r: src}}
+	tmp, err := writeTemp(path, in, mode, old)
+	switch {
+	case in.failure() != nil && f.SourceFile != "" && ctx.Err() == nil:
+		return false, fileError(in.failure())
+	case in.failure() != nil:
+		return false, in.failure()
+	case err != nil:
+		return false, fileError(err)
+	}
+	if old != nil {
+		same, err := sameFiles(ctx, tmp, path)
+		if err != nil || same {
+			_ = os.Remove(tmp)
+		}
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return false, context.Cause(ctx)
+		case err != nil:
+			return false, fileError(err)
+		case same && old.Mode()&permissionBits == mode:
+			return false, nil
+		case same:
+			if err := os.Chmod(path, mode); err != nil {
+				return false, fileError(err)
+			}
+			return true, nil
+		}
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return false, fileError(err)
 	}
 	return true, nil
@@ -134,17 +191,19 @@ func followLinks(path string) (string, error) {
 	}
 }
 
-// replace writes a file next to the target and renames it, so that nobody
-// sees a part of the content. old is nil if there is no target yet.
-func replace(path, content string, mode os.FileMode, old fs.FileInfo) (err error) {
+// writeTemp writes a file next to the target, which then can take its place
+// in one step, so that nobody sees a part of the content. old is nil if
+// there is no target yet. It returns the name of the new file. After an
+// error no new file is left.
+func writeTemp(path string, content io.Reader, mode os.FileMode, old fs.FileInfo) (name string, err error) {
 	dir, _ := filepath.Split(path)
 	dir += "." // not cleaned: ".." can follow a link
 	if _, err := os.Stat(dir); err != nil {
-		return err
+		return "", err
 	}
 	tmp, err := os.CreateTemp(dir, ".godexer-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		if err != nil {
@@ -154,28 +213,28 @@ func replace(path, content string, mode os.FileMode, old fs.FileInfo) (err error
 	}()
 	if old != nil {
 		if err := keepOwner(tmp, old); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := tmp.Chmod(mode); err != nil {
-		return err
+		return "", err
 	}
-	if _, err := tmp.WriteString(content); err != nil {
-		return err
+	if _, err := io.Copy(tmp, content); err != nil {
+		return "", err
 	}
 	// Some systems clear the bits 0o6000 when a file is written.
 	if mode&(os.ModeSetuid|os.ModeSetgid) != 0 {
 		if err := tmp.Chmod(mode); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if err := tmp.Sync(); err != nil {
-		return err
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return "", err
 	}
-	return os.Rename(tmp.Name(), path)
+	return tmp.Name(), nil
 }
 
 // Stat implements Host.

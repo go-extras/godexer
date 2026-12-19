@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
@@ -24,8 +25,9 @@ import (
 // input, followed by the input of the operation. So no value of a scenario is
 // part of a command line, where other users of the machine could see it.
 type posix struct {
-	// run runs a program on the machine, like Host.Exec.
-	run func(ctx context.Context, args []string, input string) (Exit, error)
+	// run runs a program on the machine, like Host.Exec. output gets the
+	// standard output if it is not nil.
+	run func(ctx context.Context, args []string, input io.Reader, output io.Writer) (Exit, error)
 	// refused explains why the machine did not run the script. raw is what
 	// the program returned instead.
 	refused func(raw Exit) error
@@ -56,15 +58,19 @@ gdx_fail() { printf '\n%s fail %s %s\n' "$gdx_mark" "$1" "$2" >&2; exit 1; }
 // quote returns a word of the shell with this text.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// script runs a script with an input. Its outputs start at the mark.
-func (m *posix) script(ctx context.Context, text, input string) (Exit, error) {
+// script runs a script with an input. Its outputs start at the mark. output
+// gets the standard output if it is not nil.
+func (m *posix) script(ctx context.Context, text string, input io.Reader, output io.Writer) (Exit, error) {
 	mark := "gdx-" + rand.Text()
 	text = prelude + text
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
-	in := mark + "\n" + strconv.Itoa(strings.Count(text, "\n")) + "\n" + text + input
-	raw, err := m.run(ctx, []string{"sh", "-c", bootstrap, "sh", mark}, in)
+	in := io.MultiReader(strings.NewReader(mark+"\n"+strconv.Itoa(strings.Count(text, "\n"))+"\n"+text), input)
+	if output != nil {
+		output = &afterMark{w: output, mark: []byte(mark + " ok\n")}
+	}
+	raw, err := m.run(ctx, []string{"sh", "-c", bootstrap, "sh", mark}, in, output)
 
 	out := raw
 	_, out.Stdout, _ = strings.Cut(raw.Stdout, mark+" ok\n")
@@ -128,6 +134,9 @@ func (m *posix) Exec(ctx context.Context, p Process) (Exit, error) {
 		fmt.Fprintf(&b, "cd %s 2>/dev/null || gdx_fail %s %s\n",
 			quote(operand(p.Dir)), diag.StartFailed, quote("the working directory "+p.Dir+" cannot be used"))
 	}
+	if p.InputFile != "" {
+		b.WriteString(inputScript(p.InputFile))
+	}
 	b.WriteString(findScript(p.Args[0]))
 	b.WriteString(startScript)
 	var args strings.Builder
@@ -141,7 +150,26 @@ func (m *posix) Exec(ctx context.Context, p Process) (Exit, error) {
 		fmt.Fprintf(&b, `if [ -n "$gdx_a" ]; then exec -a "$gdx_name" "$gdx_path"%s; else exec "$gdx_prog"%s; fi`, &args, &args)
 	}
 	b.WriteString("\ngdx_lost\n")
-	return m.script(ctx, b.String(), p.Stdin)
+	var input io.Reader = strings.NewReader(p.Stdin)
+	if p.Input != nil {
+		input = p.Input
+	}
+	if p.InputFile != "" {
+		input = strings.NewReader("")
+	}
+	return m.script(ctx, b.String(), input, p.Output)
+}
+
+// inputScript makes a file of the machine the standard input of the
+// program, so that its bytes do not leave the machine.
+func inputScript(path string) string {
+	f := quote(operand(path))
+	return fmt.Sprintf(`[ -e %[1]s ] || gdx_fail %[2]s %[3]s
+[ -f %[1]s ] || gdx_fail %[4]s %[5]s
+[ -r %[1]s ] || gdx_fail %[6]s %[7]s
+exec <%[1]s
+`, f, diag.FileNotFound, quote(path+": no such file"), diag.WrongFileKind, quote(path+" is not a regular file"),
+		diag.PermissionDenied, quote(path+": permission denied"))
 }
 
 // operand returns a path that no program takes for an option.
@@ -199,7 +227,13 @@ gdx_begin
 // file runs a script for files. If it fails, the last line that a program
 // wrote says why. The output is valid also then.
 func (m *posix) file(ctx context.Context, text, input string) (string, error) {
-	out, err := m.script(ctx, files+text, input)
+	return m.fileWith(ctx, text, strings.NewReader(input), nil)
+}
+
+// fileWith is file with an input that can be large, and an output that can
+// go to a writer.
+func (m *posix) fileWith(ctx context.Context, text string, input io.Reader, output io.Writer) (string, error) {
+	out, err := m.script(ctx, files+text, input, output)
 	if known, ok := errors.AsType[*Error](err); ok && known.Code == diag.EndedBySignal {
 		return "", &Error{Code: diag.FileError, Msg: known.Msg}
 	}
@@ -422,7 +456,11 @@ type target struct {
 }
 
 func (m *posix) look(ctx context.Context, f File) (*target, error) {
-	out, err := m.file(ctx, fmt.Sprintf("gdx_f=%s gdx_size=%d\n%s", quote(operand(f.Path)), len(f.Content), lookScript), "")
+	size := len(f.Content)
+	if f.Source != nil || f.SourceFile != "" {
+		size = -1 // the content is not printed
+	}
+	out, err := m.file(ctx, fmt.Sprintf("gdx_f=%s gdx_size=%d\n%s", quote(operand(f.Path)), size, lookScript), "")
 	path, rest, found := strings.Cut(out, "\x00")
 	if known, ok := errors.AsType[*Error](err); ok && known.Code == diag.FileNotFound && found {
 		return &target{path: path}, nil
@@ -445,6 +483,9 @@ func (m *posix) WriteFile(ctx context.Context, f File) (bool, error) {
 	old, err := m.look(ctx, f)
 	if err != nil {
 		return false, err
+	}
+	if f.Source != nil || f.SourceFile != "" {
+		return m.writeStream(ctx, f, old)
 	}
 	mode, owner, same := f.newMode(), "", false
 	if e := old.entry; e != nil {
