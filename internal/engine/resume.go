@@ -53,7 +53,7 @@ type Place struct {
 type Entry struct {
 	Status, Outcome string
 	Description     string // as the earlier run computed it
-	Changed         *bool // nil if it is not known
+	Changed         *bool  // nil if it is not known
 	Attempts        int
 	Duration        time.Duration
 	Code, Message   string // of the error, if it failed
