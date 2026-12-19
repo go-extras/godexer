@@ -651,6 +651,99 @@ cases:
     status: failed
     error: {code: GDX4005, at: "5:13"}
 
+  # http.upload (network.md, section 8)
+  - name: upload to ftp has no status
+    source: |
+      secret password: string
+
+      http.upload "/var/backups/db.sql.gz" as sent:
+          to: "ftp://backup.example.com/incoming/"
+          user: "backup"
+          password: password
+
+      output:
+          status: sent.statusCode
+          changed: sent.changed
+    secrets: {password: "pa55"}
+    world:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz", to: "ftp://backup.example.com/incoming/", method: "PUT", user: "backup", password: "pa55"}
+        result: {}
+    status: success
+    output: {status: null, changed: null}
+    calls:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz", to: "ftp://backup.example.com/incoming/"}
+  - name: upload to https judges the status
+    source: |
+      http.upload "/var/backups/db.sql.gz" as sent:
+          to: "https://backup.example.com/incoming/db.sql.gz"
+          method: "POST"
+          expect: 201
+
+      output: sent.statusCode
+    world:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz", to: "https://backup.example.com/incoming/db.sql.gz", method: "POST"}
+        result: {statusCode: 201}
+    status: success
+    output: 201
+    calls:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+  - name: an upload with an unknown outcome is sent again only with retry
+    source: |
+      http.upload "/var/backups/db.sql.gz" as sent:
+          to: "https://backup.example.com/incoming/db.sql.gz"
+
+          policy:
+              attempts: 2
+              recovery: "retry"
+
+      output: sent.attempts
+    world:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+        failure: {code: GDX5505}
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+        result: {statusCode: 200}
+    status: success
+    output: 2
+    calls:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+  - name: the file of an upload does not exist
+    source: |
+      http.upload "/var/backups/db.sql.gz" as sent:
+          to: "https://backup.example.com/incoming/"
+
+          policy:
+              allowFail: true
+
+      output: sent.outcome
+    world:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+        failure: {code: GDX5201}
+    status: success
+    output: "notStarted"
+    calls:
+      - machine: local
+        operation: http.upload
+        args: {path: "/var/backups/db.sql.gz"}
+
   # Dry runs (network.md, section 9.3, is not normative yet: until it is, a
   # dry run leaves every network operation out)
   - name: a dry run leaves the network operations out

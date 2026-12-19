@@ -238,6 +238,37 @@ func testRequest(t *testing.T, m host.Machine) {
 	}
 }
 
+func TestNetwork_Upload(t *testing.T) {
+	needCurl(t)
+	onEach(t, testUpload)
+}
+
+func testUpload(t *testing.T, m host.Machine) {
+	s, _ := server(t)
+	dir := t.TempDir()
+	write(t, dir+"/db.sql", "data\x00\n", 0o644)
+	tests := []struct {
+		name, url, method, path string
+	}{
+		{"put", s.URL + "/upload/named", "PUT", "/upload/named"},
+		{"post", s.URL + "/upload/named", "POST", "/upload/named"},
+		{"the name of the file is added", s.URL + "/upload/", "PUT", "/upload/db.sql"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := host.NetworkOf(m).Request(t.Context(), host.Request{
+				Transfer: host.Transfer{URL: tt.url}, Operation: "http.upload", Method: tt.method, Upload: dir + "/db.sql", MaxBody: 1000,
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(*got.Status, qt.Equals, 201)
+			c.Assert(got.Headers["x-path"], qt.Equals, tt.path)
+			c.Assert(got.Headers["x-method"], qt.Equals, tt.method)
+			c.Assert(got.Body, qt.Equals, "data\x00\n")
+		})
+	}
+}
+
 func TestNetwork_Download(t *testing.T) {
 	needCurl(t)
 	onEach(t, testDownload)
