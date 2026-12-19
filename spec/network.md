@@ -1,8 +1,8 @@
 # Network operations and byte streams in GDX
 
-**Status: proposed. Not implemented, and not normative yet.**
+**Status: partly normative.** Byte streams (sections 10 and 11, steps 6 to 8 of section 13) are normative. `read` and the rest of the document are proposed.
 
-This document is the design that issue #126 asks for. It belongs to [gdx.md](gdx.md), Version 2, Draft 3. No engine has these operations or the type `stream`, no profile lists them, and no conformance case covers them. [contracts/http.yaml](contracts/http.yaml) holds the proposed contracts.
+This document is the design that issue #126 asks for. It belongs to [gdx.md](gdx.md), Version 2, Draft 3. The type `stream` and `fs.stream` are in [contracts/core.yaml](contracts/core.yaml), and the conformance cases `check/streams.yaml` and `run/streams.yaml` cover them. [contracts/http.yaml](contracts/http.yaml) holds the proposed contracts of the network operations.
 
 A part of this document becomes normative when it is implemented together with its conformance cases. Section 13 lists the steps. A step can still change a detail; it then changes this text in the same pull request.
 
@@ -319,7 +319,7 @@ A value of the type `stream` is a reference to a sequence of bytes that lies out
 | A file on a machine | The output of the operation `fs.stream`, on the session of that machine | Reads the file through that session, from its first byte to its last |
 | A value | A `bytes` or a `string` value in a place of the type `stream` | Gives the bytes of the value; a `string` as UTF-8 |
 
-`fs.stream` is an operation of `host`. Its primary argument is a path, and its output is the stream. It does not touch the machine: it reads nothing, it does not look whether the file exists, and it does not open the session. `changed` is `false`.
+`fs.stream` is an operation of `host`. Its primary argument is a path, and its output is the stream. It does not touch the machine: it reads nothing, it does not look whether the file exists, and it does not open the session. `changed` is `false`. A relative path is relative to the working directory of the machine when the stream is read, as for `readfile`.
 
 ```gdx
 fs.stream "./dist/app.tar.gz" as artifact
@@ -337,8 +337,8 @@ remote.exec "tar -tzf -" as listing:
 
 | Operation | Argument | Today |
 |---|---|---|
-| `writefile` | `content` | `string` |
-| `exec`, `sh` | `stdin` | `string` |
+| `writefile` | `content` | `string` before step 6 |
+| `exec`, `sh` | `stdin` | `string` before step 6 |
 | `http.post`, `http.put`, `http.patch` | `body` | New |
 | `read` | `source` | New |
 
@@ -361,8 +361,10 @@ A source with more bytes than `limit` fails the operation with `GDX5008`. `chang
 - A stream can be the output of `fs.stream`, a value of a `values` block, a choice of `if` and `else`, of `??` or of a `match` value, and an argument of the type `stream`.
 - It cannot be an element of a list, a value of a map or a field of a record. No operator and no function takes it. It cannot be inserted into a string.
 - It cannot be a parameter of a scenario or of a module. It cannot be an `output` or an entry of `outputs`; the output of `fs.stream`, which its contract declares, is the one exception.
+- An operation that has `each` cannot publish a stream, because its result would be a list of streams. The error is at the head of the operation.
+- `stream` is not a name that a scenario can declare as a type.
 
-A use against these rules is the error `GDX2402`, at the expression or at the type.
+A use against these rules is the error `GDX2402`, at the expression or at the type. A `stream` in a place of another type, such as `string`, is `GDX2402` too. A value of another type in a place of the type `stream`, such as an `int`, is `GDX2301`.
 
 The last rule keeps a stream inside the sequence that made it. The session of its file is visible in that sequence, so a stream never outlives its session, and the checker needs no rule about lifetimes. A module that moves a file takes a path and two sessions, and makes the stream itself.
 
@@ -373,7 +375,7 @@ The last rule keeps a stream inside the sequence that made it. The session of it
 3. A stream can be given to any number of operations, one after the other or at the same time. Every read is on its own. Nothing is shared, and nothing stays open between two operations.
 4. Two reads of one stream can give different bytes, as two reads of a file can. A stream is not a copy of a moment.
 5. A stream has no limit of size. An implementation moves the bytes in pieces of a bounded size, and its use of memory does not grow with the stream. The limits of portability.md, section 18, are limits of values.
-6. If the source fails during a read, the operation that reads fails with the code of that failure, such as `GDX5201` or `GDX5304`, at its own position. It leaves no half result: `writefile` leaves its target as it was, and a process that got a part of its input is ended, with the outcome `unknown`.
+6. If the source fails during a read, the operation that reads fails with the code of that failure, such as `GDX5201` or `GDX5304`, at its own position. It leaves no half result: `writefile` leaves its target as it was, with the outcome `completed` and `changed` `false`, and a process that got a part of its input is ended, with the outcome `unknown`. If the source fails before the process starts, the outcome is `notStarted`. A source session that is lost (`GDX5304`) is lost for the rest of the run as well (sessions.md, section 2.3).
 
 | Source and reader | The bytes move |
 |---|---|
@@ -385,11 +387,19 @@ The session of a file source is needed when a read begins (sessions.md, section 
 
 `writefile` keeps its rule: it writes only if something differs, and `changed` says whether it wrote. How a machine compares without holding the content is its own business. It can, for example, write the new file first and compare the two files before one replaces the other.
 
+Three rules of `writefile` change when `content` is a stream:
+
+- **Dry run.** The stream is not read. `changed` is unknown, and there is no diff (operations.md, section 4.5).
+- **`backup`.** The old content is not compared with the stream before the copy (operations.md, section 4.2, the rule 4 of `backup`), because the stream is read once. A copy is made whenever the target exists.
+- **The diff.** Content that is not text, a stream or `bytes` that are not valid UTF-8, has no diff.
+
+**Resumed runs.** The record of a run keeps a stream as its marker (section 10.5), never its bytes, and a stream is not a value that the record holds (resume.md). An operation whose output is a stream and that succeeded in the earlier run is performed again, so the steps after it get a stream that can be read. It has no effect, so this repeats nothing.
+
 ## 10.5. Sensitive values and events
 
 A stream has the level of its expression, like every value (secrets.md, section 2). The output of `fs.stream` is public unless the property `sensitive` marks it. Every place of section 10.2 is a protected sink.
 
-An event never shows bytes of a stream. It shows a public stream as its source: the kind, and for a file the machine and the path. The notation of portability.md, section 16, gets the marker `$stream` for this, as in `{"$stream": {"file": "/var/backups/db.sql.gz", "machine": "web01"}}`.
+An event never shows bytes of a stream. It shows a public stream as its source: for a file the path and the session. The notation of portability.md, section 16, has the marker `$stream` for this, as in `{"$stream": {"file": "/var/backups/db.sql.gz", "session": "web"}}`. `session` is the name of the session in the scenario, or `local` for the machine of the engine; `fs.stream` does not open the session, so it cannot know the name of the machine. A stream made of a `string` or a `bytes` value is shown as that value. The record of a run and the result of a run use the same marker.
 
 ## 10.6. The contracts
 
