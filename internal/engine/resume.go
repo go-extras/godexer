@@ -9,6 +9,7 @@ import (
 	"github.com/go-extras/godexer/internal/contract"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/rt"
+	"github.com/go-extras/godexer/internal/types"
 )
 
 // The decisions for a step whose outcome in the earlier run is unknown
@@ -119,6 +120,12 @@ func (s *execution) fromRecord(ctx context.Context, sc scope) (done, bool) {
 		return done{}, false
 	}
 	switch {
+	case s.makesStream(prior):
+		// A record keeps where a stream was, not how to read it. The
+		// operation has no effect, so it is performed again (network.md,
+		// section 10.5).
+		s.guarded = true
+		return done{}, false
 	case prior.Status == skipped, op && (prior.Status == success || prior.Tolerated):
 		return s.take(ctx, prior), true
 	case !op && prior.Status == failed && prior.Tolerated:
@@ -138,6 +145,13 @@ func (s *execution) fromRecord(ctx context.Context, sc scope) (done, bool) {
 		s.event.Anew = true
 	}
 	return done{}, false
+}
+
+// makesStream reports whether the execution is an operation that
+// succeeded in the earlier run and whose output is a stream.
+func (s *execution) makesStream(prior *Entry) bool {
+	cmd := s.command()
+	return prior.Status == success && cmd != nil && cmd.Output != nil && cmd.Output.Has(types.Stream)
 }
 
 // ask decides about an operation that is performed again whose outcome in

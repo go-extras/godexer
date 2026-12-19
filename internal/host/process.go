@@ -37,7 +37,19 @@ func (Local) Exec(ctx context.Context, p Process) (Exit, error) {
 		return Exit{}, &Error{Code: diag.ProgramNotFound, Msg: "no program " + p.Args[0]}
 	}
 	cmd := &exec.Cmd{Path: program, Args: p.Args, Env: env, Dir: p.Dir}
-	s, err := start(cmd, p.Stdin)
+	var input io.Reader = strings.NewReader(p.Stdin)
+	switch {
+	case p.InputFile != "":
+		f, err := openLocal(p.InputFile)
+		if err != nil {
+			return Exit{}, err
+		}
+		defer f.Close()
+		input = f // the process reads it itself
+	case p.Input != nil:
+		input = p.Input
+	}
+	s, err := start(cmd, input, p.Output)
 	if err != nil {
 		return Exit{}, &Error{Code: diag.StartFailed, Msg: err.Error()}
 	}
@@ -50,6 +62,8 @@ func (Local) Exec(ctx context.Context, p Process) (Exit, error) {
 	switch {
 	case canceled:
 		return out, context.Cause(ctx)
+	case s.input != nil && s.input.failure() != nil:
+		return out, s.input.failure()
 	case cmp.Or(s.lost[0], s.lost[1]) != nil:
 		return out, &Error{
 			Code: diag.OperationFailed, Msg: "the output cannot be read: " + cmp.Or(s.lost[0], s.lost[1]).Error(),
@@ -104,12 +118,22 @@ type process struct {
 	lost           [2]error // why the rest of the output could not be read
 	pipes          []io.Closer
 	done           chan struct{} // closed when it ended and its output was read
+	// input is the input that the engine passes on, or nil if the process
+	// reads a file itself.
+	input *watched
 }
 
-// start starts a program.
-func start(cmd *exec.Cmd, stdin string) (*process, error) {
+// start starts a program. input is its standard input; a file is given to
+// the program itself. output gets the standard output if it is not nil.
+func start(cmd *exec.Cmd, input io.Reader, output io.Writer) (*process, error) {
 	p := &process{cmd: cmd, done: make(chan struct{})}
-	in, errIn := cmd.StdinPipe()
+	var in io.WriteCloser
+	var errIn error
+	if f, ok := input.(*os.File); ok {
+		cmd.Stdin = f
+	} else {
+		in, errIn = cmd.StdinPipe()
+	}
 	stdout, errOut := cmd.StdoutPipe()
 	stderr, errErr := cmd.StderrPipe()
 	if err := cmp.Or(errIn, errOut, errErr); err != nil {
@@ -118,13 +142,24 @@ func start(cmd *exec.Cmd, stdin string) (*process, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p.pipes = []io.Closer{in, stdout, stderr}
-	go func() {
-		_, _ = io.WriteString(in, stdin) // the program can end without reading it
-		_ = in.Close()
-	}()
+	p.pipes = []io.Closer{stdout, stderr}
+	if in != nil {
+		p.pipes = append(p.pipes, in)
+		p.input = &watched{r: input}
+		go func() {
+			_, _ = io.Copy(in, p.input) // the program can end without reading it
+			_ = in.Close()
+			if p.input.failure() != nil { // a process that got a part of its input is ended
+				_ = cmd.Process.Kill()
+			}
+		}()
+	}
+	var out io.Writer = &p.stdout
+	if output != nil {
+		out = output
+	}
 	var reading sync.WaitGroup
-	reading.Go(func() { _, p.lost[0] = io.Copy(&p.stdout, stdout) })
+	reading.Go(func() { _, p.lost[0] = io.Copy(out, stdout) })
 	reading.Go(func() { _, p.lost[1] = io.Copy(&p.stderr, stderr) })
 	go func() {
 		defer close(p.done)

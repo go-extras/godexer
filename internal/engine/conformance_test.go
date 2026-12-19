@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -518,6 +520,11 @@ func (m *machine) take(operation string, args map[string]any) (*conformance.Answ
 			_, sent := args[name]
 			return !sent
 		})
+		for name, v := range want {
+			if b, ok := v.([]byte); ok { // a machine gets bytes; a string is its UTF-8 bytes
+				want[name] = string(b)
+			}
+		}
 		return a.Machine == m.name && a.Operation == operation && includes(args, want)
 	})
 	if i < 0 {
@@ -557,7 +564,11 @@ func (m *machine) Exec(ctx context.Context, p host.Process) (host.Exit, error) {
 	for name, v := range p.Env {
 		env[name] = v
 	}
-	a, err := m.answer(ctx, "exec", map[string]any{"cmd": cmd, "env": env, "stdin": p.Stdin, "workdir": p.Dir})
+	stdin, err := input(p.Stdin, p.InputFile, p.Input)
+	if err != nil { // the source failed while the machine read it
+		return host.Exit{Started: true}, err
+	}
+	a, err := m.answer(ctx, "exec", map[string]any{"cmd": cmd, "env": env, "stdin": stdin, "workdir": p.Dir})
 	if a == nil {
 		return host.Exit{Started: ctx.Err() != nil}, err
 	}
@@ -583,7 +594,11 @@ func (m *machine) ReadFile(ctx context.Context, path string) (string, error) {
 }
 
 func (m *machine) WriteFile(ctx context.Context, f host.File) (bool, error) {
-	args := map[string]any{"path": f.Path, "content": f.Content, "permissions": nil}
+	content, err := input(f.Content, f.SourceFile, f.Source)
+	if err != nil {
+		return false, err
+	}
+	args := map[string]any{"path": f.Path, "content": content, "permissions": nil}
 	if f.Permissions != nil {
 		args["permissions"] = int64(*f.Permissions)
 	}
@@ -593,6 +608,60 @@ func (m *machine) WriteFile(ctx context.Context, f host.File) (bool, error) {
 	}
 	changed, _ := a.Result["changed"].(bool)
 	return changed, nil
+}
+
+// input returns what a machine gets as content or as input: the bytes
+// that the engine sends, or a stream of a file of the machine itself.
+func input(text, file string, r io.Reader) (any, error) {
+	switch {
+	case file != "":
+		return rt.Stream{File: file}, nil
+	case r != nil:
+		data, err := io.ReadAll(r)
+		return string(data), err
+	}
+	return text, nil
+}
+
+// OpenFile reads a file of the machine for a stream. The entry of the script
+// has the operation "fs.open", the content as "content" of its result, and
+// a failure that comes after the content.
+func (m *machine) OpenFile(ctx context.Context, path string) (io.ReadCloser, error) {
+	a, err := m.take("fs.open", map[string]any{"path": path})
+	if err != nil {
+		return nil, err
+	}
+	var content string
+	switch v := value(m.t, a.Result["content"]).(type) {
+	case string:
+		content = v
+	case []byte:
+		content = string(v)
+	}
+	var failure error
+	if a.Failure != nil {
+		m.dead = a.Failure.Code == diag.ConnectionLost
+		failure = &host.Error{Code: a.Failure.Code, Msg: cmp.Or(a.Failure.Message, "the script says so")}
+	}
+	r := io.MultiReader(strings.NewReader(content), failing{failure})
+	if a.Duration != nil { // the time passes before the first byte
+		select {
+		case <-time.After(duration(m.t, a.Duration)):
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		}
+	}
+	return io.NopCloser(r), nil
+}
+
+// failing is the end of a scripted file: io.EOF or a failure.
+type failing struct{ err error }
+
+func (f failing) Read([]byte) (int, error) {
+	if f.err == nil {
+		return 0, io.EOF
+	}
+	return 0, f.err
 }
 
 func (m *machine) Stat(ctx context.Context, path string) (host.Info, bool, error) {

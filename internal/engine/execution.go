@@ -155,7 +155,8 @@ func (s *execution) guard() (bool, error) {
 }
 
 func (s *execution) finish() {
-	s.event.Attempt, s.event.Result = s.result.attempts, hide(s.result.value(), s.Sensitive)
+	s.event.Attempt = s.result.attempts
+	s.event.Result, _ = rt.BareStreams(hide(s.result.value(), s.Sensitive)).(map[string]any)
 	s.event.State, s.event.Failure = s.result.state, s.result.passed
 	if len(s.Sensitive) == 0 { // the operation is not sensitive
 		s.event.Diff = s.result.diff
@@ -581,7 +582,7 @@ func (o *operation) prepare(env *eval.Env) (map[string]any, error) {
 	if o.op.Session != nil {
 		o.session, _ = env.Get(o.op.Session).(*session)
 	}
-	shown, _ := eval.Redact(o.args, o.op.Mask).(map[string]any)
+	shown, _ := rt.BareStreams(eval.Redact(o.args, o.op.Mask)).(map[string]any)
 	cmd := contract.Commands()[o.op.Name]
 	for _, f := range o.op.Args.Fields {
 		v, ok := o.args[f.Name]
@@ -688,6 +689,15 @@ func (o *operation) connect(ctx context.Context, s *execution) error {
 		return nil
 	}
 	o.machine, o.event = o.Host, s.event
+	if o.op.Name == "fs.stream" { // it does not open the session (network.md, section 10.1)
+		switch {
+		case o.session == nil:
+			s.event.Machine = o.Host.Name()
+		case o.session.fixed != nil:
+			s.event.Machine = o.session.fixed.Name()
+		}
+		return nil
+	}
 	if o.session != nil {
 		if !o.session.ready() {
 			s.began() // other steps do not wait for this connection
@@ -740,9 +750,15 @@ func (o *operation) perform(ctx context.Context, _ *eval.Env, res *result) error
 	}
 	before := *res
 	run := func() error {
-		return impl(ctx, &call{Engine: o.Engine, dry: o.dry, host: o.machine, args: o.args, mask: o.op.Mask, result: res})
+		return impl(ctx, &call{
+			Engine: o.Engine, dry: o.dry, host: o.machine, args: o.args, mask: o.op.Mask, result: res,
+			session: o.session, event: o.event,
+		})
 	}
 	err := run()
+	if failed := o.fromSource(ctx, err); failed != nil {
+		return failed
+	}
 	if known, ok := errors.AsType[*host.Error](err); ok && known.Code == diag.HostUnreachable && o.session != nil {
 		// The connection was lost before the operation, and nobody knew it.
 		o.session.lost(o.machine)

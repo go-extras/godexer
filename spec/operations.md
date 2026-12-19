@@ -100,7 +100,7 @@ No program found is the failure `GDX5102`. A program that was found and cannot b
 
 - The process gets the environment of the engine, with the entries of `env` added. An entry of `env` replaces a variable with the same name. A name is not empty and contains no `=` (`GDX4005`).
 - The working directory of the process is `workdir`. Without it, it is the working directory of the engine.
-- The standard input of the process is `stdin`, encoded as UTF-8, and then the end of the input. Without `stdin` the input is empty: the process reads the end of the input at once. It never reads from the terminal of the engine.
+- The standard input of the process is `stdin`, encoded as UTF-8, and then the end of the input. `stdin` can also be `bytes`, given as they are, or a stream, which is read once in every try ([network.md](network.md), section 10.4). Without `stdin` the input is empty: the process reads the end of the input at once. It never reads from the terminal of the engine.
 - A process that ends without reading all of its input is not a failure for that reason.
 
 ## 3.3. Output
@@ -205,7 +205,7 @@ In a dry run ([dry-run.md](dry-run.md)) a command line and `sh` count as the `ex
 1. If the path is a symbolic link, the file that the link points to is the target, and the link stays. A link to nothing is treated as a new file at the place it points to.
 2. The directory of the target must exist. `writefile` creates no directories (`GDX5201`).
 3. If the target exists, it must be a regular file. A directory or another kind is `GDX5203`.
-4. The content is `content`, encoded as UTF-8. Nothing is added or changed, also no line end.
+4. The content is `content`, encoded as UTF-8. Nothing is added or changed, also no line end. `content` can also be `bytes`, written as they are, or a stream, which is read once in every try ([network.md](network.md), section 10.4).
 5. The permissions are `permissions` if given. Otherwise they are those of the existing file. A new file gets `0o644`, or `0o600` if its content is sensitive (gdx.md, section 24.4). They do not depend on the file mode mask of the engine.
 6. If the target exists with this content and these permissions, nothing is written. `changed` is `false`.
 7. If only the permissions differ, they are set. `changed` is `true`.
@@ -224,7 +224,7 @@ With `backup`, the old content is kept before it is replaced. This is for a roll
 1. `backup` must not be `path` (`GDX4005`).
 2. The engine calls `fs.stat` on `path`. If nothing is there, or it is not a regular file or a symbolic link, no copy is made, and rules 1 to 8 above decide.
 3. Otherwise the engine calls `readfile` on `path`. A link to nothing gives no copy. A content that is not text fails the operation with the error of `readfile`.
-4. If the content is the content to write, no copy is made.
+4. If the content is the content to write, no copy is made. A stream is not compared: it is read only once, by the write.
 5. Otherwise the engine calls `fs.stat` on `backup`. If something is there that is not a regular file, a symbolic link included, the operation fails with `GDX5203`. A copy is never written through a link, because the link could lead to `path` itself, and then no old copy would remain.
 6. Then the engine calls `writefile` with `backup` as the path, the old content, and the permissions of the old file; for a symbolic link `0o600`. A copy of sensitive content is sensitive. Then it writes `path`.
 7. A failure in rules 2 to 6 fails the operation before `path` is written, and `changed` is `false`, whatever the failure is.
@@ -299,6 +299,7 @@ There is no diff in these cases:
 
 - Only the permissions change.
 - The old content is not text.
+- The new content is not text: `bytes` that are not valid UTF-8, or a stream. In a dry run a stream is not read, and `changed` is unknown ([network.md](network.md), section 10.4).
 - The value of `content` is not public, or the operation has `sensitive: true`. The event then says only that the file changes ([secrets.md](secrets.md), section 7).
 
 An engine cannot know whether the old content of a file is a secret. An author who knows it marks the operation with `sensitive: true`.

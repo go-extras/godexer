@@ -112,8 +112,8 @@ interfaces:
             type: map[string]
             sensitive: accept
 
-          stdin:
-            type: string
+          stdin:                # bytes, a string as UTF-8, or a stream (network.md, section 10.2)
+            type: stream
             sensitive: accept
 
           workdir:
@@ -171,8 +171,8 @@ interfaces:
             type: map[string]
             sensitive: accept
 
-          stdin:
-            type: string
+          stdin:                # bytes, a string as UTF-8, or a stream (network.md, section 10.2)
+            type: stream
             sensitive: accept
 
           workdir:
@@ -229,8 +229,8 @@ interfaces:
             type: string
             required: true
 
-          content:
-            type: string
+          content:              # bytes, a string as UTF-8, or a stream (network.md, section 10.2)
+            type: stream
             required: true
             sensitive: accept
 
@@ -281,6 +281,25 @@ interfaces:
         result:
           output:
             type: list[FileInfo]
+
+        capabilities:
+          inspection: true
+          planning: true
+          reconciliation: true
+
+      # A reference to a file of the machine (network.md, section 10.1). It
+      # reads nothing and does not open the session.
+      fs.stream:
+        primary: path
+
+        arguments:
+          path:
+            type: string
+            required: true
+
+        result:
+          output:
+            type: stream
 
         capabilities:
           inspection: true
