@@ -475,7 +475,7 @@ func (g *group) perform(ctx context.Context, env *eval.Env, res *result) error {
 		sum, err = g.sequence(ctx, g.group.Steps, inner)
 	}
 	if err == nil {
-		res.output, err = output(g.group.Output, inner)
+		res.output, err = sum.output(g.group.Output, inner)
 	}
 	res.of(sum, err)
 	return err

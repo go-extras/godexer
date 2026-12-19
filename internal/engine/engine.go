@@ -92,15 +92,8 @@ func (r *run) program(ctx context.Context, p *ir.Program, env *eval.Env) (effect
 	if err != nil {
 		return sum, rt.Missing, err
 	}
-	out, err := output(p.Output, env)
+	out, err := sum.output(p.Output, env)
 	return sum, out, err
-}
-
-func output(x ir.Expr, env *eval.Env) (any, error) {
-	if x == nil {
-		return rt.Missing, nil
-	}
-	return eval.Eval(x, env)
 }
 
 // effects sums up what the operations of a sequence did.
@@ -116,6 +109,19 @@ func (e *effects) add(more effects) {
 	e.changed = e.changed || more.changed
 	e.unknown = e.unknown || more.unknown
 	e.lost = more.lost
+}
+
+// output evaluates the output of a sequence that has ended. A failure of it
+// does not mean that the sequence was not started.
+func (e *effects) output(x ir.Expr, env *eval.Env) (any, error) {
+	if x == nil {
+		return rt.Missing, nil
+	}
+	out, err := eval.Eval(x, env)
+	if err != nil {
+		e.began, e.lost = true, false
+	}
+	return out, err
 }
 
 // aggregate tells whether something changed, or nil if that is not known
@@ -240,7 +246,7 @@ func (r *run) branch(ctx context.Context, s *ir.Choice, env *eval.Env, res *resu
 		inner := eval.NewEnv(env)
 		sum, err := r.sequence(ctx, b.Steps, inner)
 		if err == nil {
-			res.output, err = output(b.Output, inner)
+			res.output, err = sum.output(b.Output, inner)
 		}
 		res.duration = time.Since(start)
 		return sum, err

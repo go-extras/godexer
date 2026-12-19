@@ -376,6 +376,44 @@ cases:
     status: success
     output: {a: 3, b: 2}
     calls: []
+  - name: output of a module or of a group that fails
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+        import "./group.gdx" as inner
+
+        lib as r:
+            policy:
+                allowFail: true
+
+        inner as s:
+            policy:
+                allowFail: true
+
+        outputs:
+            module: r.outcome
+            group: s.outcome
+      lib.gdx: |
+        param n: int = 0
+
+        output: 1 / n
+      group.gdx: |
+        param n: int = 0
+
+        group "Numbers":
+            steps:
+                values:
+                    zero: n
+
+            output: 1 / zero
+    world: []
+    status: success
+    output: {module: "completed", group: "completed"}
+    calls:
+      - module: lib.gdx
+        args: {n: 0}
+      - module: group.gdx
+        args: {n: 0}
   - name: include of a path
     files:
       main.gdx: |
