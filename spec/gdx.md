@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [roadmap.md](roadmap.md) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -31,8 +31,9 @@
 | Values | Text forms, ranges, ordering and serialization are defined in `portability.md` |
 | Functions | The contracts of all standard functions are in `contracts/functions.yaml` |
 | Diagnostics | Defined the codes for checking, evaluation and external data |
-| Grammar | Added `MatchStep`, `MatchValue` and `Describe`; `match` is a reserved word; the precedence table agrees with the grammar |
+| Grammar | Added `MatchStep`, `MatchValue`, `Describe` and `Sensitive`; `match` is a reserved word; the precedence table agrees with the grammar |
 | Conformance | `README.md` says what is normative and which stages an implementation can provide |
+| Checking | Defined assignability, expected and common types, narrowing, name spaces, and the order and independence of diagnostics |
 
 ## Changes in Draft 2
 
@@ -480,6 +481,18 @@ values:
 
 Applicable field defaults are evaluated during construction.
 
+The type before the block is a record type or a map type. Another type is the error `GDX2301`, at the type.
+
+For a record type:
+
+- Every key of the block names a field of the type. Another key is the error `GDX2002`, at the key.
+- A key that occurs twice is the error `GDX2204`, at the second key.
+- The value of a field has the type of the field as its expected type (section 4.11).
+- A field that the block does not give takes its default. Without a default, an optional field stays missing, and a required field is the error `GDX2203`, at the type.
+- `forward` gives the fields that the block does not give and that its source has (section 18.7).
+
+For a map type the keys are free, and every value has the element type as its expected type.
+
 ## 4.5. Structural embedding
 
 ```gdx
@@ -499,6 +512,12 @@ Embedded fields become direct members of the containing record.
 Field collisions are compilation errors.
 
 Structural embedding does not provide virtual methods or implementation inheritance.
+
+The type after `embed` is a record type. Another type is the error `GDX2301`, at the type.
+
+Two fields with the same name are the error `GDX2006`, whether they come from two embedded records or from an embedded record and the record itself. The position is the second of the two in the source: the name of the field, or the type after `embed`.
+
+A record type cannot contain itself, neither through `embed` nor through the type of a field, also not inside a list, a map or a nullable type. Such a cycle is the error `GDX2008`, at the name of the first type declaration in the source that is part of the cycle.
 
 ## 4.6. Generic types
 
@@ -526,6 +545,8 @@ Response[Page[Server]]
 Generic types are resolved statically.
 
 Recursive data types are excluded from the initial language version.
+
+A generic type is written with all its type arguments. Too few, also none, is the error `GDX2305`, at the name of the type. Too many, or any for a type that has no type parameters, is `GDX2305` at the first one that is too many.
 
 ## 4.7. Partial records
 
@@ -587,6 +608,91 @@ session[http]
 ```
 
 These types have additional propagation, visibility and lifetime restrictions.
+
+## 4.10. Assignability
+
+A place that requires the type `T` accepts an expression of the type `S` when `S` is assignable to `T`.
+
+| `S` | `T` | Condition |
+|---|---|---|
+| Any type | The same type | |
+| A data type | `any` | |
+| `null` | `U?` | |
+| `V` or `V?` | `U?` | `V` is assignable to `U` |
+| `list[A]` | `list[B]` | `A` is assignable to `B` |
+| `map[A]` | `map[B]` | `A` is assignable to `B` |
+| A record type | A record type | See below |
+| `session[A]` | `session[B]` | `A` is `B`, or `A` implements the interface `B` (section 25.8) |
+
+No other pair is assignable. An `int` is not assignable to a `float`. A value of the type `any` is assignable only to `any`. A record is not assignable to a map.
+
+Record types are compared by structure. Their names do not matter, and an instance of a generic type is the record that results from it. A record type `S` is assignable to a record type `T` when:
+
+- Every field of `S` is a field of `T`.
+- Every field of `T` that is not optional is a field of `S` that is not optional.
+- The type of every field of `S` is assignable to the type of that field in `T`.
+
+Assignment applies no defaults. A field with a default is not optional: every value of the type has it.
+
+An expression that does not fit its place has one of three errors, at the expression:
+
+1. `GDX2301` if its type is not assignable to the required type when `?` is ignored on both sides.
+2. Otherwise `GDX2303` if it is possibly missing and the place does not accept a missing value (section 5.7).
+3. Otherwise `GDX2304` if it can be null and the required type is neither nullable nor `any`.
+
+The literal `null` in a place that is not nullable is always `GDX2304`, at the literal: as a default, as an argument and as the operand of an operator.
+
+A place for data does not accept a resource type. A parameter, a value, a field, an element or an output with a type such as `session[ssh]` is the error `GDX2402`, at the type or at the expression.
+
+## 4.11. Expected types and common types
+
+Many places know the type that they need: a parameter or a field with a declared type, an argument of a contract, an `output` with a type, the result of a data template. This type is the expected type of the expression that stands there.
+
+The expected type passes down into an expression.
+
+| Expression | Expected type of its parts |
+|---|---|
+| `(x)` | `x` gets the expected type |
+| `x if c else y` | `x` and `y` get the expected type |
+| `x ?? y` | `y` gets the expected type, `x` its nullable form |
+| A list, in brackets or as a block | For an expected `list[E]`, every element gets `E`. For an expected `any`, every element gets `any` |
+| A block of fields | Section 11.2 |
+| `match` | The value of every case gets the expected type |
+| `collect` | `item` gets the element type of the expected list or map |
+
+Nothing else passes it on. An operator does not. A call gives its arguments the types of its contract.
+
+With an expected type, every part is checked against that type alone. The error of section 4.10 is reported at the innermost part that received an expected type and does not fit it. For a parameter of the type `list[int]` with the default `[80, "x"]`, the position is `"x"`.
+
+Without an expected type, parts that must agree get a common type. These are the elements of a list, the values of the cases of a `match`, the two branches of `if ... else`, the operands of `??`, and several arguments that determine one type parameter.
+
+The common type of the types `T` and `U`, in this order, is found by the first rule that applies:
+
+1. If `U` is assignable to `T`, it is `T`.
+2. If `T` is assignable to `U`, it is `U`.
+3. If one of them is `null`, it is the nullable form of the other.
+4. If one of them is nullable, it is the nullable form of the common type of the two types without `?`.
+5. For `list[A]` and `list[B]` it is `list[C]`, where `C` is the common type of `A` and `B`. The same holds for two maps.
+6. For two record types with the same field names, it is the record with the fields of `T` in their order. Each field has the common type of the two field types. It is optional if it is optional in `T` or in `U`.
+7. Otherwise there is no common type.
+
+For more than two parts the common type is formed from left to right: of the first two, then of the result and the third, and so on. A part that has no common type with the parts before it is the error `GDX2301`, at that part. A part that is a block has the position of its first key, or of its first `-`.
+
+For `x ?? y`, the first type is the type of `x` without `?`.
+
+An `int` and a `float` have no common type. Integer literals are the exception, as in section 8.5. If the other parts have a common type that is `float` or `float?`, every part that is an integer literal is a `float`. The literal must itself be the element, the case value, the branch or the argument.
+
+| Expression | Type |
+|---|---|
+| `[1, 2.5]` | `list[float]` |
+| `1 if c else 2.5` | `float` |
+| `max(1, ratio)` for a float `ratio` | `float` |
+| `[1, 2]` | `list[int]` |
+| `[1, null]` | `list[int?]` |
+| `[[1], [2.5]]` | None: `GDX2301` at `[2.5]` |
+| `[1, "a"]` | None: `GDX2301` at `"a"` |
+
+A type that is still unknown in the end is the error `GDX2307`. This holds for the empty list `[]` without an expected type, and for a call such as `emptyMap()` whose type parameter nothing determines. The position is the innermost expression whose own type is unknown: `[]` in `len([])` and in `first([])`, and `emptyMap` in `len(emptyMap())`.
 
 ---
 
@@ -713,23 +819,26 @@ The following expressions are possibly missing:
 - A map lookup `m[key]`.
 - A call of a function whose contract says that it can return missing, such as `at`, `first` and `regex.find`.
 - A result field that its contract marks as optional, and `output`, unless the checker can establish that the operation ran and succeeded. It can do so when the operation has no guard and does not allow failure, and the reader follows it in the same sequence.
+- A field read or an index on a value of the type `any` (portability.md, section 11.2).
 - `x ?? y` and `default(x, y)` when `y` is possibly missing; `a if c else b` when `a` or `b` is.
 - A name that `values` binds to such an expression.
 
 A possibly missing expression is accepted in these places only:
 
-- As the left operand of `??`, the first argument of `default`, and the operand of `is missing`, `is present`, `is null` and `has value`.
+- As the left operand of `??`, the first argument of `default`, and the operand of `is missing`, `is present`, `is null`, `has value` and `is T`.
 - As the value of an optional field in a record or in a typed construction. A missing value omits the field.
-- As the value of an argument binding. A missing value leaves the argument unbound (section 18.7).
-- As the value of a `values` entry or of an entry of `outputs`.
+- As the value of a field with a default in a typed construction, and of an argument with a default in an invocation. A missing value leaves it unbound, and the default applies (section 18.7).
+- As an argument of a function whose contract accepts a missing value.
+- As the value of a `values` entry or of an entry of `outputs`. The field of the output record is then optional.
+- As the value of the type `any` that a field read or an index is applied to.
 
-Every other use is the error `GDX2303`. A function contract marks the arguments that accept a possibly missing value.
+A required field or argument without a default is not such a place, and neither is `output: x`. A possibly missing value there is the error `GDX2303`. An operation that succeeded therefore always has its output.
+
+Every other use is the error `GDX2303`.
 
 In the same way an expression of a nullable type `T?` is accepted where `T?` or `any` is expected, as an operand of `??`, `==`, `!=`, `is` and `has value`, and nowhere else. Every other use is the error `GDX2304`.
 
-A test narrows both (section 8.7). After `x is present` the expression `x` is present. After `x has value` it is present and has the type `T`.
-
-Narrowing applies to a name, and to a chain of field reads and constant indexes that starts at a name, such as `server.region` or `labels["region"]`. It does not apply to a function call.
+A test narrows both. After `x is present` the expression `x` is present. After `x has value` it is present and has the type `T`. Section 8.7 lists the tests and the places where their result holds.
 
 ---
 
@@ -785,6 +894,12 @@ params:
 
 The block form also permits structural embedding of imported invocation contracts.
 
+`embed` in a parameter block takes a record type. Each field becomes a parameter with the name, the type and the default of the field. An optional field cannot become a parameter (section 6.1): a type that has one is the error `GDX2301`, at the type after `embed`.
+
+The `Params` type of a module has no optional field, and it brings the defaults of the parameters of the module. Its `Args` type has optional fields and cannot be embedded.
+
+A name that the block declares twice, directly or through `embed`, is the error `GDX2006`.
+
 ## 6.3. Computed defaults
 
 ```gdx
@@ -801,6 +916,13 @@ The checker builds a dependency graph.
 Declaration order is insignificant. Cyclic dependencies are rejected.
 
 Defaults are evaluated only for omitted arguments.
+
+A default can read other parameters, `args` and static resources.
+
+- `params.host` in a default means the parameter `host`.
+- `params` as a whole depends on every parameter, also on the one that is being declared. It is always a cycle: `GDX2008`.
+- `args` holds what the caller supplied and depends on no default. A field of `args` is possibly missing.
+- A value of a `values` block, a result, a secret or a session in a default is the error `GDX2009`.
 
 ## 6.4. Arguments and parameters
 
@@ -1203,7 +1325,7 @@ port > 0 and port < 65536
 
 Conditions must evaluate to `bool`.
 
-There are no implicit truthiness conversions.
+There are no implicit truthiness conversions. A condition of another type, including `any`, is the error `GDX2301`.
 
 ```gdx
 when: len(servers) > 0
@@ -1252,7 +1374,7 @@ values:
     share: convert[float](done) / convert[float](total)
 ```
 
-The only exception is an integer literal. Where the other operand, or the expected type, is `float`, a decimal integer literal such as `2` is a `float`. The same holds for a literal with a minus sign.
+The only exception is an integer literal. Where the other operand, or the expected type, is `float`, a decimal integer literal such as `2` is a `float`. The same holds for a literal with a minus sign, for a comparison such as `ratio > 0`, and wherever a common type is formed (section 4.11). An octal literal, and a literal inside parentheses or inside another expression, stays an `int`.
 
 ```gdx
 values:
@@ -1261,6 +1383,12 @@ values:
 ```
 
 An operand of any other type, including `any`, is the error `GDX2306`. A value of the type `any` is converted first (section 17). A nullable operand is the error `GDX2304` (section 5.7).
+
+An operator has at most one diagnostic of its own, by the first rule that applies:
+
+1. `GDX2306`, at the operator, if the types of the operands are not a row of the table when `?` is ignored. The literal `null` fits every row.
+2. `GDX2303`, at the first operand that is possibly missing.
+3. `GDX2304`, at the first operand that can be null. `null + 1` has this error at `null`.
 
 Overflow, division by zero and a result that is not a finite number are errors. Section 3 and section 4 of [portability.md](portability.md) define them exactly.
 
@@ -1281,17 +1409,30 @@ json.decode[Server](body, at: "/data")
 
 Positional arguments must precede named arguments.
 
-A call is bound to the contract of the function (section 30.6) in this order:
+A call is checked against the contract of the function (section 30.6) in the steps below. The first step that finds an error gives the one diagnostic of the call, and the later steps do not run. Within a step, the first error in the order of the source counts.
 
-1. Positional arguments bind to the arguments of the contract in their order. If there are more, they bind to the variadic argument, or the call has too many arguments (`GDX2201`).
-2. A named argument binds to the argument of that name. An unknown name is `GDX2202`. An argument that is bound twice is `GDX2204`. An argument that the contract marks as named cannot be bound by position.
-3. An argument that is not bound and has no default is `GDX2203`.
-4. Type parameters that are not written in brackets are inferred from the arguments, then from the expected type of the call. A type parameter that is still unknown is `GDX2307`. A type argument that does not satisfy its constraint is `GDX2305`.
-5. Every argument must have the type that the contract requires (`GDX2301`).
+1. The name. A name that is no function is `GDX2003`. The arguments are still checked as in step 2.
+2. The arguments, from left to right, as far as this does not need their expected type. If an argument has an error inside it, the call has no type and reports nothing more.
+3. The number of type arguments. The brackets hold either the explicit type parameters of the contract, in their order, or all its type parameters. Too few, also none where an explicit one is required, is `GDX2305` at the name of the function. Too many, or any for a function without type parameters, is `GDX2305` at the first one that is too many.
+4. Positional arguments bind to the arguments of the contract in their order. If there are more, they bind to the variadic argument. An argument that cannot be bound, also one that the contract marks as named, is `GDX2201` at that argument.
+5. A named argument binds to the argument of that name. An unknown name is `GDX2202`, at the name. An argument that is bound twice is `GDX2204`, at the second binding.
+6. An argument that is not bound and has no default is `GDX2203`, at the name of the function.
+7. Type parameters that are not written are inferred. Each argument whose contract type contains the parameter gives a type for it, and several of them give their common type (section 4.11). A parameter that no argument determines is taken from the expected type of the call. A parameter that is still unknown is `GDX2307`. A type that does not satisfy its constraint is `GDX2305`: at the type argument if it is written, and at the name of the function if it is inferred, as in `sort([true])`.
+8. Every argument must fit the type that the contract requires, which is its expected type (section 4.10).
+9. A constant argument is checked against `minimum`, `maximum` and `format` of the contract. A value outside them is `GDX4005`, at the name of the function, as it would be during the run. A constant pattern that is not valid is `GDX2310`, at the pattern.
 
-In a pipeline the value on the left is the first positional argument. If it does not have the required type, the error is `GDX2302`.
+In a pipeline the value on the left is the first positional argument. If it does not fit in step 8, the error is `GDX2302`, at the name of the function of the stage.
 
-If a function has several signatures, the checker tries them in the order of the contract and uses the first one that binds without an error. If none does, the error is `GDX2301` at the name of the function, or `GDX2302` for a pipeline stage.
+If a function has several signatures, the checker takes the first one that fits, in the order of the contract. A signature fits when steps 3 to 6 pass for it, and every argument can have the type that the signature requires for some choice of its type parameters. `?` and presence are ignored in this test, and an empty list fits every list type. Steps 7 to 9 then run for that signature alone and report their errors as usual.
+
+If no signature fits, the error is `GDX2301` at the name of the function, or `GDX2302` for a pipeline stage.
+
+| Call | Result |
+|---|---|
+| `len(1)` | No signature fits: `GDX2301` at `len` |
+| `len([])` | The signature for a list fits. Its type parameter stays unknown: `GDX2307` at `[]` |
+| `len(note)` for a possibly missing string `note` | The signature for a string fits: `GDX2303` at `note` |
+| `max(1, "a")` | The signature for single values fits. Its arguments have no common type: `GDX2301` at `"a"` |
 
 ## 8.7. Flow-sensitive type checking
 
@@ -1307,6 +1448,38 @@ message "Description: $description":
 Inside the command arguments, `description` is known to be a non-null string.
 
 Type narrowing applies to guards, short-circuit expressions, conditional branches, collection filters and result predicates.
+
+A test tells the checker something about its operand. The operand must be a reference: a name, or a chain of field reads and constant indexes that starts at a name, such as `server.region`, `labels["region"]` or `reply.items[0]`. A test of another expression, such as a call, tells nothing.
+
+| Test | If it is true | If it is false |
+|---|---|---|
+| `r is present` | `r` is present | |
+| `r is missing` | | `r` is present |
+| `r has value` | `r` is present and not null | |
+| `r is null` | `r` is present | `r` is not null |
+| `r == null` | | `r` is not null |
+| `r != null` | `r` is not null | |
+| `r is T` | `r` is present and has the type `T` | |
+| `not t` | What `t` tells if it is false | What `t` tells if it is true |
+| `a and b` | What `a` and `b` tell if they are true | |
+| `a or b` | | What `a` and `b` tell if they are false |
+| `(t)` | As `t` | As `t` |
+
+Every other expression tells nothing. A comparison with a literal other than `null` does not narrow.
+
+"Not null" changes the type of `r` from `T?` to `T`. It says nothing about presence: when `r is null` is false, a possibly missing `r` is still possibly missing.
+
+The result of a test holds in these places.
+
+| Test | Holds in |
+|---|---|
+| `a` of `a and b` | `b`, as true |
+| `a` of `a or b` | `b`, as false |
+| `c` of `x if c else y` | `x` as true, `y` as false |
+| `when` of an operation or a group | The whole operation or group, as true: its description, arguments, policies, outputs, hooks and steps |
+| `when` of `collect` and of a section | `key`, `item` and `text`, as true |
+
+Bindings never change. What is known about a reference stays true everywhere inside that place.
 
 ## 8.8. Equality, ordering and membership
 
@@ -1338,9 +1511,22 @@ A possibly missing operand is an error (section 5.7). Inside a record a missing 
 | `list[T]` | `T` | An element equals `x` |
 | `map[T]` | `string` | `x` is a key |
 
-A substring test uses `contains`.
+A substring test uses `contains`. For a list that is written in brackets, the type of `x` is the expected type of its elements.
 
 `x is T` is true when `x` has the type `T`. It is useful for a value of the type `any` or of a nullable type, and it narrows the type of `x`. For `any` the test is dynamic and complete: `x is list[string]` checks every element.
+
+`T` is a data type that the value could have: any data type if `x` has the type `any`, and otherwise a type that is assignable to the type of `x`. Another type is the error `GDX2306`, at the word `is`.
+
+The test is false for a missing `x`. For a value of the type `any`:
+
+| `T` | The test is true when the value |
+|---|---|
+| A scalar type or `bytes` | Has this type |
+| `U?` | Is null, or `is U` |
+| `list[E]` | Is a list and every element `is E` |
+| `map[E]` | Is a map and every entry `is E` |
+| A record type | Is a map, every key is a field of the type, every field that is not optional is a key, and every entry `is` the type of its field. A default does not stand in for a key |
+| `any` | Always |
 
 ## 8.9. Choosing a value with match
 
@@ -1411,9 +1597,11 @@ A `match` step chooses steps in the same way (section 14.9).
 
 A constant expression is a literal, or an operator, a standard function, a list or a record applied to constant expressions only. It contains no name of a parameter, value, result or resource.
 
-The checker evaluates every constant expression that is not part of a larger one. If the evaluation fails, the checker reports the evaluation error with its own code, for example `GDX4002` for `1 / 0`.
+The checker evaluates every constant expression that is not an operand or an argument of a larger constant expression. If the evaluation fails, the checker reports the evaluation error with its own code, for example `GDX4002` for `1 / 0`.
 
-The checker also checks a constant argument against the limits of its contract, such as `minimum`, before the program runs.
+It does so wherever the expression stands, also in a branch or a case that no run may ever take. Inside a constant expression the rules of evaluation hold: `false and 1 / 0 == 0` is `false` and has no error.
+
+The checker also checks a constant argument of a call that is not constant as a whole against the limits of its contract (section 8.6, step 9). `take(items, -1)` is the error `GDX4005` before the program runs.
 
 The default of a record field must be a constant expression (`GDX2208`).
 
@@ -1739,6 +1927,8 @@ An empty list requires an expected type.
 param servers: list[string] = []
 ```
 
+Section 4.11 defines the common type and the expected type.
+
 ## 11.2. Maps and records
 
 ```gdx
@@ -1754,6 +1944,17 @@ A mapping literal is interpreted according to its expected type.
 Without an expected type, a mapping with statically named fields produces an anonymous record.
 
 Maps have a homogeneous value type.
+
+| Expected type | The block is | Rules |
+|---|---|---|
+| A record type | A construction of that type | The rules of section 4.4. A required field that is not given is `GDX2203`, at the first key of the block |
+| `map[E]` | A map | Every value has the expected type `E` |
+| `T?` | As for `T` | |
+| `any` | An anonymous record that is assigned to `any` | It becomes a map (portability.md, section 11.2) |
+| None | An anonymous record | The fields have the types of their values, in the order of the source. A possibly missing value makes its field optional |
+| Another type | | `GDX2301`, at the first key of the block |
+
+A key that occurs twice in one block is the error `GDX2204`, at the second key.
 
 ## 11.3. Lists of records
 
@@ -1777,6 +1978,17 @@ labels["region"]
 An absent map key produces missing.
 
 An invalid list index produces an error.
+
+| Value | Index | Result |
+|---|---|---|
+| `list[T]` | `int` | The element. An index outside the list is the error `GDX4004` |
+| `map[T]` | `string` | The entry, or a missing value |
+| A record | A constant string | The field with this name, as `r.name` does. An unknown name is `GDX2002` |
+| `any` | `int` or `string` | portability.md, section 11.2 |
+
+An index of another type is `GDX2301`, at the index. An index on a record that is not constant is `GDX2208`. A value of another type cannot be indexed: `GDX2306`, at the opening bracket.
+
+A field read `x.name` applies to a record, a result, a value of the type `any`, and an alias. On another value, and for a name that is not a field, it is the error `GDX2002`, at the name. The entry of a map is read with an index.
 
 The `at` function provides optional access.
 
@@ -1920,6 +2132,7 @@ The following properties belong to the execution language.
 each
 when
 description
+sensitive
 concurrency
 maxFailures
 policy
@@ -2805,6 +3018,8 @@ exec ["git", "rev-parse", "HEAD"] as git:
 
 `output` and `outputs` are mutually exclusive.
 
+The value of `output` must be present: a possibly missing value is the error `GDX2303`. An entry of `outputs` can be possibly missing. Its field is then optional in the output record.
+
 ## 16.7. The result binding
 
 `result` is available inside post-execution expressions and applicable hooks.
@@ -3121,6 +3336,15 @@ An explicit binding evaluating to missing suppresses automatic forwarding of the
 Only one `forward` directive is permitted per binding operation.
 
 Forwarding is shallow.
+
+The checker applies these rules to `forward`, in an invocation and in a typed construction:
+
+- The source is a record with a known type. Another source is the error `GDX2205`, at the source.
+- A field of the source that the receiver does not declare is not forwarded. This is not an error.
+- A name in `only` or `except` must be a field of the source (`GDX2205`, at the name). A name in `only` must also be a parameter or a field of the receiver (`GDX2202`, at the name).
+- The type of a forwarded field must be assignable to the type of its receiver (`GDX2301`, at the source).
+- A forwarded field that is possibly missing leaves its receiver unbound, and the default applies. If the receiver is required, has no default and has no explicit binding, this is the error `GDX2303`, at the source.
+- An explicit value that is possibly missing follows the same rule: the default applies, and for a required receiver without a default it is `GDX2303`, at the value.
 
 ## 18.8. Example
 
@@ -3812,6 +4036,15 @@ exec ["generate-credentials"] as credentials:
     output: json.decode[DatabaseCredentials](result.stdout)
 ```
 
+`sensitive` is a structural property of a command and of a module invocation (section 12.5). It is not an argument of the operation.
+
+- The value is `true`, `false`, or a list of strings that name fields of the result. It must be a constant (`GDX2208`). A value of another type is the error `GDX2301`.
+- `true` marks every field of the result, including `output`.
+- A name in the list that is not a field of the result is the error `GDX2002`, at the name.
+- A marked field is sensitive wherever it is read, also through `result`.
+
+An argument of an extension that is named `sensitive` is supplied through `args`.
+
 ## 24.4. Protected sinks
 
 ```gdx
@@ -4360,7 +4593,7 @@ retention directory:
 An error inside the retention module may produce:
 
 ```text
-error[GDX5204] Failed to remove file
+error[ssh.file.failed] Failed to remove file
 
   Path: /opt/releases/app-001
   Operation: ssh.file
@@ -4375,6 +4608,8 @@ error[GDX5204] Failed to remove file
 
   at scenario entry             main.gdx:1
 ```
+
+The failure in this example belongs to the extension, which names it. The codes of the language start with `GDX` and are listed in [diagnostics.yaml](diagnostics.yaml).
 
 The debugger must preserve the original invocation spelling, including command-style module calls.
 
@@ -4436,6 +4671,37 @@ A conforming debugger should support:
 Debugger evaluation must not introduce external effects.
 
 The Debug Adapter Protocol is the recommended editor integration interface.
+
+## 28.8. Name spaces
+
+A name is looked up in the name space that its place in the source selects.
+
+| Name space | Holds | Used |
+|---|---|---|
+| Values | Parameters, values, results, iteration variables, aliases of `fill`, secrets, sessions, aliases of modules and extensions, and the predeclared `args`, `params`, `resources` and `result` | In expressions and in `using`. An alias or a session can also start an invocation head or a qualified name |
+| Types | Declared types, type parameters, and the built-in types `string`, `bytes`, `int`, `float`, `bool`, `duration`, `datetime`, `any`, `list`, `map`, `partial`, `secret` and `session` | Where the grammar has `Type` |
+| Functions | The standard functions and the functions of extensions | Before the parenthesis of a call, and as a pipeline stage |
+| Operations | The core operations | As an invocation head |
+| Templates | Declared templates | As the first argument of `render`, and in a test |
+| Traits | Declared traits | After `use` |
+| Handlers | Declared handlers | After `notify` |
+| Slots | Declared slots | After `fill` |
+
+Names in different name spaces do not collide. A value can be called `len`, and a handler can have the name of a value.
+
+A qualified name starts with an alias: `types.Server` is a type, `inventory.parse(text)` is a function, and `inventory.servers` is an operation of the module or extension behind the alias.
+
+Within one name space:
+
+- A name that is declared twice in one scope is the error `GDX2006`, at the second declaration.
+- A name that is declared in an inner scope and is visible from an outer scope is the error `GDX2007`, at the inner declaration.
+- Two scopes that do not contain each other, such as two cases of a `match`, can declare the same name.
+
+The predeclared names and the built-in types belong to the scope of the module. `param args: string` and `type list:` are `GDX2006`. An iteration variable `result` is `GDX2007`.
+
+A type parameter belongs to the scope of its type declaration. `type Page[string]:` is `GDX2007`, and so is `type Page[Server]:` if a type `Server` is declared. `type Page[T, T]:` is `GDX2006`.
+
+One rule crosses two name spaces. The alias of a module or of an extension, and the name of a session, cannot be the name of a core operation (`GDX2006`), because each of them can start an invocation head (section 13.10).
 
 ---
 
@@ -4601,6 +4867,22 @@ A dry run may:
 An unavailable runtime value during planning is represented internally as an unknown planned value.
 
 This state is distinct from missing and null.
+
+## 29.7. Independent diagnostics
+
+The rules of this specification say which diagnostics a source has. They do not say in which order a checker works. Two checkers that examine a file in different orders report the same diagnostics.
+
+To make this true, an error never causes a second diagnostic:
+
+- An expression with an error inside it has no type. A construct that needs its type reports nothing because of that.
+- A declaration with an error in its type or in its value gives its name no type. A use of the name reports nothing because of that, wherever it stands.
+- A name that is declared twice keeps the type of its first declaration.
+- A call or an invocation whose target is unknown still has its arguments checked, each on its own.
+- A module with an error gives no contract. An invocation of it reports nothing because of that.
+
+A function call and an operator have at most one diagnostic of their own (sections 8.5 and 8.6). An invocation of an operation or of a module checks every argument on its own, so it can have several.
+
+The diagnostics of a file are ordered by position. If two have the same position, the one with the smaller code comes first. The first diagnostic is normative (portability.md, section 17). In a project of several files, the files are ordered by their paths.
 
 ---
 
@@ -5333,6 +5615,7 @@ content: !literal |
 | Command | `type`, `id`, `args` |
 | `when` | `when` |
 | `description` | `description` |
+| `sensitive` | `sensitive` |
 | `match` step | `match`, `id`, `cases` with `values`, `steps` and `output`, and `else` |
 | `match` value | A mapping tagged `!match` with `on`, `cases` with `values` and `value`, and `else` |
 | `each` | `each.as`, `each.in`, optional `each.key` |
@@ -5575,6 +5858,7 @@ Part
     | Limit
     | Guard
     | Describe
+    | Sensitive
     | Use
     | Forward
     | Using
@@ -5594,6 +5878,9 @@ Guard
 
 Describe
     = "description" ":" Expr NL
+
+Sensitive
+    = "sensitive" ":" Expr NL
 
 Each
     = "each" ":" ID
@@ -6038,6 +6325,7 @@ concurrency
 maxFailures
 when
 description
+sensitive
 using
 always
 policy
@@ -6142,7 +6430,7 @@ Further rules:
 | Record field | Optional marker and default cannot coexist |
 | Invocation | At most one primary argument |
 | Invocation | At most one guard, policy and output declaration |
-| Operation, group, slot, section, collection | `each`, `when`, `description`, `concurrency`, `maxFailures`, `policy`, `notify`, `using`, `args`, `key` and `separator` at most once each |
+| Operation, group, slot, section, collection | `each`, `when`, `description`, `sensitive`, `concurrency`, `maxFailures`, `policy`, `notify`, `using`, `args`, `key` and `separator` at most once each |
 | Invocation | Every input is bound at most once explicitly |
 | Call | Positional arguments precede named arguments |
 | Match | A pattern is a string without interpolation, a number, `true` or `false` |
@@ -6408,6 +6696,19 @@ sessions:
 A session definition ends at the end of its line, or continues with an indented block.
 
 **Resolution:** the indentation of the next line decides. No token is shared between the two forms.
+
+## 34.16. Sensitive versus ordinary argument
+
+```gdx
+exec ["generate-token"] as generated:
+    sensitive: true
+```
+
+Without a restriction, `sensitive` could be an argument of the command.
+
+The `ArgKey` token class excludes `sensitive`.
+
+**Resolution:** `sensitive` in the block of an operation always marks its result. A command-specific argument with this name remains available through `args`.
 
 ---
 

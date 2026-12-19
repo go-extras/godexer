@@ -262,6 +262,8 @@ The fields of a record type have the order of their declaration. The fields of a
 
 This order is visible in serialization only. Two records with the same fields and values are equal, whatever their order.
 
+The order belongs to the type, not to the value. A record is written in the field order of the static type of the expression that is serialized. Where a common type is formed from several record types, it has the field order of the first (gdx.md, section 4.11).
+
 ## 8.4. Results
 
 The `items` of a repeated operation or group stand in the order of the input collection, also when the iterations ran concurrently and finished in another order.
@@ -381,6 +383,8 @@ For every scalar value `v` of a standard type, `parse[T](convert[string](v))` is
 
 Every integer up to 2^53 in size converts to a float. A larger one converts only if a float has exactly its value.
 
+A value that becomes `any` keeps its value and its dynamic type. Section 11.2 says what happens to a record.
+
 The checker rejects a pair of types that is not in the table (`GDX2301`).
 
 ## 10.3. bind
@@ -421,16 +425,41 @@ A stage of a pipeline is evaluated like a call with the value on its left as the
 
 ## 11.2. Values of the type any
 
-A value of the type `any` has one of these dynamic types: `null`, `bool`, `int`, `float`, `string`, `list[any]` or `map[any]`.
+A value of the type `any` has a dynamic type: `null`, `bool`, `int`, `float`, `string`, `duration`, `datetime`, `bytes`, a scalar type of an extension, `list[any]` or `map[any]`.
+
+A typed value that is assigned to `any` keeps its value.
+
+| Typed value | Under `any` |
+|---|---|
+| A scalar, `bytes` or `null` | The same value with the same dynamic type |
+| `list[T]` | A list of its elements, each treated by this table |
+| `map[T]` | A map of its entries, each treated by this table |
+| A record | A map of the fields that are present, each treated by this table |
+
+A record that becomes `any` loses the order of its fields: it is a map, and a map is written with its keys in ascending order.
+
+A document that is decoded to `any` never holds a duration, a datetime or bytes. It holds the strings of the document.
+
+A field read and an index on a value of the type `any` do not fail because something is absent.
 
 | Expression | Result |
 |---|---|
-| `v.name`, `v["name"]` | The entry of a map, or a missing value. `GDX4009` if `v` is not a map |
-| `v[i]` | The element of a list, with the rules of section 8.1. `GDX4009` if `v` is not a list |
-| `v is T` | Whether `v` has the type `T` |
-| `v == w` | Section 8.8 of gdx.md |
+| `v.name`, `v["name"]` | The entry of a map. A missing value if the map has no such key, or if `v` is missing or null. `GDX4009` if `v` is anything else |
+| `v[i]` | The element of a list. A missing value if the index is outside the list, or if `v` is missing or null. `GDX4009` if `v` is anything else |
+| `v is T` | gdx.md, section 8.8 |
+| `v == w` | gdx.md, section 8.8 |
 
-Every other use needs `convert`, `bind` or a test with `is` first.
+The result of a field read or an index has the type `any` and is possibly missing. A chain is therefore missing as a whole when one step finds nothing, and the author handles this once, at its end:
+
+```gdx
+values:
+    name: convert[string](reply.data.items[0].name ?? "")
+    port: reply.data.port if reply.data.port is int else 22
+```
+
+This holds for `any` only. A possibly missing value of another type is handled before a field of it is read (gdx.md, section 5.7).
+
+Every other use of a value of the type `any` needs `convert`, `bind` or a test with `is` first.
 
 ## 11.3. Computed maps
 
@@ -548,7 +577,7 @@ Scalars:
 | `string` | Plain or quoted, see below |
 | `duration`, `datetime`, `bytes` | As the string of the text form or of the base64 form |
 
-A string is written plain, without quotes, if it matches `[A-Za-z_][A-Za-z0-9_.-]*` and is not one of the words `null`, `true`, `false`, `yes`, `no`, `on`, `off`, `y`, `n` and `nan` in any mix of upper and lower case. Every other string is written in double quotes, with the escapes of a JSON string (section 12.1). In addition, the characters U+007F to U+009F, U+2028, U+2029 and U+FEFF are written as `\u` and four lowercase hexadecimal digits.
+A string is written plain, without quotes, if it matches `[A-Za-z_][A-Za-z0-9_.-]*` and is not one of the words `null`, `true`, `false`, `yes`, `no`, `on`, `off`, `y`, `n` and `nan` in any mix of upper and lower case. Every other string is written in double quotes, with the escapes of a JSON string (section 12.1). In addition, the characters U+007F to U+009F, U+2028, U+2029, U+FEFF, U+FFFE and U+FFFF are written as `\u` and four lowercase hexadecimal digits.
 
 The keys of a map and the names of record fields follow the same rule.
 
@@ -597,7 +626,8 @@ A text of several lines is one quoted line with `\n`. The form is canonical, not
 
 The value is then converted as in section 12.3, with two differences:
 
-- For the targets `string`, `duration`, `datetime` and `bytes`, a plain scalar is taken as its text. `version: 1.20` gives the string `1.20` for a `string` field.
+- For the targets `string`, `duration`, `datetime` and `bytes`, a plain scalar that does not resolve to null is taken as its text. `version: 1.20` gives the string `1.20` for a `string` field, and `enabled: true` gives the string `true`.
+- A plain scalar that resolves to null is null for every target, as in JSON. `name: null`, `name: ~` and `name:` without a value give null for the target `string?`. For the target `string` they are the error `GDX6103`. The string `null` is written in quotes.
 - For the target `int`, a scalar must resolve to an integer. For `float`, it can resolve to an integer or to a float.
 
 `at` and the errors work as for JSON.
@@ -756,8 +786,9 @@ Conformance cases, plans and events hold GDX values in JSON or in YAML. The nota
 
 Rules:
 
-- An object with a key that starts with `$` has exactly that one key.
-- A record field whose name starts with `$` is written with one more `$` in front.
+- A marker is an object with exactly one key, and this key is one of `$int`, `$float`, `$duration`, `$datetime`, `$bytes`, `$map`, `$missing`, `$redacted` and `$unknown`. Every other object is a record.
+- A record field whose name starts with `$` is written with one more `$` in front. A record can have several such fields, and it never looks like a marker.
+- The object inside `$map` holds the entries of the map. Its keys are the keys of the map as they are, also if they start with `$`.
 - A missing field of a record is left out.
 - A float is never written as a bare number, and an integer never as `{"$float": …}`.
 - A reader accepts the text of `$float`, `$duration` and `$datetime` in the form of section 10.1. A writer uses the text form.
@@ -786,7 +817,9 @@ A diagnostic has a code, a position and a message.
 
 - The code and the position are normative. The position is the first character of the thing that [diagnostics.yaml](diagnostics.yaml) names for the code.
 - The message, a suggestion and the end of a range are not normative.
-- If a file has several errors, an implementation reports them in the order of their positions. The first one is normative. An implementation should report every error that does not follow from an earlier one.
+- If a file has several errors, an implementation reports them in the order of their positions. If two have the same position, the one with the smaller code comes first. The first one is normative. An implementation should report every error that does not follow from an earlier one.
+- The order in which an implementation examines a file does not matter. The rules of gdx.md, section 29.7, make sure that an error causes no second diagnostic, so every order of work gives the same first diagnostic.
+- In a project of several files, the files are ordered by their paths (section 2.2). The first diagnostic of the first file that has one is normative.
 - A diagnostic of a later stage is reported only if the earlier stages found no error.
 
 An error during evaluation or execution has the position of the source that failed, as [diagnostics.yaml](diagnostics.yaml) says for its code. A compiled program reports the same position.

@@ -113,8 +113,10 @@ GDX2001:
 
 GDX2002:
   name: UnknownField
-  title: A record, a result or a contract has no field with this name
-  at: the name of the field
+  title: >-
+    A record, a result or a contract has no field with this name, or the value
+    has no fields at all
+  at: the name of the field; in a block of fields or in an index, the key
 
 GDX2003:
   name: UnknownFunction
@@ -145,15 +147,18 @@ GDX2007:
 
 GDX2008:
   name: DependencyCycle
-  title: Declarations depend on each other in a cycle
+  title: >-
+    Declarations depend on each other in a cycle: values, defaults of
+    parameters, record types, traits, templates, handlers or modules
   at: the name of the first declaration in the source that is part of the cycle
 
 GDX2009:
   name: NotVisible
   title: >-
     A name is declared but cannot be used here: it is bound later, in another
-    scope or in the same concurrent batch, or it is "result" outside a
-    post-execution expression
+    scope or in the same concurrent batch, it is "result" outside a
+    post-execution expression, or it is a value, a result, a secret or a
+    session in the default of a parameter
   at: the name
 
 # ---------------------------------------------------------------------------
@@ -203,23 +208,27 @@ GDX2201:
 
 GDX2202:
   name: UnknownArgument
-  title: A contract has no argument, property or policy with this name
+  title: >-
+    A contract has no argument, property or policy with this name; also a
+    name in "only" of a forward that the receiver does not declare
   at: the name
 
 GDX2203:
   name: MissingArgument
-  title: A required argument is not bound
-  at: the name of the function, or the head of the invocation
+  title: A required argument or a required field is not bound
+  at: >-
+    the name of the function; the head of the invocation; the type of a typed
+    construction; or the first key of a block of fields without a type
 
 GDX2204:
   name: DuplicateBinding
-  title: An argument or a slot is bound twice
+  title: An argument, a field of a block or a slot is bound twice
   at: the second binding
 
 GDX2205:
   name: InvalidForward
   title: >-
-    The source of "forward" is not a record with a known schema, or a name in
+    The source of "forward" is not a record with a known type, or a name in
     its filter is not a field of the source
   at: the source, or the name in the filter
 
@@ -248,8 +257,14 @@ GDX2209:
 
 GDX2301:
   name: TypeMismatch
-  title: An expression does not have the type that its place requires
-  at: the expression
+  title: >-
+    An expression does not have the type that its place requires, or parts
+    that must agree have no common type
+  at: >-
+    the expression; with an expected type, the innermost part that does not
+    fit; without one, the first part that has no common type with the parts
+    before it; for a call that fits no signature, the name of the function;
+    for a block of fields in a place of another type, its first key
 
 GDX2302:
   name: IncompatiblePipelineStage
@@ -259,11 +274,15 @@ GDX2302:
 GDX2303:
   name: MissingValueRead
   title: A value that can be missing is used where a present value is required
-  at: the expression that can be missing
+  at: >-
+    the expression that can be missing; for a forwarded field, the source of
+    the forward
 
 GDX2304:
   name: NullValueRead
-  title: A value that can be null is used where a value is required
+  title: >-
+    A value that can be null, or the literal null, is used where a value is
+    required
   at: the expression that can be null
 
 GDX2305:
@@ -271,17 +290,26 @@ GDX2305:
   title: >-
     Type arguments have the wrong number, do not satisfy a constraint, or are
     given to something that takes none
-  at: the first type argument that is wrong, or the opening bracket
+  at: >-
+    the type argument that is too many or that does not satisfy its
+    constraint; the name of the function or of the type if type arguments are
+    missing, or if an inferred type does not satisfy its constraint
 
 GDX2306:
   name: InvalidOperands
-  title: An operator is not defined for the types of its operands
-  at: the operator
+  title: >-
+    An operator, a type test or an index is not defined for the types of its
+    operands
+  at: >-
+    the operator; the word "is" of a type test; the opening bracket of an
+    index
 
 GDX2307:
   name: CannotInferType
   title: The type of an expression or of a type parameter cannot be determined
-  at: the expression
+  at: >-
+    the innermost expression whose own type is unknown: the empty list, or
+    the name of the function whose type parameter nothing determines
 
 GDX2308:
   name: ConstantOutOfRange
@@ -310,8 +338,10 @@ GDX2401:
 
 GDX2402:
   name: ResourceEscape
-  title: A session or a secret is used as data
-  at: the expression
+  title: >-
+    A session or a secret is used as data, or a place for data is declared
+    with a resource type
+  at: the expression, or the type
 
 # ---------------------------------------------------------------------------
 # Evaluation of expressions

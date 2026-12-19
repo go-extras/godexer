@@ -4,14 +4,19 @@ This document is not normative. It records where the design is heading and why, 
 
 ## The goal
 
-GDX and godexer should be a light alternative to Ansible. Light means few concepts and a quick start. It does not mean fewer safety checks.
+GDX is a language for automating system operations, on one machine and on many. A scenario can be run by an installed executor, embedded in a program, or compiled into a program that stands alone.
 
-Two ways of use have the same weight:
+For work on many hosts, GDX and godexer should be a light alternative to Ansible. Light means few concepts and a quick start. It does not mean fewer safety checks.
+
+Three ways of use have the same weight:
 
 - **Executor.** An installed `godexer` command runs scenario files from a directory or a repository, on the local machine or on many hosts, with no build step.
-- **Embedded.** A program contains its scenarios: loaded through an API, or compiled into source code of the program's language, and shipped as one file.
+- **Embedded.** A program written in Go contains its scenarios, loaded through an API or compiled into Go source.
+- **Standalone.** A scenario is compiled into a native program that needs nothing installed. It can be given to a user, or copied to a host and run there.
 
 A feature of Ansible is not copied because Ansible has it. Each item below is measured by the tasks that it serves.
+
+The largest risk is a specification that runs ahead of the implementation. The next step after the checker is a small slice that runs: a few primitive operations, one session type, one composed operation. The language gets no new features until that slice exists.
 
 ## Where each need is covered
 
@@ -138,13 +143,13 @@ In detail:
 
 One point needs care in the design of `sudo`: file metadata without SFTP has no portable command, since `stat` differs between systems.
 
-A way to go faster later, without changing the requirement: compile the part of a scenario that concerns one host into a small program, copy it to the host and run it there. A module written against `host` runs unchanged with the session type `local`. This replaces many round trips by one. It depends on the LLVM target below and is not planned yet.
+The requirement stays the same when parts of a scenario are compiled and run on the host itself. That is a direction of its own; see "Compiled parts on the target host" below.
 
 ## The executor without a build step
 
 - **Project root.** The directory that holds `godexer.yaml`, found from the entry file upward. Without a manifest, the directory of the entry file.
 - **Modules and resources.** Relative paths inside the root (gdx.md, section 13.2).
-- **Arguments.** Files and flags given to the command.
+- **Arguments.** Options and an argument file, derived from the declarations of the scenario ([command-line.md](command-line.md)). A compiled program accepts the same arguments.
 - **Extensions.** Those built into the command, GDX packages in the project directory, and separate processes that the lock file names. The protocol for separate processes is the precondition for any extension that is neither built in nor written in GDX.
 - **Checking.** Every run starts with the full check. The result is the same plan that a build step would produce.
 
@@ -154,17 +159,24 @@ A scenario can be compiled into code of any language. The input of every generat
 
 The division into primitive and composed operations keeps a new target small: it writes the values and functions, the rules of execution, and the primitive operations. Everything above is GDX and is compiled like the scenario.
 
+The two targets have different purposes:
+
+- **LLVM** is the main way to make a program that is distributed on its own: native, small, with nothing to install.
+- **Go** is the way to put scenarios into a program that is written in Go.
+
+Go comes first in the order of work. It tests the format of the plan at low cost, with a runtime that already exists.
+
 ### Go
 
-The first target. The plan becomes Go source that uses a runtime package, and the result is one binary. This serves the embedded way of use.
+The plan becomes Go source that uses a runtime package. The scenario is then a part of a Go program.
 
 ### LLVM
 
-A target of its own: the plan becomes LLVM IR, and LLVM produces machine code. No Go is in the chain.
+The plan becomes LLVM IR, and LLVM produces machine code. No Go is in the chain.
 
 Decided: the runtime library of this target is written in Rust.
 
-Why it is worth doing:
+Why it is the main target for standalone programs:
 
 - One generator gives native code for every platform that LLVM supports, and WebAssembly.
 - The programs are small. In a trial, a scenario with one process, a pipeline, an interpolation and a condition gave a 35 KB binary with a minimal runtime in C; the same program in Go has 1.8 MB.
@@ -178,11 +190,33 @@ What it costs:
 How the pieces fit:
 
 - Generated IR calls the runtime through a C ABI. The representation of text, bytes, lists, maps and records, of missing and null, the ownership of memory, and the way an error and a cancellation come back are described by the target, not by the language.
-- The Rust runtime can be shipped as LLVM bitcode and merged with the generated IR. Its functions then become internal and are optimized together with the scenario. A trial gave 320 KB for the runtime with the Rust standard library merged, and 377 KB as a static library.
+- The Rust runtime can be shipped as LLVM bitcode and merged with the generated IR. Its functions then become internal and are optimized together with the scenario. A trial gave 320 KB for the runtime with the Rust standard library merged, and 377 KB as a static library. These numbers come from trials, not from a complete runtime.
 - Bitcode is specific to a platform, so it is shipped for each one. The LLVM that compiles a scenario must not be older than the LLVM of the Rust compiler that made the bitcode.
 - To compile a scenario, a user needs the LLVM code generator and a linker. No Rust toolchain is needed.
 
 What this target requires from the plan is already a requirement in README.md: explicit order of evaluation, explicit cleanup and failure paths, and no operation that is described as a call into a library.
+
+### Compiled parts on the target host
+
+A scenario over SSH pays one round trip for every operation. The alternative: compile the part of the scenario that concerns one host into a small program, copy it to the host, and run it there. The controller keeps the rest: the inventory, the order between hosts, the batches.
+
+This is a direction of its own, not a late optimization, because it decides what the plan must say. It builds on the LLVM target.
+
+The language needs no change. The unit that moves is the invocation of a module:
+
+- A module has its own scope and reads nothing of its caller except its arguments (gdx.md, section 18.1).
+- A module that is written against `host` runs unchanged with the session type `local`, which is what it has on the target.
+
+What the plan must say:
+
+- **Which invocations can move.** An invocation can move when its module, and every module that it invokes, uses one `host` session and nothing else from the controller: no other session, no prompt, no operation outside the profile of the compiled part. The checker can decide this, and the plan marks it.
+- **What crosses to the host.** The arguments, in the notation of portability.md, section 16, and the secrets that the invocation binds. Secrets travel inside the SSH channel, on the standard input of the program. They are never arguments and never files.
+- **What comes back.** The events of the part, as the same JSON objects that an engine reports, and the output of the module. The controller places the events under the frame of the invocation, so a run looks the same whether a part moved or not. Sensitive values are already redacted when they leave the host.
+- **Cancellation and loss of the connection.** The controller can cancel the part, and the part then runs its cleanup within a limit. If the connection is lost, the outcome of the whole invocation is unknown, and the recovery policy of the invocation decides (gdx.md, section 26.3). An invocation is replayed only if its module allows it.
+
+What the tool must solve: building for the machine type of the host, which `facts` reports; a cache of built parts by digest; a place on the host where a program can be stored and started; removal after the run.
+
+A run with moved parts must pass the same run cases as a run without them. That is the test that the boundary is right.
 
 ### WebAssembly
 
@@ -200,16 +234,30 @@ Assessment: do role 3 when an editor integration wants it. Specify the protocol 
 
 Python or TypeScript as targets are possible through the same plan. Nothing is planned. Nothing in the plan or in the contracts stands in the way.
 
+## Ansible playbooks
+
+Existing playbooks are an asset of every team that would move. The way to take them along is a converter from playbooks to GDX source. It is a tool of its own, after the composed operations exist, because it needs something to convert to.
+
+It is not a second front end that turns playbooks into plans. Reasons:
+
+- The result of a converter can be read, reviewed and edited. A plan cannot.
+- A plan has one source and one meaning. A front end for playbooks would bring the rules of another language into the plan: templates that are evaluated late, variables with many levels of precedence, modules that need an interpreter on the host.
+- A converter can say what it could not convert and leave that part to a person. A front end would have to run everything or nothing.
+
+The converter maps what has a counterpart: tasks to operations, `when` to guards, loops to `each`, `register` to results, handlers to handlers, privilege elevation to a `sudo` session, the common modules to composed operations. Running a playbook unchanged is not a goal.
+
 ## Suggested order of work
 
 1. The checker: names, types, presence, with `contracts/functions.yaml`. Evaluation cases.
-2. The formats of the plan and of events. Run cases with a scripted world.
-3. The engine with the primitive operations: `local`, `ssh`, `sudo`.
-4. The composed operations in GDX with their contracts: `facts`, files and directories, packages, services, users.
-5. The executor: `run`, `check`, `plan`, argument files, secret providers, packages in the project directory.
-6. The Go target.
-7. The protocol for extensions in a separate process.
-8. The LLVM target with the Rust runtime, then WebAssembly.
+2. A small slice that runs: `exec` and `writefile` on `local`, one composed operation, events on a terminal.
+3. The formats of the plan and of events. Run cases with a scripted world.
+4. The engine with the primitive operations: `local`, `ssh`, `sudo`.
+5. The composed operations in GDX with their contracts: `facts`, files and directories, packages, services, users.
+6. The executor: `run`, `check`, `plan`, the command line of a scenario, secret providers, packages in the project directory.
+7. The Go target.
+8. The protocol for extensions in a separate process.
+9. The LLVM target with the Rust runtime.
+10. Compiled parts on the target host. The converter for Ansible playbooks. WebAssembly.
 
 ## Open points
 
