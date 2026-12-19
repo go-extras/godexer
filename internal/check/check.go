@@ -16,6 +16,9 @@ import (
 type checker struct {
 	project *project
 	self    *file
+	// source is the name of the file that the checked expressions are in:
+	// self, or an external template.
+	source string
 	// program is the plan of the file. Its parameters are nil until they
 	// are declared.
 	program *ir.Program
@@ -51,7 +54,7 @@ type checker struct {
 
 func newChecker(p *project, f *file) *checker {
 	return &checker{
-		project: p, self: f, program: &ir.Program{Name: f.name, Doc: f.tree.Doc}, types: make(map[string]*typeDecl), scope: newScope(nil), modules: make(map[string]*file),
+		project: p, self: f, source: f.name, program: &ir.Program{Name: f.name, Doc: f.tree.Doc}, types: make(map[string]*typeDecl), scope: newScope(nil), modules: make(map[string]*file),
 		foreign: make(map[string]bool), deferred: make(map[ir.Expr]diag.Diagnostic),
 		templates: make(map[string]*template),
 	}
@@ -107,7 +110,7 @@ func (c *checker) declareImports(f *syntax.File) {
 }
 
 func (c *checker) span(r syntax.Range) diag.Span {
-	return diag.Span{File: c.self.name, Start: r.Start, End: r.End}
+	return diag.Span{File: c.source, Start: r.Start, End: r.End}
 }
 
 func (c *checker) reportf(code string, r syntax.Range, format string, args ...any) {

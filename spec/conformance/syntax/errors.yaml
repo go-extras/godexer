@@ -96,6 +96,10 @@ cases:
           b: f|
               x $[y]
     error: {code: GDX1005, at: "3:11"}
+  - name: fragment in a string in quotes
+    source: |
+      a "$[y]"
+    error: {code: GDX1005, at: "1:4"}
   - name: expression in a string
     source: |
       a "x $(b +)"

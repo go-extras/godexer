@@ -26,6 +26,29 @@ cases:
 
       message render(greetings, "Ann")
     error: {code: GDX2001, at: "7:16"}
+  - name: unknown module of a template
+    source: |
+      template greeting:
+          param name: string = "world"
+          param mark: string = "!"
+
+          text: "Hello, $name$mark"
+
+      message render(lib.greeting, "Ann")
+    error: {code: GDX2001, at: "7:16"}
+  - name: unknown template of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        message render(lib.greetings, "Ann")
+      lib.gdx: |
+        template greeting:
+            param name: string = "world"
+            param mark: string = "!"
+
+            text: "Hello, $name$mark"
+    error: {code: GDX2001, at: "3:16"}
   - name: value in the place of a template
     source: |
       template greeting:
@@ -229,6 +252,46 @@ cases:
         text
         $name
     error: {code: GDX2001, at: "2:2", file: "a.gdxt"}
+  - name: error in a template that a template file uses
+    files:
+      main.gdx: |
+        template a:
+            source: "./a.gdxt"
+
+        template b:
+            text: name
+      a.gdxt: |
+        text
+        $(render(b))
+    error: {code: GDX2001, at: "5:11"}
+  - name: templates in files that use each other
+    files:
+      main.gdx: |
+        template a:
+            source: "./a.gdxt"
+
+        template b:
+            source: "./b.gdxt"
+      a.gdxt: |
+        $(render(b))
+      b.gdxt: |
+        $(render(a))
+    error: {code: GDX2008, at: "1:10"}
+  - name: insertion next to other text
+    source: |
+      template a:
+          param n: list[string]
+
+          text: f|
+              x $[n]
+    error: {code: GDX1005, at: "5:11"}
+  - name: insertion in a literal of one line
+    source: |
+      template a:
+          param n: list[string]
+
+          text: "$[n]"
+    error: {code: GDX1005, at: "4:12"}
   - name: resource that does not exist
     source: |
       resources:

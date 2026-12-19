@@ -41,6 +41,9 @@ func (c *checker) declareTemplates(f *syntax.File) []*template {
 
 // checkTemplate checks a template, and first those that it uses.
 func (c *checker) checkTemplate(t *template) {
+	source := c.source // it can be that of a template that uses this one
+	c.source = c.self.name
+	defer func() { c.source = source }()
 	if i := slices.Index(c.templateStack, t); i >= 0 {
 		c.templateCycle(c.templateStack[i:])
 		return
@@ -190,9 +193,9 @@ func (c *checker) external(path *syntax.String, want types.Type) (ir.Expr, bool)
 	if ref == nil || ref.text == nil {
 		return nil, false // reported when the files were read
 	}
-	self := c.self
-	c.self = &file{name: ref.name}
-	defer func() { c.self = self }()
+	source := c.source
+	c.source = ref.name
+	defer func() { c.source = source }()
 	x := c.expr(ref.text)
 	return x, c.assign(x, want)
 }

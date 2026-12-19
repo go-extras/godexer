@@ -523,6 +523,9 @@ func (lx *lexer) quoted(start diag.Pos) *token {
 			}
 			flush()
 			if p, ok := lx.interpolation(); ok {
+				if p.fragment {
+					lx.errorf(diag.InvalidInsertion, p.pos, p.end, "$[...] is for block literals; use $(join(...)) here")
+				}
 				parts = append(parts, p)
 			}
 			from = lx.cur

@@ -76,7 +76,7 @@ func (c *checker) signature(x *syntax.Call, f *contract.Function, args []*arg, e
 		return 0, true
 	}
 	for i, s := range sigs {
-		trial := &checker{self: c.self}
+		trial := &checker{self: c.self, source: c.source}
 		if b := trial.bind(x, s, args, explicit); b != nil && b.fits() {
 			return i, true
 		}
