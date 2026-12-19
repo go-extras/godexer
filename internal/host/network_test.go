@@ -89,7 +89,7 @@ func server(t *testing.T) (*httptest.Server, *atomic.Int64) {
 
 func TestNetwork_Request(t *testing.T) {
 	needCurl(t)
-	testRequest(t, host.Local{})
+	onEach(t, testRequest)
 }
 
 func testRequest(t *testing.T, m host.Machine) {
