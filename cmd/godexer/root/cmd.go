@@ -4,6 +4,7 @@ package rootcmd
 import (
 	"github.com/spf13/cobra"
 
+	fmtcmd "github.com/go-extras/godexer/cmd/godexer/fmt"
 	runcmd "github.com/go-extras/godexer/cmd/godexer/run"
 	"github.com/go-extras/godexer/cmd/godexer/shared"
 	validatecmd "github.com/go-extras/godexer/cmd/godexer/validate"
@@ -25,6 +26,7 @@ func New() *cobra.Command {
 
 	root.AddCommand(
 		runcmd.New(ctx).Cmd(),
+		fmtcmd.New(ctx).Cmd(),
 		validatecmd.New(ctx).Cmd(),
 		versioncmd.New(ctx).Cmd(),
 	)
