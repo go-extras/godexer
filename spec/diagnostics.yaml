@@ -58,7 +58,9 @@ GDX1006:
 GDX1007:
   name: InvalidCharacter
   title: Unexpected character
-  at: the character; a byte order mark at the start of a file is such a character
+  at: >-
+    the character; a byte order mark at the start of a scenario or of the
+    file of a template is such a character
 
 GDX1008:
   name: UnbalancedBracket
@@ -112,7 +114,10 @@ GDX1205:
 GDX2001:
   name: UnknownName
   title: A name is not declared
-  at: the name
+  at: >-
+    the name; for the name of a template with an alias, the first part that
+    cannot be resolved; for a first argument of "render" that is no name, the
+    argument
 
 GDX2002:
   name: UnknownField
@@ -143,7 +148,8 @@ GDX2006:
   name: DuplicateDeclaration
   title: >-
     A name is declared twice in one scope, two embedded records have the same
-    field, or two declarations of different kinds compete for one name
+    field, two declarations of different kinds compete for one name, or two
+    tests of a file have the same name
   at: the name in the second declaration
 
 GDX2007:
@@ -168,8 +174,9 @@ GDX2009:
     scope or in the same concurrent batch, it is "result" outside a
     post-execution expression, it is a value, a result, a secret or a
     session in the default of a parameter, it is a name of the module inside
-    a template or its test, it is the alias of a module where
-    a value is needed, or it is the type "Output" inside its own module
+    a template or its test, it is a value or a section of a template in the
+    default of a parameter of that template, it is the alias of a module
+    where a value is needed, or it is the type "Output" inside its own module
   at: the name
 
 # ---------------------------------------------------------------------------
@@ -279,7 +286,9 @@ GDX2301:
     the expression; with an expected type, the innermost part that does not
     fit; without one, the first part that has no common type with the parts
     before it; for a call that fits no signature, the name of the function;
-    for a block of fields in a place of another type, its first key
+    for a block of fields in a place of another type, its first key; for a
+    template with a text whose declared result is not a string, the type
+    after "returns"
 
 GDX2302:
   name: IncompatiblePipelineStage

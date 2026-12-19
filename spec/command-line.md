@@ -135,6 +135,8 @@ godexer test scenario.gdx...
 
 The command evaluates every `test` that the given files declare (gdx.md, section 22.8). It performs no operation and needs no arguments for the parameters of a scenario. The tests of imported modules are not run.
 
+A test has failed if its result differs from the expected value, or if its evaluation ends with an error. For every test that failed, the tool names the file, the position and the name of the test on standard error. The rest of its report is its own choice.
+
 The exit status is 0 if all tests passed, 1 if one failed, 2 for an invalid command line, and 3 if a file has errors.
 
 ## Cancellation
