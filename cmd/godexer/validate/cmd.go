@@ -27,7 +27,12 @@ func New(ctx *shared.Context) *Command {
 	c.cmd = &cobra.Command{
 		Use:   "validate <scenario>",
 		Short: "Validate a godexer scenario without executing it",
-		Long: `Parse and validate a scenario file. The check covers syntax errors, unknown
+		Long: `Parse and validate a scenario file.
+
+A .gdx scenario is checked completely: names, types, and the arguments of
+operations. The exit code is 3 if it has errors.
+
+For a YAML or JSON scenario the check covers syntax errors, unknown
 command types, requires expressions, nested commands, and included files.
 Included files with a templated name are not checked. Use '-' as the scenario argument to read from stdin.`,
 		Args: cobra.ExactArgs(1),
@@ -47,6 +52,14 @@ Included files with a templated name are not checked. Use '-' as the scenario ar
 func (c *Command) Cmd() *cobra.Command { return c.cmd }
 
 func (c *Command) run(cmd *cobra.Command, args []string) error {
+	if shared.IsGDX(args[0]) {
+		if _, err := shared.LoadGDX(args[0]); err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "Scenario is valid.")
+		return nil
+	}
+
 	content, baseDir, err := shared.ReadScenario(args[0])
 	if err != nil {
 		return shared.NewExitError(3, fmt.Errorf("failed to read scenario: %w", err))

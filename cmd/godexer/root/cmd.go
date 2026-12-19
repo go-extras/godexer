@@ -18,7 +18,7 @@ func New() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "godexer",
 		Short:         "A CLI tool for running godexer scenarios",
-		Long:          `godexer runs and validates declarative YAML/JSON scenarios.`,
+		Long:          `godexer runs and validates declarative scenarios: .gdx, YAML and JSON.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE:          func(cmd *cobra.Command, _ []string) error { return cmd.Help() },

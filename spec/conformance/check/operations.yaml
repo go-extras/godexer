@@ -1,0 +1,328 @@
+# Invocations of operations and their results (gdx.md, sections 12.9 and 16.9).
+cases:
+  - name: result fields after an operation without a guard
+    source: |
+      exec ["a"] as x
+
+      message x.stdout
+    ok: true
+  - name: result fields after an operation with a guard
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+
+      message x.stdout
+    error: {code: GDX2303, at: "6:9"}
+  - name: succeeded makes the result fields present
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+
+      message x.stdout:
+          when: x.succeeded
+    ok: true
+  - name: not skipped does not narrow
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+
+      message x.stdout:
+          when: not x.skipped
+    error: {code: GDX2303, at: "6:9"}
+  - name: result fields inside the output of the operation
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+          output: trim(result.stdout)
+    ok: true
+  - name: values between two operations
+    source: |
+      exec ["a"] as x
+
+      values:
+          out: trim(x.stdout)
+
+      message out
+    ok: true
+  - name: output of an operation that has none
+    source: |
+      exec ["a"] as x
+
+      values:
+          o: x.output
+    error: {code: GDX2002, at: "4:10"}
+  - name: error can be null
+    source: |
+      exec ["a"] as x
+
+      message x.error.message
+    error: {code: GDX2304, at: "3:9"}
+  - name: failed makes the error not null
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+
+      message x.error.message:
+          when: x.failed
+    ok: true
+  - name: exit code stays nullable
+    source: |
+      exec ["a"] as x
+
+      values:
+          n: x.exitCode + 1
+    error: {code: GDX2304, at: "4:8"}
+  - name: a result is a value
+    source: |
+      exec ["a"] as x
+
+      message json(x)
+    ok: true
+  - name: status is compared like any string
+    source: |
+      exec ["a"] as x
+
+      message "ok":
+          when: x.status == "sucess"
+    ok: true
+  - name: unknown operation
+    source: |
+      nope "x"
+    error: {code: GDX2004, at: "1:1"}
+  - name: unknown operation with a known first part
+    source: |
+      fs.foo "x"
+    error: {code: GDX2004, at: "1:4"}
+  - name: unknown part after an operation
+    source: |
+      exec.foo "x"
+    error: {code: GDX2004, at: "1:6"}
+  - name: unknown argument
+    source: |
+      exec ["a"]:
+          wokdir: "/tmp"
+    error: {code: GDX2202, at: "2:5"}
+  - name: required argument not bound
+    source: |
+      writefile "/tmp/x"
+    error: {code: GDX2203, at: "1:1"}
+  - name: argument directly and in args
+    source: |
+      exec ["a"]:
+          workdir: "/a"
+
+          args:
+              workdir: "/b"
+    error: {code: GDX2204, at: "5:9"}
+  - name: primary argument given twice
+    source: |
+      exec ["a"]:
+          cmd: ["b"]
+    error: {code: GDX2204, at: "2:5"}
+  - name: possibly missing value for a required argument
+    source: |
+      param m: map[string]
+
+      message m["k"]
+    error: {code: GDX2303, at: "3:9"}
+  - name: constant outside the enum
+    source: |
+      fs.list "/tmp":
+          kind: "socket"
+    error: {code: GDX4005, at: "2:11"}
+  - name: constant below the minimum
+    source: |
+      sleep -1s
+    error: {code: GDX4005, at: "1:7"}
+  - name: nullable in a string
+    source: |
+      param d: string? = null
+
+      message "x $d"
+    error: {code: GDX2304, at: "3:13"}
+  - name: condition of the type any
+    source: |
+      param v: any
+
+      message "x":
+          when: v
+    error: {code: GDX2301, at: "4:11"}
+  - name: value of the type any as text
+    source: |
+      param v: any
+
+      message v.a.b
+    error: {code: GDX2301, at: "3:9"}
+  - name: chain in any that can be missing
+    source: |
+      param v: any
+
+      message convert[string](v.a.b)
+    error: {code: GDX2303, at: "3:25"}
+  - name: guard narrows
+    source: |
+      param d: string? = null
+
+      message "x $d":
+          when: d has value
+    ok: true
+  - name: only the beginning of a name
+    source: |
+      fs "x"
+    error: {code: GDX2004, at: "1:1"}
+  - name: unknown first part of several
+    source: |
+      foo.bar "x"
+    error: {code: GDX2004, at: "1:1"}
+  - name: empty name of a program
+    source: |
+      exec [""]
+    error: {code: GDX4005, at: "1:6"}
+  - name: permissions outside the limits
+    source: |
+      writefile "/a":
+          content: ""
+          permissions: 0o10000
+    error: {code: GDX4005, at: "3:18"}
+  - name: empty path
+    source: |
+      readfile ""
+    error: {code: GDX4005, at: "1:10"}
+  - name: name of a variable with an equals sign
+    source: |
+      exec ["a"]:
+          env:
+              "A=B": "c"
+    error: {code: GDX4005, at: "3:9"}
+  - name: nul in a constant path
+    source: |
+      fs.stat "/a\u0000"
+    error: {code: GDX4005, at: "1:9"}
+  - name: argument of another type
+    source: |
+      sleep 5
+    error: {code: GDX2301, at: "1:7"}
+  - name: element of another type
+    source: |
+      exec ["a", 1]
+    error: {code: GDX2301, at: "1:12"}
+  - name: guard that is no condition
+    source: |
+      message "a":
+          when: 1
+    error: {code: GDX2301, at: "2:11"}
+  - name: description that is no text
+    source: |
+      message "a":
+          description: 1
+    error: {code: GDX2301, at: "2:18"}
+  - name: result used before the operation
+    source: |
+      message x.stdout
+
+      exec ["a"] as x
+    error: {code: GDX2009, at: "1:9"}
+  - name: alias declared twice
+    source: |
+      exec ["a"] as x
+
+      exec ["b"] as x
+    error: {code: GDX2006, at: "3:15"}
+  - name: result outside of an operation
+    source: |
+      exec ["a"] as x
+
+      message result.stdout
+    error: {code: GDX2009, at: "3:9"}
+  - name: output replaces the output of the contract
+    source: |
+      readfile "/a" as f:
+          output: len(result.output)
+
+      message f.output
+    error: {code: GDX2301, at: "4:9"}
+  - name: presence does not pass to another result
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+
+      exec ["b"] as y:
+          when: c
+
+      message y.stdout:
+          when: x.succeeded
+    error: {code: GDX2303, at: "9:9"}
+  - name: failed does not make the output present
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+
+      message x.stdout:
+          when: x.failed
+    error: {code: GDX2303, at: "6:9"}
+  - name: succeeded in a larger condition
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+
+      message "a":
+          when: x.succeeded and trim(x.stdout) != ""
+    ok: true
+  - name: presence passes to a guarded step
+    source: |
+      exec ["a"] as x
+
+      message x.stdout:
+          when: x.stdout != ""
+    ok: true
+  - name: not succeeded in the other branch
+    source: |
+      param c: bool
+
+      exec ["a"] as x:
+          when: c
+
+      values:
+          out: "" if not x.succeeded else x.stdout
+    ok: true
+  - name: args block
+    source: |
+      exec ["a"]:
+          args:
+              workdir: "/b"
+    ok: true
+  - name: optional argument that is possibly missing
+    source: |
+      param m: map[string]
+
+      exec ["a"]:
+          workdir: m["dir"]
+    ok: true
+  - name: empty map as the environment
+    source: |
+      exec ["a"]:
+          env: emptyMap()
+    ok: true
+  - name: entry of the file system
+    source: |
+      fs.stat "/a" as a
+
+      values:
+          size: a.output.size if a.output != null else 0
+    ok: true

@@ -11,10 +11,11 @@ import (
 
 // Var is a resolved name. It gets its value exactly once.
 type Var struct {
-	Name  string
-	Type  types.Type
-	Maybe bool // the value can be missing
-	Span  diag.Span
+	Name   string
+	Type   types.Type
+	Maybe  bool // the value can be missing
+	Result bool // the result of an operation
+	Span   diag.Span
 }
 
 // Program is a checked scenario.
@@ -47,7 +48,23 @@ type Let struct {
 	Values []Expr
 }
 
+// Op performs an operation (gdx.md, section 12).
+type Op struct {
+	Name string    // the name of its contract
+	Span diag.Span // the head of the invocation
+	// Result is the result of the operation, which Output uses. Var is the
+	// name that following steps use, or nil.
+	Result *Var
+	Var    *Var
+
+	When        Expr    // nil if there is no guard
+	Description Expr    // nil if there is none
+	Args        *Record // the arguments of the contract
+	Output      Expr    // nil if the operation publishes what it returns
+}
+
 func (*Let) step() {}
+func (*Op) step()  {}
 
 // Expr is an expression.
 type Expr interface{ Base() *Node }

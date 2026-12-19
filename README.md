@@ -87,6 +87,39 @@ go run ./example/local
 
 See also the SSH example at `example/ssh` (requires an SSH server and key; see the file header for flags).
 
+## The GDX language (preview)
+Version 2 of godexer has its own language with types, values and functions. [spec/](spec) defines it, and [spec/roadmap.md](spec/roadmap.md) says what comes next. The language can still change. YAML and JSON scenarios keep working as before.
+
+```gdx
+## The directory to write to.
+primary param dir: string
+param name: string = "world"
+
+exec ["uname", "-s"] as system:
+    description: "Looking at the system"
+    output: trim(result.stdout)
+
+writefile "$dir/hello.txt" as file:
+    content: "Hello, $name, from $(system.output)\n"
+
+message "Nothing to do":
+    when: not (file.changed ?? true)
+
+outputs:
+    path: "$dir/hello.txt"
+    changed: file.changed
+```
+
+```sh
+godexer validate hello.gdx          # names, types and arguments, without running it
+godexer run hello.gdx --help        # the parameters of the scenario
+godexer run hello.gdx /tmp --name=Ann
+```
+
+Every parameter is an option after the path of the scenario. The output of the scenario goes to standard output as JSON; messages and progress go to standard error. The exit code is 1 if the scenario failed, 2 for invalid arguments, and 3 for errors in the scenario ([spec/command-line.md](spec/command-line.md)).
+
+What runs today: parameters, types, values and functions, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail` on the local machine, one after another. Other parts of the language are reported as not supported yet (`GDX2104`).
+
 ## CLI logging
 - `godexer run --log-level <trace|debug|info|warn|warning|error> scenario.yaml` selects the runtime log threshold.
 - If `--log-level` is set, it overrides the legacy `-q` / `--quiet` and `-v` / `--verbose` flags.

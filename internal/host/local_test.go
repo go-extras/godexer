@@ -1,0 +1,256 @@
+//go:build unix
+
+package host_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/godexer/diag"
+	"github.com/go-extras/godexer/internal/host"
+)
+
+func code(err error) string {
+	if e, ok := errors.AsType[*host.Error](err); ok {
+		return e.Code
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+func TestLocal_Exec(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir+"/tool", "#!/bin/sh\necho \"tool $*\"\n", 0o755)
+	write(t, dir+"/data", "text", 0o644)
+	write(t, dir+"/broken", "#!/no/such/interpreter\n", 0o755)
+
+	tests := []struct {
+		name   string
+		p      host.Process
+		stdout string
+		stderr string
+		exit   int    // -1 if there is no code
+		code   string // of the failure
+	}{
+		{name: "arguments are not split", p: host.Process{Args: []string{"printf", "%s|", "a b", "$HOME", "*"}}, stdout: "a b|$HOME|*|"},
+		{name: "exit code", p: host.Process{Args: []string{"sh", "-c", "echo out; echo err >&2; exit 3"}}, stdout: "out\n", stderr: "err\n", exit: 3},
+		{name: "no input", p: host.Process{Args: []string{"cat"}}},
+		{name: "input", p: host.Process{Args: []string{"cat"}, Stdin: "é\n"}, stdout: "é\n"},
+		{name: "input that is not read", p: host.Process{Args: []string{"true"}, Stdin: string(make([]byte, 1<<20))}},
+		{name: "directory", p: host.Process{Args: []string{"cat", "data"}, Dir: dir}, stdout: "text"},
+		{name: "environment", p: host.Process{Args: []string{"sh", "-c", `echo "$A"`}, Env: map[string]string{"A": "1 2"}}, stdout: "1 2\n"},
+		{name: "path of the new environment", p: host.Process{
+			Args: []string{"tool", "x"}, Env: map[string]string{"PATH": "relative:" + dir + ":/bin"},
+		}, stdout: "tool x\n"},
+		{name: "path relative to the directory", p: host.Process{Args: []string{"./tool"}, Dir: dir}, stdout: "tool \n"},
+		{name: "output that is not text", p: host.Process{Args: []string{"printf", `a\377\376b\342\202c`}}, stdout: "a\uFFFD\uFFFDb\uFFFDc"},
+		{name: "signal", p: host.Process{Args: []string{"sh", "-c", "echo a; kill -9 $$"}}, stdout: "a\n", exit: -1, code: diag.EndedBySignal},
+		{name: "no program", p: host.Process{Args: []string{"no-such-program"}}, exit: -1, code: diag.ProgramNotFound},
+		{name: "no program at a path", p: host.Process{Args: []string{dir + "/nope"}}, exit: -1, code: diag.ProgramNotFound},
+		{name: "empty path", p: host.Process{Args: []string{"sh"}, Env: map[string]string{"PATH": ""}}, exit: -1, code: diag.ProgramNotFound},
+		{name: "not a program", p: host.Process{Args: []string{dir + "/data"}}, exit: -1, code: diag.StartFailed},
+		{name: "no interpreter", p: host.Process{Args: []string{dir + "/broken"}}, exit: -1, code: diag.StartFailed},
+		{name: "no directory", p: host.Process{Args: []string{"true"}, Dir: dir + "/nope"}, exit: -1, code: diag.StartFailed},
+		{name: "a file as the directory", p: host.Process{Args: []string{"true"}, Dir: dir + "/data"}, exit: -1, code: diag.StartFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := host.Local{}.Exec(t.Context(), tt.p)
+			c.Assert(code(err), qt.Equals, tt.code)
+			c.Assert(got.Stdout, qt.Equals, tt.stdout)
+			c.Assert(got.Stderr, qt.Equals, tt.stderr)
+			exit := -1
+			if got.Code != nil {
+				exit = *got.Code
+			}
+			c.Assert(exit, qt.Equals, tt.exit)
+		})
+	}
+}
+
+func TestLocal_Exec_Canceled(t *testing.T) {
+	tests := []struct {
+		name   string
+		script string
+	}{
+		{"ends when asked", "echo a; sleep 30"},
+		{"ends well", "trap 'exit 0' TERM; echo a; while :; do sleep 1; done"},
+		{"must be killed", "trap '' TERM; echo a; while :; do sleep 1; done"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeoutCause(t.Context(), 300*time.Millisecond, errors.New("enough"))
+			defer cancel()
+			start := time.Now()
+			got, err := host.Local{}.Exec(ctx, host.Process{Args: []string{"sh", "-c", tt.script}})
+			c.Assert(err, qt.ErrorMatches, "enough")
+			c.Assert(got.Stdout, qt.Equals, "a\n")
+			c.Assert(time.Since(start) < 10*time.Second, qt.IsTrue)
+		})
+	}
+}
+
+func write(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	if err := errors.Join(os.WriteFile(path, []byte(text), 0o600), os.Chmod(path, mode)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLocal_WriteFile(t *testing.T) {
+	mode := func(m int) *int { return &m }
+	tests := []struct {
+		name    string
+		file    host.File // the path is relative to the directory of the test
+		changed bool
+		target  string // if it is not the path
+		mode    os.FileMode
+	}{
+		{name: "new", file: host.File{Path: "new", Content: "a"}, changed: true, mode: 0o644},
+		{name: "new with permissions", file: host.File{Path: "new", Content: "a", Permissions: mode(0o4755)}, changed: true, mode: 0o755 | os.ModeSetuid},
+		{name: "the same", file: host.File{Path: "old", Content: "old"}, mode: 0o640},
+		{name: "the same with permissions", file: host.File{Path: "old", Content: "old", Permissions: mode(0o640)}, mode: 0o640},
+		{name: "other content", file: host.File{Path: "old", Content: "new"}, changed: true, mode: 0o640},
+		{name: "other content of the same length", file: host.File{Path: "old", Content: "olD"}, changed: true, mode: 0o640},
+		{name: "other permissions", file: host.File{Path: "old", Content: "old", Permissions: mode(0o600)}, changed: true, mode: 0o600},
+		{name: "link", file: host.File{Path: "link", Content: "new"}, changed: true, target: "old", mode: 0o640},
+		{name: "link to nothing", file: host.File{Path: "dangling", Content: "new"}, changed: true, target: "sub/made", mode: 0o644},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			write(t, dir+"/old", "old", 0o640)
+			c.Assert(os.Mkdir(dir+"/sub", 0o755), qt.IsNil)
+			c.Assert(os.Symlink("old", dir+"/link"), qt.IsNil)
+			c.Assert(os.Symlink("sub/../sub/made", dir+"/dangling"), qt.IsNil)
+
+			f := tt.file
+			f.Path = filepath.Join(dir, f.Path)
+			changed, err := host.Local{}.WriteFile(t.Context(), f)
+			c.Assert(err, qt.IsNil)
+			c.Assert(changed, qt.Equals, tt.changed)
+
+			target := f.Path
+			if tt.target != "" {
+				target = filepath.Join(dir, tt.target)
+				link, err := os.Lstat(f.Path)
+				c.Assert(err, qt.IsNil)
+				c.Assert(link.Mode()&os.ModeSymlink != 0, qt.IsTrue)
+			}
+			data, err := os.ReadFile(target)
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(data), qt.Equals, tt.file.Content)
+			info, err := os.Lstat(target)
+			c.Assert(err, qt.IsNil)
+			c.Assert(info.Mode(), qt.Equals, tt.mode)
+			left, err := filepath.Glob(dir + "/.godexer*")
+			c.Assert(err, qt.IsNil)
+			c.Assert(left, qt.HasLen, 0)
+		})
+	}
+}
+
+func TestLocal_FileFailures(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir+"/binary", "\xff", 0o644)
+	write(t, dir+"/secret", "x", 0)
+	for _, err := range []error{
+		os.Symlink("loop", dir+"/loop"), syscall.Mkfifo(dir+"/pipe", 0o600),
+		os.Mkdir(dir+"/locked", 0o500),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(path string) error {
+		_, err := host.Local{}.ReadFile(t.Context(), path)
+		return err
+	}
+	save := func(path string) error {
+		_, err := host.Local{}.WriteFile(t.Context(), host.File{Path: path})
+		return err
+	}
+	list := func(path string) error {
+		_, err := host.Local{}.List(t.Context(), path)
+		return err
+	}
+	tests := []struct {
+		name string
+		do   func(path string) error
+		path string
+		code string
+		root bool // the test needs a user who is not root
+	}{
+		{"read nothing", read, "nope", diag.FileNotFound, false},
+		{"read a directory", read, "", diag.WrongFileKind, false},
+		{"read through a file", read, "binary/x", diag.WrongFileKind, false},
+		{"read bytes", read, "binary", diag.NotText, false},
+		{"read without permission", read, "secret", diag.PermissionDenied, true},
+		{"write without a directory", save, "nope/x", diag.FileNotFound, false},
+		{"write a directory", save, "", diag.WrongFileKind, false},
+		{"write a pipe", save, "pipe", diag.WrongFileKind, false},
+		{"write a loop of links", save, "loop", diag.FileError, false},
+		{"write without permission", save, "locked/x", diag.PermissionDenied, true},
+		{"list nothing", list, "nope", diag.FileNotFound, false},
+		{"list a file", list, "binary", diag.WrongFileKind, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.root && os.Getuid() == 0 {
+				t.Skip("root may do everything")
+			}
+			if got := code(tt.do(dir + "/" + tt.path)); got != tt.code {
+				t.Errorf("got %q, want %s", got, tt.code)
+			}
+		})
+	}
+}
+
+func TestLocal_StatAndList(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	write(t, dir+"/b", "text", 0o640)
+	write(t, dir+"/.a", "", 0o644)
+	c.Assert(os.Mkdir(dir+"/c", 0o755), qt.IsNil)
+	c.Assert(os.Chmod(dir+"/c", 0o755|os.ModeSticky), qt.IsNil)
+	c.Assert(os.Symlink("nowhere", dir+"/d"), qt.IsNil)
+
+	got, err := host.Local{}.List(t.Context(), dir+"/")
+	c.Assert(err, qt.IsNil)
+	type entry struct {
+		Name, Path, Kind string
+		Size             int64
+	}
+	var entries []entry
+	for _, e := range got {
+		entries = append(entries, entry{e.Name, e.Path, e.Kind, e.Size})
+	}
+	c.Assert(entries, qt.DeepEquals, []entry{
+		{".a", dir + "/.a", "file", 0}, {"b", dir + "/b", "file", 4},
+		{"c", dir + "/c", "directory", 0}, {"d", dir + "/d", "link", 0},
+	})
+	c.Assert(got[1].Permissions, qt.Equals, 0o640)
+	c.Assert(got[2].Permissions, qt.Equals, 0o1755)
+
+	info, found, err := host.Local{}.Stat(t.Context(), dir+"/b")
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsTrue)
+	c.Assert(info, qt.DeepEquals, got[1])
+	for _, path := range []string{dir + "/nope", dir + "/b/x"} {
+		_, found, err = host.Local{}.Stat(t.Context(), path)
+		c.Assert(err, qt.IsNil)
+		c.Assert(found, qt.IsFalse)
+	}
+}

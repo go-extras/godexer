@@ -40,19 +40,23 @@ type Command struct {
 func New(ctx *shared.Context) *Command {
 	c := &Command{ctx: ctx}
 	c.cmd = &cobra.Command{
-		Use:   "run <scenario>",
+		Use:   "run [flags] <scenario> [arguments]",
 		Short: "Execute a godexer scenario",
-		Long: `Execute a godexer scenario from a YAML or JSON file.
+		Long: `Execute a godexer scenario from a .gdx, YAML or JSON file.
 
-	Use '-' as the scenario argument to read from stdin.
+	Everything after the path of a .gdx scenario belongs to the scenario:
+	each of its parameters is an option. 'run scenario.gdx --help' lists them.
+
+	Use '-' as the scenario argument to read YAML or JSON from stdin.
 
 	Use --log-level to choose trace, debug, info, warn (or warning), or error. When set,
 	--log-level overrides the legacy -q/--quiet and -v/--verbose flags.`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MinimumNArgs(1),
 		RunE: c.run,
 	}
 
 	f := c.cmd.Flags()
+	f.SetInterspersed(false) // the arguments of a .gdx scenario are not flags
 	f.StringArrayVar(&c.vars, "var", nil, "Set a variable (name=value, repeatable)")
 	f.StringArrayVar(&c.varFiles, "var-file", nil, "Load variables from a YAML/JSON file (repeatable)")
 	f.BoolVar(&c.varFromEnv, "var-from-env", false, "Load variables from environment variables")
@@ -71,6 +75,12 @@ func New(ctx *shared.Context) *Command {
 func (c *Command) Cmd() *cobra.Command { return c.cmd }
 
 func (c *Command) run(cmd *cobra.Command, args []string) error {
+	gdx := shared.IsGDX(args[0])
+	if !gdx {
+		if help, err := parseRest(cmd, args); help || err != nil {
+			return err
+		}
+	}
 	level, err := resolveLogLevel(
 		logLevelInput{value: c.logLevel, set: cmd.Flags().Changed("log-level")},
 		legacyLogFlags{quiet: c.quiet, verbose: c.verbose},
@@ -80,6 +90,9 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	}
 
 	scenarioPath := args[0]
+	if gdx {
+		return c.runGDX(cmd, scenarioPath, args[1:], level)
+	}
 
 	// Read scenario content and determine base directory for includes.
 	content, baseDir, err := shared.ReadScenario(scenarioPath)
@@ -119,20 +132,28 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// parseRest parses the flags behind the path of a YAML or JSON scenario. It
+// reports whether it printed the help.
+func parseRest(cmd *cobra.Command, args []string) (bool, error) {
+	f := cmd.Flags()
+	f.SetInterspersed(true)
+	if err := f.Parse(args[1:]); err != nil {
+		return false, err
+	}
+	if help, err := f.GetBool("help"); err == nil && help {
+		return true, cmd.Help()
+	}
+	return false, cobra.ExactArgs(1)(cmd, append(args[:1:1], f.Args()...))
+}
+
 // stopGracePeriod limits how long the CLI waits for a command to stop
 // after a timeout or an interrupt. Custom commands may ignore the context.
 const stopGracePeriod = 5 * time.Second
 
 // execute runs the executor until it finishes, the timeout expires, or ctx is done.
 func (c *Command) execute(ctx context.Context, ex *godexer.Executor, variables map[string]any) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeoutCause(ctx, c.timeout, fmt.Errorf("timed out after %s", c.timeout))
-		defer cancel()
-	}
+	ctx, cancel := c.withTimeout(ctx)
+	defer cancel()
 
 	done := make(chan error, 1)
 	go func() { done <- ex.ExecuteContext(ctx, variables) }()

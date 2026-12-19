@@ -1,6 +1,7 @@
 package check
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/go-extras/godexer/diag"
@@ -74,7 +75,7 @@ func (c *checker) duplicates(fields []*syntax.Field) {
 func (c *checker) record(x *syntax.Record, want *types.Type) ir.Expr {
 	c.duplicates(x.Fields)
 	if want != nil && want.Kind == types.Record {
-		return c.build(x, want.NotNull(), nil, x.Fields, x.Range)
+		return c.build(&construction{Node: x, typ: want.NotNull(), fields: x.Fields, at: x.Range})
 	}
 	out := &ir.Record{Node: c.node(x, types.Type{})}
 	t := types.Type{Kind: types.Record}
@@ -108,7 +109,7 @@ func (c *checker) construct(x *syntax.Construct) ir.Expr {
 		c.record(&syntax.Record{Range: x.Range, Fields: x.Fields}, nil)
 	case t.Kind == types.Record:
 		c.duplicates(x.Fields)
-		return c.build(x, t.NotNull(), x.Forward, x.Fields, x.Type.Range)
+		return c.build(&construction{Node: x, typ: t.NotNull(), forward: x.Forward, fields: x.Fields, at: x.Type.Range})
 	case t.Kind == types.Map && x.Forward == nil:
 		return c.record(&syntax.Record{Range: x.Range, Fields: x.Fields}, &t)
 	default:
@@ -117,27 +118,39 @@ func (c *checker) construct(x *syntax.Construct) ir.Expr {
 	return c.invalid(x)
 }
 
-// build constructs a value of a record type. at is the place of the error for
-// a missing field.
-func (c *checker) build(x syntax.Node, t types.Type, fw *syntax.Forward, fields []*syntax.Field, at syntax.Range) ir.Expr {
-	out := &ir.Record{Node: c.node(x, t)}
+// construction is a value of a record type, or the arguments of an
+// operation.
+type construction struct {
+	syntax.Node
+	typ     types.Type
+	forward *syntax.Forward
+	fields  []*syntax.Field
+	at      syntax.Range // the place of the error for a missing field
+	unknown string       // the code for an unknown field, if it is special
+}
+
+func (c *checker) build(x *construction) *ir.Record {
+	t, at := x.typ, x.at
+	out := &ir.Record{Node: c.node(x.Node, t)}
 	given := make(map[string]ir.Expr)
 	ok := true
-	for _, f := range fields {
+	order := make(map[string]int)
+	for i, f := range x.fields {
 		field, declared := t.Field(f.Key)
 		if !declared {
-			c.reportf(diag.UnknownField, keyRange(f), "%s has no field %q%s", t, f.Key, suggest(f.Key, t.FieldNames()))
+			c.reportf(cmp.Or(x.unknown, diag.UnknownField), keyRange(f), "%s has no field %q%s", t, f.Key, suggest(f.Key, t.FieldNames()))
 			c.value(f.Value, nil)
 			ok = false
 			continue
 		}
 		if given[f.Key] == nil {
 			given[f.Key] = c.value(f.Value, &field.Type)
+			order[f.Key] = i
 		}
 	}
 	known := true // which fields the record gets
-	if fw != nil {
-		forwarded, valid := c.forward(fw, t)
+	if x.forward != nil {
+		forwarded, valid := c.forward(x.forward, t)
 		ok = ok && valid
 		known = forwarded != nil
 		for name, v := range forwarded {
@@ -165,6 +178,14 @@ func (c *checker) build(x syntax.Node, t types.Type, fw *syntax.Forward, fields 
 	if !ok {
 		out.Type = types.Type{}
 	}
+	// The values are computed in the order of the source.
+	place := func(f *ir.Field) int {
+		if i, explicit := order[f.Name]; explicit {
+			return i
+		}
+		return len(order)
+	}
+	slices.SortStableFunc(out.Fields, func(a, b *ir.Field) int { return place(a) - place(b) })
 	return out
 }
 

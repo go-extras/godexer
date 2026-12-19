@@ -151,14 +151,18 @@ type fact struct {
 
 type facts map[path]fact
 
+func fieldPath(p path, name string) path {
+	p.chain += "." + strconv.Quote(name)
+	return p
+}
+
 func pathOf(x ir.Expr) (path, bool) {
 	switch x := x.(type) {
 	case *ir.Ref:
 		return path{v: x.Var}, true
 	case *ir.Select:
 		p, ok := pathOf(x.X)
-		p.chain += "." + strconv.Quote(x.Name)
-		return p, ok
+		return fieldPath(p, x.Name), ok
 	case *ir.Index:
 		p, ok := pathOf(x.X)
 		if !ok || firstVariable(x.I) != nil {
@@ -167,7 +171,7 @@ func pathOf(x ir.Expr) (path, bool) {
 		i, err := eval.Eval(x.I, nil)
 		switch i := i.(type) {
 		case string:
-			p.chain += "." + strconv.Quote(i)
+			p = fieldPath(p, i)
 		case int64:
 			p.chain += "[" + strconv.FormatInt(i, 10) + "]"
 		}
@@ -215,6 +219,23 @@ func learn(cond ir.Expr, result bool) facts {
 		}
 	case *ir.Is:
 		return learnIs(x, result)
+	case *ir.Select:
+		return learnStatus(x, result)
+	}
+	return nil
+}
+
+// learnStatus handles the status of an operation.
+func learnStatus(x *ir.Select, result bool) facts {
+	r, ok := x.X.(*ir.Ref)
+	if !ok || !r.Var.Result {
+		return nil
+	}
+	switch {
+	case x.Name == "succeeded" && result:
+		return succeeded(r.Var)
+	case x.Name == "failed" && result:
+		return facts{fieldPath(path{v: r.Var}, "error"): {notNull: true}}
 	}
 	return nil
 }

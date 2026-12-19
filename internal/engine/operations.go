@@ -1,0 +1,209 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/go-extras/godexer/diag"
+	"github.com/go-extras/godexer/internal/eval"
+	"github.com/go-extras/godexer/internal/host"
+	"github.com/go-extras/godexer/internal/rt"
+)
+
+// The values of the fields "status" and "outcome" of a result.
+const (
+	success = "success"
+	failed  = "failed"
+	skipped = "skipped"
+
+	notStarted = "notStarted"
+	completed  = "completed"
+	unknown    = "unknown"
+)
+
+// result is the result of an operation.
+type result struct {
+	status   string
+	outcome  string
+	changed  *bool // nil if unknown
+	attempts int
+	duration time.Duration
+	err      *eval.Error    // nil if the operation did not fail
+	fields   map[string]any // those of the contract
+	output   any            // or rt.Missing
+}
+
+func (r *result) fail(err error) {
+	r.status = failed
+	r.err, _ = errors.AsType[*eval.Error](err)
+}
+
+// value returns the result as a record of the language.
+func (r *result) value() map[string]any {
+	out := map[string]any{
+		"status": r.status, "outcome": r.outcome,
+		"succeeded": r.status == success, "failed": r.status == failed, "skipped": r.status == skipped,
+		"changed": nil, "attempts": int64(r.attempts), "duration": r.duration, "error": nil,
+	}
+	if r.changed != nil {
+		out["changed"] = *r.changed
+	}
+	if r.err != nil {
+		out["error"] = map[string]any{
+			"code": r.err.Code, "name": diag.Name(r.err.Code), "message": r.err.Message,
+		}
+	}
+	maps.Copy(out, r.fields)
+	if r.output != rt.Missing {
+		out["output"] = r.output
+	}
+	return out
+}
+
+// call is a running operation.
+type call struct {
+	*Engine
+	*result
+	args map[string]any
+}
+
+// operations holds the implementations of the contracts in
+// contracts/core.yaml. Each completes a result that is a success with an
+// unknown effect at first.
+var operations = map[string]func(context.Context, *call) error{
+	"message":   message,
+	"sleep":     sleep,
+	"fail":      fail,
+	"exec":      execute,
+	"readfile":  readFile,
+	"writefile": writeFile,
+	"fs.stat":   stat,
+	"fs.list":   list,
+}
+
+// Supports reports whether the engine has an implementation of an operation.
+func Supports(name string) bool { return operations[name] != nil }
+
+// arg returns the value of an argument, or the zero value if it is missing.
+func arg[T any](c *call, name string) T {
+	v, _ := c.args[name].(T)
+	return v
+}
+
+func message(_ context.Context, c *call) error {
+	c.changed = new(false) // the event has the text
+	return nil
+}
+
+func sleep(ctx context.Context, c *call) error {
+	c.changed = new(false)
+	d := arg[time.Duration](c, "duration")
+	if c.Sleep != nil {
+		return c.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+func fail(_ context.Context, c *call) error {
+	c.changed = new(false)
+	return &host.Error{Code: diag.ExplicitFailure, Msg: arg[string](c, "text")}
+}
+
+func execute(ctx context.Context, c *call) error {
+	p := host.Process{
+		Args: texts(arg[[]any](c, "cmd")), Env: make(map[string]string),
+		Stdin: arg[string](c, "stdin"), Dir: arg[string](c, "workdir"),
+	}
+	for name, v := range arg[map[string]any](c, "env") {
+		p.Env[name], _ = v.(string)
+	}
+	if arg[bool](c, "readOnly") {
+		c.changed = new(false)
+	}
+	exit, err := c.Host.Exec(ctx, p)
+	c.fields = map[string]any{"exitCode": nil}
+	if exit.Started {
+		c.fields["stdout"], c.fields["stderr"] = exit.Stdout, exit.Stderr
+	} else {
+		c.outcome, c.changed = notStarted, new(false)
+	}
+	if exit.Code != nil {
+		c.fields["exitCode"] = int64(*exit.Code)
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(arg[[]any](c, "okCodes"), c.fields["exitCode"]) {
+		return &host.Error{
+			Code: diag.UnacceptedExitCode, Msg: fmt.Sprintf("%s ended with the exit code %d", p.Args[0], *exit.Code),
+		}
+	}
+	return nil
+}
+
+func texts(list []any) []string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i], _ = v.(string)
+	}
+	return out
+}
+
+func readFile(ctx context.Context, c *call) error {
+	c.changed = new(false)
+	text, err := c.Host.ReadFile(ctx, arg[string](c, "path"))
+	c.output = text
+	return err
+}
+
+func writeFile(ctx context.Context, c *call) error {
+	f := host.File{Path: arg[string](c, "path"), Content: arg[string](c, "content")}
+	if v, ok := c.args["permissions"].(int64); ok {
+		f.Permissions = new(int(v))
+	}
+	changed, err := c.Host.WriteFile(ctx, f)
+	c.changed = &changed
+	return err
+}
+
+func stat(ctx context.Context, c *call) error {
+	c.changed = new(false)
+	info, found, err := c.Host.Stat(ctx, arg[string](c, "path"))
+	c.output = nil
+	if found {
+		c.output = record(info)
+	}
+	return err
+}
+
+func list(ctx context.Context, c *call) error {
+	c.changed = new(false)
+	entries, err := c.Host.List(ctx, arg[string](c, "path"))
+	kind := arg[string](c, "kind")
+	out := make([]any, 0, len(entries))
+	for _, e := range entries {
+		if kind == "" || e.Kind == kind {
+			out = append(out, record(e))
+		}
+	}
+	c.output = out
+	return err
+}
+
+func record(i host.Info) map[string]any {
+	return map[string]any{
+		"name": i.Name, "path": i.Path, "kind": i.Kind, "size": i.Size,
+		"modified": i.Modified, "permissions": int64(i.Permissions),
+	}
+}

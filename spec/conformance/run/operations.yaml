@@ -1,0 +1,475 @@
+# Operations that run one after another (operations.md).
+cases:
+  - name: message and output
+    source: |
+      message "Hello"
+
+      output: 1 + 2
+    world: []
+    status: success
+    output: 3
+    calls:
+      - operation: message
+        args: {text: "Hello"}
+  - name: output of a process
+    source: |
+      exec ["nproc"] as cpu:
+          description: "Counting processors"
+          output: parse[int](trim(result.stdout))
+
+      output: cpu.output
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nproc"]}
+        result: {exitCode: 0, stdout: "8\n", stderr: ""}
+    status: success
+    output: 8
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nproc"]}
+        description: "Counting processors"
+  - name: exit code that is not accepted
+    source: |
+      exec ["false"]
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["false"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["false"]}
+  - name: accepted exit code
+    source: |
+      exec ["test", "-e", "/x"] as check:
+          okCodes: [0, 1]
+
+      message "missing":
+          when: check.exitCode == 1
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["test", "-e", "/x"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["test", "-e", "/x"]}
+      - operation: message
+        args: {text: "missing"}
+  - name: false guard
+    source: |
+      param install: bool
+
+      exec ["install"] as done:
+          when: install
+
+      outputs:
+          skipped: done.skipped
+          status: done.status
+          outcome: done.outcome
+          changed: done.changed
+    args: {install: false}
+    world: []
+    status: success
+    output: {skipped: true, status: "skipped", outcome: "notStarted", changed: false}
+    calls: []
+  - name: program not found
+    source: |
+      exec ["nope"]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nope"]}
+        failure: {code: "GDX5102"}
+    status: failed
+    error: {code: GDX5102, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nope"]}
+  - name: changed of a process
+    source: |
+      exec ["a"] as x
+
+      exec ["b"] as y:
+          readOnly: true
+
+      outputs:
+          x: x.changed
+          y: y.changed
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: {x: null, "y": false}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+      - machine: local
+        operation: exec
+        args: {cmd: ["b"]}
+  - name: output that cannot be evaluated
+    source: |
+      exec ["nproc"] as cpu:
+          output: parse[int](result.stdout)
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nproc"]}
+        result: {exitCode: 0, stdout: "x\n", stderr: ""}
+    status: failed
+    error: {code: GDX4006, at: "2:13"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nproc"]}
+  - name: read and write a file
+    source: |
+      readfile "/etc/app.conf" as old
+
+      writefile "/etc/app.conf" as new:
+          content: replace(old.output, "8080", "9090")
+
+      output: new.changed
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        result: {output: "port=8080\n"}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n"}
+        result: {changed: true}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app.conf", content: "port=9090\n"}
+  - name: file not found
+    source: |
+      readfile "/nope" as f
+
+      message f.output
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/nope"}
+        failure: {code: "GDX5201"}
+    status: failed
+    error: {code: GDX5201, at: "1:1"}
+    calls:
+      - machine: local
+        operation: readfile
+        args: {path: "/nope"}
+  - name: stat of a path that nothing has
+    source: |
+      fs.stat "/etc/app.conf" as found
+
+      readfile "/etc/app.conf" as config:
+          when: found.output != null
+
+      output: config.output ?? "none"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+        result: {output: null}
+    status: success
+    output: "none"
+    calls:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app.conf"}
+  - name: list of a directory
+    source: |
+      fs.list "/var/log" as logs:
+          kind: "file"
+
+      outputs:
+          count: len(logs.output)
+          first: logs.output[0].name
+    world:
+      - machine: local
+        operation: fs.list
+        args: {path: "/var/log", kind: "file"}
+        result: {output: [{name: "a.log", path: "/var/log/a.log", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}, {name: "b.log", path: "/var/log/b.log", kind: "file", size: 10, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}]}
+    status: success
+    output: {count: 2, first: "a.log"}
+    calls:
+      - machine: local
+        operation: fs.list
+        args: {path: "/var/log", kind: "file"}
+  - name: fail with a guard
+    source: |
+      param user: string
+
+      fail "This scenario must run as root":
+          when: user != "root"
+
+      message "ok"
+    args: {user: "deploy"}
+    world: []
+    status: failed
+    error: {code: GDX5001, at: "3:1", message: "This scenario must run as root"}
+    calls:
+      - operation: fail
+        args: {text: "This scenario must run as root"}
+  - name: sleep
+    source: |
+      sleep 5s
+
+      message "done"
+    world: []
+    status: success
+    calls:
+      - operation: sleep
+        args: {duration: {"$duration": "5s"}}
+      - operation: message
+        args: {text: "done"}
+  - name: computed argument outside its limits
+    source: |
+      param seconds: int
+
+      sleep seconds * 1s
+
+      message "done"
+    args: {seconds: -1}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "3:7"}
+    calls: []
+  - name: values between operations
+    source: |
+      exec ["git", "rev-parse", "HEAD"] as git
+
+      values:
+          revision: trim(git.stdout)
+
+      message "Revision $revision"
+
+      output: revision
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["git", "rev-parse", "HEAD"]}
+        result: {exitCode: 0, stdout: "abc123\n", stderr: ""}
+    status: success
+    output: "abc123"
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["git", "rev-parse", "HEAD"]}
+      - operation: message
+        args: {text: "Revision abc123"}
+  - name: argument that cannot be evaluated
+    source: |
+      param text: string
+
+      message "n=$(parse[int](text))"
+    args: {text: "x"}
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "3:14"}
+    calls: []
+  - name: process ended by a signal
+    source: |
+      exec ["worker"] as job
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["worker"]}
+        result: {stdout: "part", stderr: ""}
+        failure: {code: "GDX5104"}
+    status: failed
+    error: {code: GDX5104, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["worker"]}
+  - name: optional argument that is missing
+    source: |
+      param m: map[string]
+
+      exec ["a"]:
+          workdir: m["dir"]
+          readOnly: m["x"] is present
+    args: {m: {"$map": {}}}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "x", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"], readOnly: false}
+  - name: guard that cannot be evaluated
+    source: |
+      param n: int
+
+      message "a":
+          when: 1 / n == 1
+    args: {"n": 0}
+    world: []
+    status: failed
+    error: {code: GDX4002, at: "4:13"}
+    calls: []
+  - name: description that cannot be evaluated
+    source: |
+      param n: int
+
+      exec ["a"]:
+          description: "$(1 / n)"
+    args: {"n": 0}
+    world: []
+    status: failed
+    error: {code: GDX4002, at: "4:23"}
+    calls: []
+  - name: description of a skipped operation
+    source: |
+      param n: int
+
+      exec ["a"]:
+          description: "$(1 / n)"
+          when: n != 0
+    args: {"n": 0}
+    world: []
+    status: success
+    calls: []
+  - name: computed path that is empty
+    source: |
+      param p: string
+
+      readfile p
+    args: {p: ""}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "3:10"}
+    calls: []
+  - name: computed value outside the enum
+    source: |
+      param k: string
+
+      fs.list "/":
+          kind: k
+    args: {k: "socket"}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "4:11"}
+    calls: []
+  - name: value that cannot be computed between operations
+    source: |
+      exec ["a"] as x
+
+      values:
+          n: parse[int](x.stdout)
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "x", stderr: ""}
+    status: failed
+    error: {code: GDX4006, at: "4:8"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+  - name: output of the scenario that cannot be computed
+    source: |
+      exec ["a"] as x
+
+      output: parse[int](x.stdout)
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "x", stderr: ""}
+    status: failed
+    error: {code: GDX4006, at: "3:9"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+  - name: result of a success
+    source: |
+      exec ["a"] as x
+
+      outputs:
+          status: x.status
+          outcome: x.outcome
+          failed: x.failed
+          attempts: x.attempts
+          error: x.error
+          exitCode: x.exitCode
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "x", stderr: ""}
+    status: success
+    output: {status: "success", outcome: "completed", failed: false, attempts: 1, error: null, exitCode: 0}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+  - name: several outputs of an operation
+    source: |
+      exec ["a"] as x:
+          outputs:
+              text: result.stdout
+              ok: result.exitCode == 0
+
+      output: "$(x.output.text) $(x.output.ok)"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "x", stderr: ""}
+    status: success
+    output: "x true"
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+  - name: defaults of a parameter
+    source: |
+      param name: string = "a"
+
+      exec [name]
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}
+        result: {exitCode: 0, stdout: "x", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["a"]}

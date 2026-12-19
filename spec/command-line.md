@@ -29,6 +29,8 @@ Every parameter of the entry scenario is an option. Its name is `--` and the nam
 
 The primary parameter can also be given as the positional argument. It can be given by its option instead, but not both ways. A scenario without a primary parameter accepts no positional argument.
 
+An option that needs a value takes the next argument as its value, whatever it looks like: `--keep -3` gives -3. A positional argument that starts with a hyphen must stand after `--`. A single `-` is an ordinary value.
+
 There are no short options for parameters.
 
 ## Values
@@ -52,11 +54,11 @@ An option that is given twice is an error, except for a list or a map.
 
 `--args-file=path` names a file with arguments. It is YAML, or JSON if its name ends in `.json`. The file is decoded against the input contract of the scenario (gdx.md, section 17.5), with the rules of portability.md, sections 12 and 13. An error names the place in the file.
 
-The option can be given once.
+The option can be given once. A file that is empty gives no arguments.
 
 An option or a positional argument wins over the file for the same parameter. It replaces the value as a whole: a list or a map from the command line is not merged with the one in the file.
 
-After that, the rules of gdx.md, section 6.6, apply: defaults, required parameters, types. All errors are reported together, and nothing runs.
+After that, the rules of gdx.md, section 6.6, apply: defaults, required parameters, types. All errors are reported together, a required parameter that is missing among them, and nothing runs.
 
 ## Secrets and sessions
 
@@ -81,6 +83,24 @@ A parameter with the name `help` is given through the argument file.
 - The secrets and the sessions that the scenario requires, with their names and types.
 
 The layout of the help text is the choice of the tool.
+
+## What the tool writes
+
+A tool keeps the result of a scenario apart from what it tells a person.
+
+| What | Where |
+|---|---|
+| The `output` of the entry scenario | Standard output |
+| The text of `message` | Standard error |
+| Progress: the description of each operation that starts | Standard error |
+| The error of a run that failed | Standard error |
+| The output of processes | Nowhere, unless the tool is asked to show it |
+
+- After a run that succeeded, the output of the scenario is written as the text of `json(output)` (portability.md, section 12.1) and a line feed. Nothing else is ever written to standard output, so the output can be piped into another program. A scenario without an output writes nothing there.
+- The text of `message` is written with a line feed after it, in the order of the run.
+- The error of a failed run names its code and its position as `file:line:column`. The rest of that line, and the form of the progress, are the choice of the tool.
+- A tool can show the standard output and the standard error of processes on its own standard error: of every operation, or of the one that failed. It shows nothing of a result that is marked as sensitive.
+- For a command-line tool the output of the entry scenario is a public sink. A sensitive output is the error `GDX2401` at the check.
 
 ## Exit status
 

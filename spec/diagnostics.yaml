@@ -126,7 +126,10 @@ GDX2003:
 GDX2004:
   name: UnknownCommand
   title: The head of an invocation names no operation, module or session
-  at: the first name of the head that cannot be resolved
+  at: >-
+    the first part of the head that cannot be resolved: the part with which
+    the head is no longer the beginning of a known name (gdx.md, section
+    12.9)
 
 GDX2005:
   name: UnknownType
@@ -372,8 +375,10 @@ GDX4004:
 
 GDX4005:
   name: InvalidArgument
-  title: An argument is outside the domain of the function
-  at: the name of the function
+  title: >-
+    An argument is outside the domain of the function, or outside the limits
+    that the contract of an operation gives it
+  at: the name of the function; for an operation, the value of the argument
 
 GDX4006:
   name: ConversionFailed
@@ -408,7 +413,9 @@ GDX4012:
 # ---------------------------------------------------------------------------
 # Execution of operations
 #
-# Only the codes that this specification refers to are defined so far.
+# operations.md defines when each of them occurs and which outcome the
+# operation then has. The position is the operation: the first name of the
+# head of the invocation.
 
 GDX5001:
   name: ExplicitFailure
@@ -420,6 +427,63 @@ GDX5002:
   title: >-
     The session cannot pass a sensitive value to the operation without
     exposing it
+  at: the operation
+
+GDX5003:
+  name: Timeout
+  title: The operation did not end before its deadline
+  at: the operation
+
+GDX5004:
+  name: Canceled
+  title: The run was canceled while the operation ran
+  at: the operation
+
+GDX5101:
+  name: UnacceptedExitCode
+  title: A process ended with an exit code that is not accepted
+  at: the operation
+
+GDX5102:
+  name: ProgramNotFound
+  title: No program has the name or the path that the operation gives
+  at: the operation
+
+GDX5103:
+  name: StartFailed
+  title: A program or its working directory cannot be used to start a process
+  at: the operation
+
+GDX5104:
+  name: EndedBySignal
+  title: A process was ended by a signal
+  at: the operation
+
+GDX5201:
+  name: FileNotFound
+  title: A path, or a directory on the way to it, does not exist
+  at: the operation
+
+GDX5202:
+  name: PermissionDenied
+  title: The system does not allow the operation on a path
+  at: the operation
+
+GDX5203:
+  name: WrongFileKind
+  title: >-
+    A path names a directory where a file is needed, a file where a directory
+    is needed, or another kind of entry
+  at: the operation
+
+GDX5204:
+  name: FileError
+  title: The file system failed in another way
+  at: the operation
+
+GDX5205:
+  name: NotText
+  title: The content of a file, or a file name, is not valid UTF-8
   at: the operation
 
 # ---------------------------------------------------------------------------

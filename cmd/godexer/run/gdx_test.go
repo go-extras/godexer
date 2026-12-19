@@ -1,0 +1,167 @@
+//go:build unix
+
+package runcmd_test
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/godexer/cmd/godexer/shared"
+)
+
+const gdxScenario = `## Who is greeted.
+param name: string = "world"
+param fail: bool = false
+
+exec ["echo", "hello $name"] as hello:
+    description: "Greeting $name"
+    output: trim(result.stdout)
+
+message "done: $(hello.output)"
+
+exec ["sh", "-c", "echo broken >&2; exit 4"]:
+    when: fail
+
+outputs:
+    text: hello.output
+`
+
+func TestRunCmd_GDX(t *testing.T) {
+	const failed = `stderr of exec:
+    broken
+`
+	tests := []struct {
+		name     string
+		scenario string
+		flags    []string
+		args     []string
+		stdout   string
+		stderr   string // a pattern
+		code     int
+		err      string // a pattern
+	}{
+		{
+			name: "defaults", scenario: gdxScenario,
+			stdout: `{"text":"hello world"}` + "\n", stderr: "Greeting world\ndone: hello world\n",
+		},
+		{
+			name: "option", scenario: gdxScenario, args: []string{"--name", "Ann"},
+			stdout: `{"text":"hello Ann"}` + "\n", stderr: "Greeting Ann\ndone: hello Ann\n",
+		},
+		{
+			name: "quiet", scenario: gdxScenario, flags: []string{"--quiet"},
+			stdout: `{"text":"hello world"}` + "\n",
+		},
+		{
+			name: "verbose", scenario: gdxScenario, flags: []string{"-v"},
+			stdout: `{"text":"hello world"}` + "\n",
+			stderr: `(?s)Greeting world\nmain.gdx:5:1: exec: success, maybe changed, .*stdout of exec:\n    hello world\n.*exec: skipped, not changed, 0s\n`,
+		},
+		{
+			name: "failure", scenario: gdxScenario, flags: []string{"--quiet"}, args: []string{"--fail"},
+			stderr: failed, code: 1,
+			err: `main.gdx:11:1: error\[GDX5101\]: sh ended with the exit code 4
+    exec \["sh", "-c", "echo broken >&2; exit 4"\]:
+    \^`,
+		},
+		{
+			name: "timeout", scenario: "exec [\"sleep\", \"30\"]\n", flags: []string{"--timeout", "100ms"}, code: 1,
+			err: `(?s)main.gdx:1:1: error\[GDX5003\]: timed out after 100ms.*`,
+		},
+		{
+			name: "no output", scenario: "sleep 0s\n",
+		},
+		{
+			name: "invalid arguments", scenario: gdxScenario, args: []string{"--nme=x", "y"}, code: 2,
+			err: `unknown option --nme; did you mean --name\?
+unexpected argument "y"; this scenario takes only options
+Run 'run main.gdx --help' for the parameters.`,
+		},
+		{
+			name: "default that cannot be computed", scenario: "param a: int\nparam b: int = 1 / a\n",
+			args: []string{"--a=0"}, code: 2,
+			err: `(?s)main.gdx:2:18: error\[GDX4002\].*`,
+		},
+		{
+			name: "flag of version 1", scenario: gdxScenario, flags: []string{"--var", "name=x"}, code: 2,
+			err: `--var is for YAML and JSON scenarios; .*`,
+		},
+		{
+			name: "errors in the scenario", scenario: "mesage \"a\"\n", code: 3,
+			err: `main.gdx:1:1: error\[GDX2004\]: unknown operation "mesage"; did you mean "message"\?
+    mesage "a"
+    \^`,
+		},
+		{
+			name: "help", scenario: gdxScenario, args: []string{"--help"},
+			stdout: `Usage:
+  run main.gdx [options]
+
+Options:
+  --name  (string, default "world")
+      Who is greeted.
+  --fail  (bool, default false)
+  --args-file path
+      Read arguments from a YAML or JSON file.
+  -h, --help
+      Print this text.
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("main.gdx", []byte(tt.scenario), 0o600), qt.IsNil)
+			cmd := newRunCmd().Cmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append(append(tt.flags, "main.gdx"), tt.args...))
+
+			err := cmd.Execute()
+
+			c.Check(stdout.String(), qt.Equals, tt.stdout)
+			c.Check(stderr.String(), qt.Matches, tt.stderr)
+			if tt.code == 0 {
+				c.Assert(err, qt.IsNil)
+				return
+			}
+			c.Assert(err, qt.ErrorMatches, tt.err)
+			exitErr, ok := errors.AsType[*shared.ExitError](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(exitErr.Code, qt.Equals, tt.code)
+		})
+	}
+}
+
+// Flags of a YAML scenario can stand before and after its path.
+func TestRunCmd_FlagsAfterThePath(t *testing.T) {
+	c := qt.New(t)
+	path := filepath.Join(t.TempDir(), "main.yaml")
+	c.Assert(os.WriteFile(path, []byte("commands:\n- type: message\n  description: hello {{ index . \"name\" }}\n"), 0o600), qt.IsNil)
+	cmd := newRunCmd().Cmd()
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--var=name=a", path, "--var", "name=b"})
+	c.Assert(cmd.Execute(), qt.IsNil)
+	c.Assert(stderr.String(), qt.Contains, "hello b")
+
+	cmd = newRunCmd().Cmd()
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetArgs([]string{path, "--help"})
+	c.Assert(cmd.Execute(), qt.IsNil)
+	c.Assert(stdout.String(), qt.Contains, "--var-file")
+
+	cmd = newRunCmd().Cmd()
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{path, "other"})
+	c.Assert(cmd.Execute(), qt.ErrorMatches, `accepts 1 arg\(s\), received 2`)
+}

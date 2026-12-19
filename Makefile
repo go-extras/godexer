@@ -23,7 +23,7 @@ coverage:
 
 fuzz:
 	scripts/run-fuzz.sh FuzzFormat $(FUZZTIME) ./syntax
-	scripts/run-fuzz.sh FuzzSoundness $(FUZZTIME) ./internal/eval
+	scripts/run-fuzz.sh FuzzSoundness $(FUZZTIME) ./internal/engine
 
 fmt:
 	golangci-lint fmt

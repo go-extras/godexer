@@ -176,3 +176,38 @@ func writeTempFile(t *testing.T, content string) string {
 	}
 	return path
 }
+
+func TestValidateCmd_GDX(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		code   int
+		err    string
+	}{
+		{"valid", "param a: int\n\nmessage \"$a\"\n", 0, ""},
+		{"syntax error", "param\n", 3, `(?s).*main.gdx:1:6: error\[GDX1101\].*`},
+		{"type error", "message 1\n", 3, `(?s).*main.gdx:1:9: error\[GDX2301\].*\n    message 1\n            \^`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), "main.gdx")
+			c.Assert(os.WriteFile(path, []byte(tt.source), 0o600), qt.IsNil)
+			cmd := validatecmd.New(&shared.Context{}).Cmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{path})
+			err := cmd.Execute()
+			if tt.code == 0 {
+				c.Assert(err, qt.IsNil)
+				c.Assert(out.String(), qt.Equals, "Scenario is valid.\n")
+				return
+			}
+			c.Assert(err, qt.ErrorMatches, tt.err)
+			exitErr, ok := errors.AsType[*shared.ExitError](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(exitErr.Code, qt.Equals, tt.code)
+		})
+	}
+}

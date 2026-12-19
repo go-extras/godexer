@@ -1,0 +1,84 @@
+// Package host defines a machine that runs processes and holds files, which
+// is the session interface "host" of the specification (gdx.md, section
+// 25.8), and implements it for the machine that runs the program.
+// spec/operations.md says what the operations do.
+package host
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"syscall"
+	"time"
+
+	"github.com/go-extras/godexer/diag"
+)
+
+// Host is a machine. If an operation fails, the error is an *Error or the
+// cause of the cancellation of ctx.
+type Host interface {
+	// Exec runs a process to its end. Exit is also valid with an error.
+	Exec(ctx context.Context, p Process) (Exit, error)
+	ReadFile(ctx context.Context, path string) (string, error)
+	// WriteFile reports whether it changed the file.
+	WriteFile(ctx context.Context, f File) (bool, error)
+	// Stat reports false if nothing has this path.
+	Stat(ctx context.Context, path string) (Info, bool, error)
+	// List returns the entries of a directory in the order of their names.
+	List(ctx context.Context, path string) ([]Info, error)
+}
+
+// Process is a program to run.
+type Process struct {
+	Args  []string
+	Env   map[string]string // in addition to the environment of the host
+	Stdin string
+	Dir   string // "" for the working directory of the host
+}
+
+// Exit is what is known about a process that was started.
+type Exit struct {
+	Started bool
+	Stdout  string
+	Stderr  string
+	Code    *int // nil if the process did not end with a code
+}
+
+// File is the wanted content of a file.
+type File struct {
+	Path        string
+	Content     string
+	Permissions *int // nil for those of the existing file
+}
+
+// Info describes an entry of the file system.
+type Info struct {
+	Name        string
+	Path        string
+	Kind        string // file, directory, link or other
+	Size        int64
+	Modified    time.Time
+	Permissions int
+}
+
+// Error is the failure of an operation.
+type Error struct {
+	Code string // of spec/diagnostics.yaml
+	Msg  string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+// fileError describes an error of the file system.
+func fileError(err error) error {
+	code := diag.FileError
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		code = diag.FileNotFound
+	case errors.Is(err, fs.ErrPermission):
+		code = diag.PermissionDenied
+	case errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EISDIR):
+		code = diag.WrongFileKind
+	}
+	return &Error{Code: code, Msg: err.Error()}
+}

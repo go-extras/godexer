@@ -1,6 +1,7 @@
-package eval_test
+package engine_test
 
 import (
+	"context"
 	"errors"
 	"math/rand/v2"
 	"regexp"
@@ -8,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/check"
 	"github.com/go-extras/godexer/internal/conformance"
+	"github.com/go-extras/godexer/internal/engine"
 	"github.com/go-extras/godexer/internal/eval"
+	"github.com/go-extras/godexer/internal/host"
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
 	"github.com/go-extras/godexer/internal/types"
@@ -24,6 +28,7 @@ var word = regexp.MustCompile(`"[^"\n]*"|'[^'\n]*'|[A-Za-z0-9_.]+|[^\sA-Za-z0-9_
 // values of the types that the checker found.
 func FuzzSoundness(f *testing.F) {
 	sources := append(conformance.Sources(f, "../../spec", "check"), conformance.Sources(f, "../../spec", "evaluate")...)
+	sources = append(sources, conformance.Sources(f, "../../spec", "run")...)
 	var pool []string
 	for i, src := range sources {
 		pool = append(pool, word.FindAllString(src, -1)...)
@@ -69,15 +74,20 @@ func evaluate(t *testing.T, p *ir.Program, r *rand.Rand) {
 	for _, in := range p.Inputs {
 		sound(t, in.Var.Name, env.Get(in.Var), in.Var.Type)
 	}
+	e := &engine.Engine{Host: random{r}, Sleep: func(context.Context, time.Duration) error { return nil }}
 	for _, s := range p.Steps {
-		let, ok := s.(*ir.Let)
-		if !ok {
-			continue
+		if op, ok := s.(*ir.Op); ok && op.When != nil {
+			if _, err := eval.Eval(op.When, env); !expected(t, err) {
+				return // without a result
+			}
 		}
-		if !expected(t, eval.Let(let, env)) {
+		if _, err := e.Run(t.Context(), &ir.Program{Steps: []ir.Step{s}}, env); !expected(t, err) {
+			if op, ok := s.(*ir.Op); ok && op.Var != nil {
+				sound(t, op.Var.Name, env.Get(op.Var), op.Var.Type)
+			}
 			return
 		}
-		for _, v := range let.Vars {
+		for _, v := range declared(s) {
 			if value := env.Get(v); value != rt.Missing || !v.Maybe {
 				sound(t, v.Name, value, v.Type)
 			}
@@ -89,6 +99,60 @@ func evaluate(t *testing.T, p *ir.Program, r *rand.Rand) {
 			sound(t, "output", v, p.Output.Base().Type)
 		}
 	}
+}
+
+func declared(s ir.Step) []*ir.Var {
+	switch s := s.(type) {
+	case *ir.Let:
+		return s.Vars
+	case *ir.Op:
+		if s.Var != nil {
+			return []*ir.Var{s.Var}
+		}
+	}
+	return nil
+}
+
+// random is a machine that answers by chance.
+type random struct{ r *rand.Rand }
+
+// failure returns an error in some cases.
+func (m random) failure() error {
+	if m.r.IntN(8) == 0 {
+		return &host.Error{Code: diag.FileError, Msg: "bad luck"}
+	}
+	return nil
+}
+
+func (m random) text() string {
+	s, _ := sample(types.Of(types.String), m.r).(string)
+	return s
+}
+
+func (m random) Exec(context.Context, host.Process) (host.Exit, error) {
+	if err := m.failure(); err != nil {
+		return host.Exit{}, err
+	}
+	out := host.Exit{Started: true, Stdout: m.text(), Stderr: m.text()}
+	if m.r.IntN(8) == 0 {
+		return out, &host.Error{Code: diag.EndedBySignal, Msg: "bad luck"}
+	}
+	out.Code = new(m.r.IntN(2) * m.r.IntN(2))
+	return out, nil
+}
+
+func (m random) ReadFile(context.Context, string) (string, error) { return m.text(), m.failure() }
+
+func (m random) WriteFile(context.Context, host.File) (bool, error) {
+	return m.r.IntN(2) == 0, m.failure()
+}
+
+func (m random) Stat(_ context.Context, path string) (host.Info, bool, error) {
+	return host.Info{Name: m.text(), Path: path, Kind: "file"}, m.r.IntN(3) > 0, m.failure()
+}
+
+func (m random) List(context.Context, string) ([]host.Info, error) {
+	return make([]host.Info, m.r.IntN(3)), m.failure()
 }
 
 // expected reports whether an evaluation succeeded. An error must be one that
