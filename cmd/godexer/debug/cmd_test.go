@@ -158,7 +158,7 @@ func TestDebug(t *testing.T) {
 				{resume: "next", reason: "step", stack: []string{"iteration [1] main.gdx:18", "scenario main.gdx main.gdx:18"}, vars: map[string]string{"n": "2"}},
 				{resume: "continue"},
 			},
-			output: `(?s)hello Ann.*inside 2.*lib Ann.*done 2.*"bye Ann"\n`,
+			output: `(?s)> hello Ann.*inside 2.*lib Ann.*done 2.*"bye Ann"\n`,
 		},
 		{
 			name: "conditional breakpoint in a module", files: scenario,
@@ -226,7 +226,7 @@ func TestDebug(t *testing.T) {
 				},
 				{resume: "continue"},
 			},
-			output: `(?s)before.*n 1.*n 2.*n 3.*after.*`,
+			output: `(?s)> before.*n 1.*n 2.*n 3.*after.*`,
 		},
 		{
 			name: "breakpoint in every iteration", files: map[string]string{"main.gdx": repeatScenario},
