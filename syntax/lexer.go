@@ -469,7 +469,7 @@ func (lx *lexer) number(start diag.Pos) *token {
 
 func (lx *lexer) raw(start diag.Pos) *token {
 	lx.advance(1)
-	var b strings.Builder
+	var b text
 	for {
 		if lx.atEnd() || lx.eol() > 0 {
 			lx.errorf(diag.InvalidString, start, lx.cur, "the string is not closed on this line; use a block literal for several lines")
@@ -479,34 +479,61 @@ func (lx *lexer) raw(start diag.Pos) *token {
 			if lx.peek(1) != '\'' {
 				break
 			}
-			lx.advance(1)
+			b.fixed(lx.cur, "'")
+			lx.advance(2)
+			continue
 		}
-		n := lx.cur.Offset
-		lx.advance(1)
-		b.WriteString(lx.src[n:lx.cur.Offset])
+		lx.plain(&b)
 	}
 	lx.advance(1)
 	t := lx.emit(tRaw, start)
-	t.parts = textPart(b.String(), start, lx.cur)
+	t.parts = b.part(start, lx.cur)
 	return t
 }
 
-func textPart(s string, start, end diag.Pos) []part {
-	if s == "" {
+// text collects the text of a string literal, and where it comes from.
+type text struct {
+	strings.Builder
+	origins []Origin
+}
+
+// plain adds a character that is the same as in the source at the position
+// at.
+func (t *text) plain(s string, at diag.Pos) {
+	if n := len(t.origins); n == 0 || t.origins[n-1].Fixed {
+		t.origins = append(t.origins, Origin{At: t.Len(), Pos: at})
+	}
+	t.WriteString(s)
+}
+
+// fixed adds text that an escape at the position at gives.
+func (t *text) fixed(at diag.Pos, s string) {
+	t.origins = append(t.origins, Origin{At: t.Len(), Pos: at, Fixed: true})
+	t.WriteString(s)
+}
+
+// part returns the text as a part, if there is any, and empties it.
+func (t *text) part(start, end diag.Pos) []part {
+	defer func() { t.Reset(); t.origins = nil }()
+	if t.Len() == 0 {
 		return nil
 	}
-	return []part{{text: s, pos: start, end: end}}
+	return []part{{text: t.String(), pos: start, end: end, origins: t.origins}}
+}
+
+// plain moves over one character of the source and adds it to the text.
+func (lx *lexer) plain(b *text) {
+	at := lx.cur
+	lx.advance(1)
+	b.plain(lx.src[at.Offset:lx.cur.Offset], at)
 }
 
 func (lx *lexer) quoted(start diag.Pos) *token {
 	lx.advance(1)
 	var parts []part
-	var b strings.Builder
+	var b text
 	from := lx.cur
-	flush := func() {
-		parts = append(parts, textPart(b.String(), from, lx.cur)...)
-		b.Reset()
-	}
+	flush := func() { parts = append(parts, b.part(from, lx.cur)...) }
 	for lx.peek(0) != '"' {
 		if lx.atEnd() || lx.eol() > 0 {
 			lx.errorf(diag.InvalidString, start, lx.cur, "the string is not closed on this line; use a block literal for several lines")
@@ -514,10 +541,13 @@ func (lx *lexer) quoted(start diag.Pos) *token {
 		}
 		switch lx.peek(0) {
 		case '\\':
-			lx.escape(&b)
+			at := lx.cur
+			var e strings.Builder
+			lx.escape(&e)
+			b.fixed(at, e.String())
 		case '$':
 			if lx.peek(1) == '$' {
-				b.WriteByte('$')
+				b.fixed(lx.cur, "$")
 				lx.advance(2)
 				continue
 			}
@@ -530,9 +560,7 @@ func (lx *lexer) quoted(start diag.Pos) *token {
 			}
 			from = lx.cur
 		default:
-			n := lx.cur.Offset
-			lx.advance(1)
-			b.WriteString(lx.src[n:lx.cur.Offset])
+			lx.plain(&b)
 		}
 	}
 	flush()
@@ -750,7 +778,10 @@ func (lx *lexer) blockLine(n int, interpolate bool) []part {
 
 	line := lx.rest()
 	if !interpolate {
-		return textPart(line, lx.cur, lx.cur)
+		if line == "" {
+			return nil
+		}
+		return []part{{text: line, pos: lx.cur, end: lx.cur, origins: []Origin{{Pos: lx.cur}}}}
 	}
 	if body := strings.TrimLeft(line, " "); strings.HasPrefix(body, "$[") {
 		indent := line[:len(line)-len(body)]
@@ -767,21 +798,16 @@ func (lx *lexer) blockLine(n int, interpolate bool) []part {
 	}
 
 	var parts []part
-	var b strings.Builder
+	var b text
 	from := lx.cur
-	flush := func() {
-		parts = append(parts, textPart(b.String(), from, lx.cur)...)
-		b.Reset()
-	}
+	flush := func() { parts = append(parts, b.part(from, lx.cur)...) }
 	for !lx.atEnd() {
 		if lx.peek(0) != '$' {
-			n := lx.cur.Offset
-			lx.advance(1)
-			b.WriteString(lx.src[n:lx.cur.Offset])
+			lx.plain(&b)
 			continue
 		}
 		if lx.peek(1) == '$' {
-			b.WriteByte('$')
+			b.fixed(lx.cur, "$")
 			lx.advance(2)
 			continue
 		}
@@ -803,16 +829,25 @@ func (lx *lexer) blockLine(n int, interpolate bool) []part {
 // joinLines applies folding and the treatment of the final line breaks.
 func joinLines(b *block, lines [][]part, marker string) []part {
 	var out []part
-	text := func(s string) {
+	add := func(s string, origins []Origin) {
 		if s == "" {
 			return
 		}
+		if origins == nil { // text that the source does not have
+			origins = []Origin{{Fixed: true}}
+		}
 		if n := len(out); n > 0 && out[n-1].toks == nil {
-			out[n-1].text += s
+			last := &out[n-1]
+			for _, o := range origins {
+				o.At += len(last.text)
+				last.origins = append(last.origins, o)
+			}
+			last.text += s
 			return
 		}
-		out = append(out, part{text: s})
+		out = append(out, part{text: s, origins: slices.Clone(origins)})
 	}
+	text := func(s string) { add(s, nil) }
 	fold := strings.Contains(marker, ">")
 	// ordinary lines can be joined with their neighbors.
 	ordinary := func(i int) bool {
@@ -838,7 +873,7 @@ func joinLines(b *block, lines [][]part, marker string) []part {
 		}
 		for _, p := range parts {
 			if p.toks == nil {
-				text(p.text)
+				add(p.text, p.origins)
 				continue
 			}
 			out = append(out, p)

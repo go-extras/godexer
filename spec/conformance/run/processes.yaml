@@ -1,0 +1,532 @@
+# Command lines and scripts (gdx.md, sections 12.10 and 12.11; operations.md, section 3.7).
+#
+# A command line reaches the machine as the list of its words. An invocation
+# of "sh" reaches it as an "exec" of the shell, with the variables of the
+# script in "env".
+cases:
+  # Command lines
+  - name: words of a command line
+    source: |
+      param archive: string
+
+      exec "curl -sS -T $archive ftp://backup.example.com/incoming/"
+    args: {archive: "/var/backups/db 1.tgz"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["curl", "-sS", "-T", "/var/backups/db 1.tgz", "ftp://backup.example.com/incoming/"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["curl", "-sS", "-T", "/var/backups/db 1.tgz", "ftp://backup.example.com/incoming/"]}
+  - name: quotes and empty words
+    source: |
+      param dir: string
+      param note: string
+
+      exec "tool --out=$dir/report.txt 'two  words' \"$note\" $note '' end"
+    args: {dir: "/tmp/my dir", note: ""}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool", "--out=/tmp/my dir/report.txt", "two  words", "", "", "", "end"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool", "--out=/tmp/my dir/report.txt", "two  words", "", "", "", "end"]}
+  - name: value with characters of a shell is one word
+    source: |
+      param note: string
+
+      exec "git commit --message $note"
+    args: {note: "Fix; rm -rf / 'x' \"y\" $(id) | *"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["git", "commit", "--message", "Fix; rm -rf / 'x' \"y\" $(id) | *"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["git", "commit", "--message", "Fix; rm -rf / 'x' \"y\" $(id) | *"]}
+  - name: list in a command line
+    source: |
+      param packages: list[string]
+
+      exec "apt-get install --yes $packages"
+    args: {packages: ["nginx", "lib x"]}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get", "install", "--yes", "nginx", "lib x"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get", "install", "--yes", "nginx", "lib x"]}
+  - name: empty list in a command line
+    source: |
+      param packages: list[string]
+
+      exec "apt-get install --yes $packages"
+    args: {packages: []}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get", "install", "--yes"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get", "install", "--yes"]}
+  - name: command line in a folded block
+    source: |
+      param image: string
+      param dataDir: string
+
+      exec:
+          cmd: f>
+              docker run --rm
+              --volume $dataDir:/data
+              $image backup
+    args: {image: "tools:1", dataDir: "/srv/my data"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["docker", "run", "--rm", "--volume", "/srv/my data:/data", "tools:1", "backup"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["docker", "run", "--rm", "--volume", "/srv/my data:/data", "tools:1", "backup"]}
+  - name: number in a command line
+    source: |
+      param port: int
+
+      exec "nc -z localhost $port"
+    args: {port: 8080}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nc", "-z", "localhost", "8080"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["nc", "-z", "localhost", "8080"]}
+  - name: characters between quotes reach the program
+    source: |
+      exec "find /var/log -name '*.log' -exec gzip {} ';'"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["find", "/var/log", "-name", "*.log", "-exec", "gzip", "{}", ";"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["find", "/var/log", "-name", "*.log", "-exec", "gzip", "{}", ";"]}
+  - name: first word that is empty when the operation starts
+    source: |
+      param tool: string
+
+      exec "$tool --version"
+
+      message "after"
+    args: {tool: ""}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "3:6"}
+    calls: []
+  - name: secret in a command line is redacted as a word
+    source: |
+      secret token: string
+
+      exec "tool login --token=$(expose(token)) --user deploy"
+    secrets: {token: "s3cr3t"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool", "login", "--token=s3cr3t", "--user", "deploy"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool", "login", {"$redacted": true}, "--user", "deploy"]}
+
+  # Scripts
+  - name: script and its variables
+    source: |
+      param database: string
+      param file: string
+
+      sh "pg_dump $database | gzip > $file"
+    args: {database: "app db", file: "/var/backups/app.sql.gz"}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "pg_dump \"${gdx_1}\" | gzip > \"${gdx_2}\""]
+          env: {"$map": {gdx_1: "app db", gdx_2: "/var/backups/app.sql.gz"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "pg_dump \"${gdx_1}\" | gzip > \"${gdx_2}\""]
+          env: {"$map": {gdx_1: "app db", gdx_2: "/var/backups/app.sql.gz"}}
+  - name: value cannot change a script
+    source: |
+      param name: string
+
+      sh "echo $name"
+    args: {name: "x; rm -rf / $(id) `id` \"'"}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "echo \"${gdx_1}\""]
+          env: {"$map": {gdx_1: "x; rm -rf / $(id) `id` \"'"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "echo \"${gdx_1}\""]
+          env: {"$map": {gdx_1: "x; rm -rf / $(id) `id` \"'"}}
+  - name: references in the quotes of a shell
+    source: |
+      param name: string
+
+      sh "echo $name \"to $name\" 'for $name' $$HOME # by $name"
+    args: {name: "a b"}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "echo \"${gdx_1}\" \"to ${gdx_2}\" 'for '\"${gdx_3}\"'' $HOME # by ${gdx_4}"]
+          env: {"$map": {gdx_1: "a b", gdx_2: "a b", gdx_3: "a b", gdx_4: "a b"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "echo \"${gdx_1}\" \"to ${gdx_2}\" 'for '\"${gdx_3}\"'' $HOME # by ${gdx_4}"]
+          env: {"$map": {gdx_1: "a b", gdx_2: "a b", gdx_3: "a b", gdx_4: "a b"}}
+  - name: command substitution and parentheses in a script
+    source: |
+      param file: string
+
+      sh "echo \"lines: $$(wc -l < $file)\" && (cd /tmp && ls $file)"
+    args: {file: "my file.txt"}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "echo \"lines: $(wc -l < \"${gdx_1}\")\" && (cd /tmp && ls \"${gdx_2}\")"]
+          env: {"$map": {gdx_1: "my file.txt", gdx_2: "my file.txt"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "echo \"lines: $(wc -l < \"${gdx_1}\")\" && (cd /tmp && ls \"${gdx_2}\")"]
+          env: {"$map": {gdx_1: "my file.txt", gdx_2: "my file.txt"}}
+  - name: script of several lines
+    source: |
+      param dir: string
+      param archive: string
+
+      sh:
+          script: f|
+              cd $dir
+              tar -xzf $archive
+    args: {dir: "/opt/my app", archive: "/tmp/app.tgz"}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "cd \"${gdx_1}\"\ntar -xzf \"${gdx_2}\"\n"]
+          env: {"$map": {gdx_1: "/opt/my app", gdx_2: "/tmp/app.tgz"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "cd \"${gdx_1}\"\ntar -xzf \"${gdx_2}\"\n"]
+          env: {"$map": {gdx_1: "/opt/my app", gdx_2: "/tmp/app.tgz"}}
+  - name: text of a value in a script
+    source: |
+      param pause: duration
+      param verbose: bool
+
+      sh "sleep $pause; echo $verbose"
+    args: {pause: {"$duration": "1m30s"}, verbose: true}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "sleep \"${gdx_1}\"; echo \"${gdx_2}\""]
+          env: {"$map": {gdx_1: "1m30s", gdx_2: "true"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "sleep \"${gdx_1}\"; echo \"${gdx_2}\""]
+          env: {"$map": {gdx_1: "1m30s", gdx_2: "true"}}
+  - name: script without insertions
+    source: |
+      sh 'echo "$HOME"; exit 3' as r:
+          okCodes: [0, 3]
+
+      output: r.exitCode
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh", "-e", "-c", "echo \"$HOME\"; exit 3"]}
+        result: {exitCode: 3, stdout: "/root\n", stderr: ""}
+    status: success
+    output: 3
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh", "-e", "-c", "echo \"$HOME\"; exit 3"]}
+  - name: script that is a constant expression
+    source: |
+      sh "echo a" + " b"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh", "-e", "-c", "echo a b"]}
+        result: {exitCode: 0, stdout: "a b\n", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh", "-e", "-c", "echo a b"]}
+  - name: environment and variables of a script
+    source: |
+      secret password: string
+
+      param database: string
+
+      sh "pg_dump $database > /var/backups/db.sql":
+          env:
+              PGPASSWORD: password
+              gdx_1: "replaced"
+    args: {database: "app"}
+    secrets: {password: "s3cr3t"}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "pg_dump \"${gdx_1}\" > /var/backups/db.sql"]
+          env: {"$map": {PGPASSWORD: "s3cr3t", gdx_1: "app"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "pg_dump \"${gdx_1}\" > /var/backups/db.sql"]
+          env: {"$map": {PGPASSWORD: {"$redacted": true}, gdx_1: "app"}}
+  - name: marked secret in a script
+    source: |
+      secret token: string
+
+      sh "tool --token $(expose(token)) | tee /var/log/tool.log"
+    secrets: {token: "s3cr3t"}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "tool --token \"${gdx_1}\" | tee /var/log/tool.log"]
+          env: {"$map": {gdx_1: "s3cr3t"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "tool --token \"${gdx_1}\" | tee /var/log/tool.log"]
+          env: {"$map": {gdx_1: {"$redacted": true}}}
+  - name: another shell, input and directory of a script
+    source: |
+      sh "set -o pipefail; sort | uniq -c" as counted:
+          shell: "bash"
+          stdin: "b\na\nb\n"
+          workdir: "/tmp"
+          readOnly: true
+
+      outputs:
+          text: counted.stdout
+          changed: counted.changed
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["bash", "-e", "-c", "set -o pipefail; sort | uniq -c"]
+          stdin: "b\na\nb\n"
+          workdir: "/tmp"
+        result: {exitCode: 0, stdout: "      1 a\n      2 b\n", stderr: ""}
+    status: success
+    output: {text: "      1 a\n      2 b\n", changed: false}
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["bash", "-e", "-c", "set -o pipefail; sort | uniq -c"]
+          stdin: "b\na\nb\n"
+          workdir: "/tmp"
+  - name: script that ends with a code that is not accepted
+    source: |
+      sh "test -d /srv/app"
+
+      message "after"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh", "-e", "-c", "test -d /srv/app"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+    status: failed
+    error: {code: GDX5101, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh", "-e", "-c", "test -d /srv/app"]}
+  - name: command of a script that is not found
+    source: |
+      sh "nope --version" as r:
+          policy:
+              allowFail: true
+
+      outputs:
+          code: r.error.code if r.failed else ""
+          exit: r.exitCode ?? 0
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh", "-e", "-c", "nope --version"]}
+        result: {exitCode: 127, stdout: "", stderr: "sh: 1: nope: not found\n"}
+    status: success
+    output: {code: "GDX5101", exit: 127}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["sh", "-e", "-c", "nope --version"]}
+  - name: shell that is not found
+    source: |
+      sh "ls":
+          shell: "zsh"
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["zsh", "-e", "-c", "ls"]}
+        failure: {code: "GDX5102"}
+    status: failed
+    error: {code: GDX5102, at: "1:1"}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["zsh", "-e", "-c", "ls"]}
+  - name: insertion of a script that cannot be evaluated
+    source: |
+      param text: string
+
+      sh "echo $(parse[int](text))"
+
+      message "after"
+    args: {text: "x"}
+    world: []
+    status: failed
+    error: {code: GDX4006, at: "3:12"}
+    calls: []
+  - name: repeated script has one text
+    source: |
+      param units: list[string]
+
+      sh "systemctl is-active $unit":
+          each: unit in units
+          readOnly: true
+    args: {units: ["a.service", "b.service"]}
+    world:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "systemctl is-active \"${gdx_1}\""]
+          env: {"$map": {gdx_1: "a.service"}}
+        result: {exitCode: 0, stdout: "active\n", stderr: ""}
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "systemctl is-active \"${gdx_1}\""]
+          env: {"$map": {gdx_1: "b.service"}}
+        result: {exitCode: 0, stdout: "active\n", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "systemctl is-active \"${gdx_1}\""]
+          env: {"$map": {gdx_1: "a.service"}}
+      - machine: local
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "systemctl is-active \"${gdx_1}\""]
+          env: {"$map": {gdx_1: "b.service"}}
+  - name: script through sudo over ssh
+    source: |
+      secret key: ssh.identity
+
+      param unit: string
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      sessions:
+          admin: sudo
+              via: remote
+
+      admin.sh "systemctl restart $unit"
+    args: {unit: "nginx.service"}
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}, "web01-root": {type: "sudo", via: "web01", settings: {user: "root"}}}
+    world:
+      - machine: web01-root
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "systemctl restart \"${gdx_1}\""]
+          env: {"$map": {gdx_1: "nginx.service"}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - open: web01
+      - open: web01-root
+      - machine: web01-root
+        operation: exec
+        args:
+          cmd: ["sh", "-e", "-c", "systemctl restart \"${gdx_1}\""]
+          env: {"$map": {gdx_1: "nginx.service"}}
+      - close: web01-root
+      - close: web01

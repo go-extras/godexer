@@ -36,6 +36,27 @@ outputs:
     text: hello.output
 `
 
+// shellScenario passes a value with a space and a ";" through a command
+// line and through a script with a pipeline. Neither runs the "echo".
+const shellScenario = `param note: string = "two words; echo injected"
+
+exec "printf '<%s>' $note" as words:
+    output: result.stdout
+
+sh "printf '%s' $note | tr a-z A-Z" as shouted:
+    output: result.stdout
+
+sh as counted:
+    script: f|
+        printf '%s\n' "first" $note | wc -l | tr -d ' '
+    output: trim(result.stdout)
+
+outputs:
+    words: words.output
+    shouted: shouted.output
+    lines: counted.output
+`
+
 func TestRunCmd_GDX(t *testing.T) {
 	const failed = `- exec \(main.gdx:11:1\) \.\.\. failed \(GDX5101\)
   stderr of exec:
@@ -83,6 +104,10 @@ func TestRunCmd_GDX(t *testing.T) {
 		},
 		{
 			name: "no output", scenario: "sleep 0s\n", stderr: "1 operation, 1 ok in .*\n",
+		},
+		{
+			name: "command line and script", scenario: shellScenario, flags: []string{"--quiet"},
+			stdout: `{"words":"<two words; echo injected>","shouted":"TWO WORDS; ECHO INJECTED","lines":"2"}` + "\n",
 		},
 		{
 			name: "invalid arguments", scenario: gdxScenario, args: []string{"--nme=x", "y"}, code: 2,

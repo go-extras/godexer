@@ -45,7 +45,11 @@ func (op *operation) check(c *checker) ir.Step {
 				c.finish(c.value(f.Value, nil))
 			}
 		} else {
-			out.Args = c.arguments(x, cmd)
+			var sh script
+			out.Args = c.arguments(x, cmd, &sh)
+			if cmd.Name == "sh" && cmd.Interface == "host" {
+				c.asExec(out, &sh)
+			}
 			out.Mask = ir.MaskOf(out.Args)
 			out.Skips = slices.ContainsFunc(out.Args.Fields, func(f *ir.Field) bool {
 				return cmd.Name == "exec" && (f.Name == "creates" || f.Name == "removes")
@@ -176,8 +180,9 @@ func (c *checker) property(x syntax.Expr, want types.Type) ir.Expr {
 	return v
 }
 
-// arguments binds the values of an invocation to its contract.
-func (c *checker) arguments(x *syntax.Invoke, cmd *contract.Command) *ir.Record {
+// arguments binds the values of an invocation to its contract. sh gets the
+// variables of a script.
+func (c *checker) arguments(x *syntax.Invoke, cmd *contract.Command, sh *script) *ir.Record {
 	t := types.Type{Kind: types.Record, Name: cmd.Name}
 	for _, a := range cmd.Args {
 		t.Fields = append(t.Fields, types.Field{
@@ -195,12 +200,23 @@ func (c *checker) arguments(x *syntax.Invoke, cmd *contract.Command) *ir.Record 
 	fields = append(fields, slices.Concat(x.Args, x.Fields)...)
 	slices.SortStableFunc(fields, func(a, b *syntax.Field) int { return a.Start.Offset - b.Start.Offset })
 	c.duplicates(fields)
+	given := make(map[string]ir.Expr)
+	sinks := make(map[string]bool) // the arguments whose sinks are checked
+	for _, f := range fields {
+		if a := cmd.Arg(f.Key); a != nil && a.Literal != "" && given[f.Key] == nil {
+			given[f.Key], sinks[f.Key] = c.literalArg(f.Value, a, sh)
+		}
+	}
 	args := c.build(&construction{
-		Node: x, typ: t, forward: x.Forward, fields: fields, at: headOf(x), unknown: diag.UnknownArgument,
+		Node: x, typ: t, forward: x.Forward, fields: fields, at: headOf(x), unknown: diag.UnknownArgument, given: given,
 	})
 	c.finish(args)
 	for _, f := range args.Fields {
-		c.argument(f, cmd.Arg(f.Name))
+		a := cmd.Arg(f.Name)
+		if !sinks[f.Name] {
+			c.sink(f.Value, a.Sink)
+		}
+		c.limitsOf(f, a)
 	}
 	return args
 }

@@ -128,7 +128,7 @@ The plan is the output of the check and the input of every engine and every code
 
 - **Complete.** An engine or a generator needs no source text and no checker. Every name is resolved. Every expression has its type and its presence. Every call names one signature of one function.
 - **Explicit order.** The order of evaluation, of steps, of handlers, of cleanup and of failure paths is written out. Nothing is left to a convention of an implementation language.
-- **Low level enough for a simple generator.** Shorthand is removed: pipelines are calls, `outputs` is a record, a repeated command is a repeated scope, a trait is applied. Retries, guards, hooks and the publication of results are distinct steps of the plan.
+- **Low level enough for a simple generator.** Shorthand is removed: pipelines are calls, `outputs` is a record, a repeated command is a repeated scope, a trait is applied, a command line is a list of words, and `sh` is an `exec`. Retries, guards, hooks and the publication of results are distinct steps of the plan.
 - **No reference to an implementation.** An operation is named by its contract. A plan contains no call into a library of any language.
 - **Typed.** Values use the notation of portability.md, section 16. Types are written in the grammar of gdx.md, section 33.2, and record types are listed with their fields in order.
 - **Positions kept.** Every node has the position of its source, and every logical frame (gdx.md, section 28.3) is present, so that an engine and a compiled program report errors and events alike.
@@ -262,6 +262,7 @@ Rules:
 - An operation is answered by the first entry that was not used before and that has its machine, its operation and its arguments. An operation without such an entry fails the case. So does an entry that is not used.
 - `calls` lists every operation that started, also `message`, `sleep` and `fail`. An operation that was skipped is not listed.
 - A composed operation, such as `facts` or `package`, has one entry in `calls`. The calls of `host` that it makes are answered by entries of `world` and are not listed in `calls`.
+- An invocation of `sh` is an `exec` (operations.md, section 3.7). In `world` and in `calls` it is an entry of `exec`, with the `cmd` and the `env` of that section. A command line is the list of its words.
 - The `duration` of a result is never part of a case.
 
 **Which stages an implementation must pass**

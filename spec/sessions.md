@@ -194,6 +194,17 @@ The operations of `host` give the same results on every session type. operations
 - No terminal is given to the process. Its standard output and its standard error stay separate.
 - A program that is not found, that cannot be started, or whose working directory does not exist gives `GDX5102` or `GDX5103`, as on `local`. These cases are told apart from a program that ends with the exit code 126 or 127.
 - A value of `env` or of `stdin` that is not public never becomes part of a command line, on no machine. A session type that cannot guarantee this fails the operation with `GDX5002` before it starts.
+- `sh` is the `exec` of a shell (operations.md, section 3.7), and all these rules hold for it. The variables of a script are entries of `env`: a value that is not public reaches the shell as privately as every such entry.
+
+The shell of `sh` is a program of the machine of the session.
+
+| Session type | The shell |
+|---|---|
+| `local` | The program `sh` in the `PATH` of the engine, after `env` was applied |
+| `ssh` | The program `sh` in the `PATH` that the machine gives the user |
+| `sudo` | The program `sh` in the `PATH` that `sudo` gives. The script runs as the user that `sudo` changes to |
+
+With the argument `shell`, it is the program with that name or path, found in the same way.
 
 When the run is canceled or a deadline passes, the engine asks the machine to end the process and gives up the operation. It does not wait for the process, and it cannot know whether it ended. The outcome is `unknown` (operations.md, section 3.5).
 
@@ -215,6 +226,8 @@ When the run is canceled or a deadline passes, the engine asks the machine to en
 | `sudo` | The program `sudo`; `sh`; and the same tools as `ssh` for the file operations |
 
 No interpreter, no agent and nothing that a scenario would have to install first.
+
+The operation `sh` needs the shell that it names. The default is the `sh` of this table. The session type `local` needs a shell for the operation `sh` only.
 
 A machine that lacks one of these fails the operation that needs it, with `GDX5103` for a missing program and `GDX5204` for a file operation that cannot be done.
 
@@ -267,7 +280,7 @@ The engine cannot say whether an operation with the outcome `unknown` did its wo
 | `"retry"` | The operation is tried again, if tries are left. The author states that repeating it does no harm |
 | `"reconcile"` | The operation is tried again, if tries are left. The contract of the operation states that repeating it does no harm |
 
-`"reconcile"` needs the capability `reconciliation` in the contract of the operation (`GDX2105` otherwise). Of the operations of `host`, `readfile`, `writefile`, `fs.stat` and `fs.list` have it: reading twice changes nothing, and `writefile` compares before it writes. `exec` does not have it; for a process the author uses `"retry"`.
+`"reconcile"` needs the capability `reconciliation` in the contract of the operation (`GDX2105` otherwise). Of the operations of `host`, `readfile`, `writefile`, `fs.stat` and `fs.list` have it: reading twice changes nothing, and `writefile` compares before it writes. `exec` and `sh` do not have it; for a process the author uses `"retry"`.
 
 After a try with an unknown outcome, `changed` of the result is not `false`, whatever the later tries report (execution.md, section 3.2).
 

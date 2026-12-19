@@ -97,6 +97,13 @@ const (
 	ResourceEscape          = "GDX2402"
 )
 
+// Codes for command lines and scripts.
+const (
+	UnclosedQuote      = "GDX2501"
+	ShellCharacter     = "GDX2502"
+	MisplacedInsertion = "GDX2503"
+)
+
 // Codes for evaluation.
 const (
 	IntegerOverflow        = "GDX4001"

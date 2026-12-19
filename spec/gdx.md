@@ -42,6 +42,7 @@
 | Dry run | `dry-run.md` defines which steps a dry run performs, unknown values, the prediction of handlers and the report |
 | Standard library | Added the state operations `directory`, `package` and `service`, with the calls of `host` that they make |
 | YAML form | `yaml.md` defines the strict YAML form: which files are YAML scenarios, the GDX text that a YAML file denotes, positions, and the codes `GDX1301` to `GDX1307`; section 32 is a summary |
+| Processes | A string literal in the place of the command of `exec` is a command line; added the operation `sh`, which runs a script with a shell |
 
 ## Changes in Draft 2
 
@@ -1833,6 +1834,8 @@ Section 9 of [portability.md](portability.md) defines these forms exactly.
 
 Interpolation occurs exactly once.
 
+In a command line and in a script, `$name` and `$(expression)` are insertions. The value does not become a part of a text there. It becomes a word of a command line, or a variable of a shell (sections 12.10 and 12.11).
+
 ## 10.5. Multiline raw literals
 
 ```gdx
@@ -2289,6 +2292,282 @@ The position of `GDX2004` is the first part of the head that cannot be resolved:
 - If the first name is an alias or a session, the parts after it name an operation behind it. The position is the first part after it.
 - Otherwise the head is compared with the names of the core operations, part by part. The position is the first part with which the head is no longer the beginning of such a name. This is `foo` in `foo.bar`, in `fs.foo` and in `exec.foo`.
 - A head that is only the beginning of a name, such as `fs` alone, has the position of its first part.
+
+## 12.10. Command lines
+
+A program and its arguments can be written as one line of text.
+
+```gdx
+exec "curl -sS -T $archive ftp://backup.example.com/incoming/"
+```
+
+This is the same operation as the list:
+
+```gdx
+exec ["curl", "-sS", "-T", archive, "ftp://backup.example.com/incoming/"]
+```
+
+A command line is a string literal in the place of an argument whose contract allows one (`literal: command`, section 30.4). `cmd` of `exec` is such an argument. The checker splits the literal into words, and the words are the elements of the list. No shell reads the line, neither during the check nor during the run.
+
+The literal can have every form of section 10.1. It is the whole value of the argument: the primary argument, or the value after the name of the argument. Every other expression of the type `string` is an ordinary value in this place, and it does not fit the type of the argument (`GDX2301`). That holds for a name, for a string in parentheses and for two strings that are joined with `+`.
+
+```gdx
+exec as backup:
+    cmd: f>
+        docker run --rm
+        --volume $dataDir:/data
+        $image backup
+```
+
+### Words
+
+The rules work on the text of the literal, after its escapes (section 10.2). In a string in double quotes, `\"` is a quote of the command line, and `$$` is a dollar sign.
+
+| In the text | Meaning |
+|---|---|
+| White space outside quotes (portability.md, section 2.3) | Ends a word. White space at the start, at the end, or after other white space gives no word |
+| `'` or `"` outside quotes | Opens quotes. The next character of the same kind closes them. The text between them belongs to the word as it is, with its white space and with quotes of the other kind. The two quotes themselves do not belong to the word |
+| `$name` or `$(expression)` | An insertion. The text of its value (section 10.4) belongs to the word |
+| Every other character | Belongs to the word |
+
+A word holds everything between two ends: characters, quoted parts and insertions, in any mix. `--label='release candidate'` is one word, and so is `$dir/app.log`. A pair of quotes with nothing between them and nothing next to it is an empty word.
+
+### Insertions
+
+The value of an insertion is never searched for white space or quotes. A value with spaces, with quotes or with a `;` is one argument of the program, or a part of one.
+
+```gdx
+param note: string = "Fix the build; see 'notes'"
+
+exec "git commit --message $note"
+```
+
+The program `git` gets three arguments: `commit`, `--message` and the note.
+
+- An insertion that is a word by itself gives a word also when its value is empty.
+- An insertion works between quotes as it works outside.
+- An insertion of the type `list[string]` gives one word for every element, in their order, and no word for an empty list. It must be a word by itself: outside quotes, with white space or an end of the literal on each side (`GDX2503`).
+- `$[...]` has no meaning in a command line (`GDX2503`). The check reports it in a block literal. In a string in quotes it is an error of syntax, as in every such string (`GDX1005`).
+
+```gdx
+param packages: list[string]
+
+exec "apt-get install --yes $packages"
+```
+
+### Characters of a shell
+
+Some characters do something in a shell and nothing here. A line must not look as if it did more than it does, so these characters are errors in the places where a shell would act on them (`GDX2502`).
+
+| Characters | Outside quotes | Between `"` | Between `'` |
+|---|---|---|---|
+| `\|` `&` `;` `<` `>` `(` `)` | Error | Plain | Plain |
+| `$` `` ` `` `\` | Error | Error | Plain |
+
+A pipeline, a redirection or a variable of the environment needs a shell: section 12.11. To give one of these characters to the program, write it between `'`.
+
+```gdx
+exec "grep --count '^root:' /etc/passwd"
+
+exec "find /var/log -name '*.log' -exec gzip {} ';'"
+```
+
+A pattern such as `*.log` and a `~` are plain characters everywhere. Nothing expands them (operations.md, section 2).
+
+### Diagnostics of a command line
+
+| Situation | Code | Position |
+|---|---|---|
+| A quote is not closed | `GDX2501` | The quote |
+| A character of a shell where the table above has an error | `GDX2502` | The character |
+| A list that is not a word by itself; `$[...]` | `GDX2503` | The dollar sign of the insertion |
+| An insertion whose type is neither a scalar nor `list[string]`, or whose value can be null or missing | As in every string (section 10.4) | The expression |
+| A sensitive insertion without `expose` | `GDX2401` | The expression of the insertion |
+| No word at all, or a first word that is empty | `GDX4005` | The literal |
+
+A character that an escape gives has the position of the first character of the escape. The position of a literal is its opening quote, or its block marker.
+
+The words follow the rules of the argument. For `cmd` there is at least one word, and the first word is not empty (operations.md, section 3.1). The checker tests the words that have no insertion. A word with an insertion is tested when the operation is about to start, like every computed value (section 12.9).
+
+Every word is an element of the list. It is a sink of its own (section 24.4), and an event shows or redacts it on its own.
+
+A plan holds the list. An engine never sees a command line.
+
+### Grammar
+
+The text of a command line has this form, in the notation of section 33.
+
+```ebnf
+CommandLine
+    = Blank* (Word (Blank+ Word)*)? Blank*
+
+Word
+    = Piece+
+
+Piece
+    = Plain
+    | Insertion
+    | SQuote (Insertion | InSingle)* SQuote
+    | DQuote (Insertion | InDouble)* DQuote
+```
+
+| Class | Definition |
+|---|---|
+| `Blank` | A character of white space |
+| `Plain` | A character that is not white space, not a quote, and none of the ten characters of a shell |
+| `InSingle` | A character other than `'` |
+| `InDouble` | A character other than `"`, `$`, `` ` `` and `\` |
+| `Insertion` | `$name` or `$(expression)` of the literal |
+| `SQuote`, `DQuote` | `'` and `"` |
+
+## 12.11. Scripts
+
+The operation `sh` runs a script with a shell: pipelines, redirections, several commands.
+
+```gdx
+sh "pg_dump $database | gzip > $file"
+```
+
+A script is a string literal in the place of an argument whose contract allows one (`literal: script`, section 30.4). `script` of `sh` is such an argument. The checker makes two things of the literal: the text of the script, and variables for the shell.
+
+- The text of the script is the text of the literal after its escapes, with a reference to a variable in the place of every insertion.
+- Every insertion is a variable. The insertions of a literal are counted from 1 in the order of the source. Insertion `n` has the name `gdx_n`, and its value is the text of the inserted value (section 10.4).
+
+The script above has two variables, `gdx_1` with the value of `database` and `gdx_2` with the value of `file`, and this text:
+
+```text
+pg_dump "${gdx_1}" | gzip > "${gdx_2}"
+```
+
+Three things follow.
+
+- The text of the script is known before the run, and it is the same in every run. It is part of the plan. No value is ever a part of it.
+- The shell gets a value as the content of a variable. It never reads a value as a script, whatever the value holds: a `;`, a quote, `$(...)`.
+- The operation receives the variables in its argument `env`, after the entries that the invocation gives. A variable replaces an entry with the same name. The names `gdx_` with digits behind them belong to scripts.
+
+[operations.md](operations.md), section 3.7, defines the operation `sh` and its shell. `sh` has the arguments `env`, `stdin`, `workdir`, `readOnly` and `okCodes` of `exec`, and its result.
+
+### The reference
+
+A shell splits the content of a variable into words, unless quotes around it forbid that. The checker therefore writes the reference to fit the quotes of the shell around the insertion.
+
+It reads the text of the literal from its start and keeps a list of open contexts. The last one is the current context. At the start the list holds one context, `plain`.
+
+| Current context | In the text | Effect |
+|---|---|---|
+| `plain` | `\` and the character after it | Both are passed over |
+| `plain` | `'` | Opens `single` |
+| `plain` | `"` | Opens `double` |
+| `plain` | `#` at the start of a word | Opens `comment` |
+| `plain` | `(` | Opens `plain` |
+| `plain` | `)` | Closes the current context, unless it is the only one |
+| `plain` | `<<` | A here-document follows: see below |
+| `single` | `'` | Closes `single` |
+| `double` | `\` and the character after it | Both are passed over |
+| `double` | `"` | Closes `double` |
+| `double` | `$(` | Opens `plain` |
+| `comment` | A line feed | Closes `comment` |
+
+Every other character changes nothing. `#` is at the start of a word when it is the first character of the text, or when the character before it is white space or one of `;`, `&`, `|`, `(`, `)`, `<` and `>`.
+
+A character that is passed over has no effect of this table. It is not the `$` of `$(`, not a `<` of `<<`, and not the character before a `#`.
+
+| Context of the insertion | Reference | The shell |
+|---|---|---|
+| `plain` | `"${gdx_n}"` | Takes the value as one word, or as a part of the word that the text around it forms |
+| `double` | `${gdx_n}` | Takes the value as a part of the quoted text |
+| `single` | `'"${gdx_n}"'` | The same: the quotes end before the value and begin again after it |
+| `comment` | `${gdx_n}` | Reads nothing |
+
+In the first three contexts the result is one and the same. The value becomes a part of the word of the shell in which the insertion stands, exactly as it is. The shell does not split it and expands no pattern in it.
+
+```gdx
+sh "tar -czf $archive --directory=$root 'data files' \"logs of $name\""
+```
+
+```text
+tar -czf "${gdx_1}" --directory="${gdx_2}" 'data files' "logs of ${gdx_3}"
+```
+
+A dollar sign that the shell should read is written `$$`, as in every literal with insertions.
+
+```gdx
+sh "echo \"$$(date +%F): backup of $database done\" >> $$HOME/backup.log"
+```
+
+```text
+echo "$(date +%F): backup of ${gdx_1} done" >> $HOME/backup.log
+```
+
+### The forms of the literal
+
+| Literal | Insertions | Use |
+|---|---|---|
+| `"..."` | Yes | A script of one line |
+| `f\|` | Yes | A script of several lines |
+| `'...'`, `\|` | No | A script with many variables of its own. Values reach it through `env`, under names that the author chooses |
+| `>`, `f>` | As `\|` and `f\|` | The lines are joined with spaces first (section 10.8). A script rarely wants that |
+
+```gdx
+sh as dump:
+    script: f|
+        cd $backupDir
+        pg_dump $database | gzip > $database.sql.gz
+        ls -l $database.sql.gz
+
+    env:
+        PGPASSWORD: databasePassword
+```
+
+```gdx
+sh:
+    script: |
+        for f in "$DIR"/*.log; do
+            gzip "$f"
+        done
+
+    env:
+        DIR: logDir
+```
+
+The script is a string literal, or another constant expression (section 8.10). The value of a constant expression is the text of the script, and it has no variables. Every other expression is the error `GDX2208`: a script that is computed from values cannot be protected. A scenario that needs one writes the list, `exec ["sh", "-c", text]`, and answers for the text itself.
+
+### What the rule does not follow
+
+The rule knows the quotes, the backslash, the comments and the command substitution `$(...)` of a POSIX shell. It is not a parser of the shell.
+
+- **Fragments.** `$[...]` has no meaning in a script. On a line of a block literal it is the error `GDX2503`. In a string in quotes it is an error of syntax, as in every such string (`GDX1005`).
+- **Here-documents.** After the two characters `<<` in the context `plain`, the rule cannot tell the script from the text of the document. An insertion after them is the error `GDX2503`. A script with a here-document gets its values through `env`.
+- **A backslash before an insertion.** In the contexts `plain` and `double` a backslash would take the first character of the reference. An insertion directly after a backslash is the error `GDX2503`.
+- **Backticks.** A command substitution in backticks is not followed. An insertion inside it has the context around the backticks.
+- **Arithmetic.** Inside `$((...))` an insertion is in the context `plain`, and a shell does not accept the quotes of the reference there. Give the value to a variable of the script first: `n=$count; echo $$((n + 1))`.
+- **Other languages.** Text that the script hands to another interpreter is a script of that interpreter: an `awk` program, the argument of `eval`, a command for `ssh`. A value that is inserted there is one word for the shell and still text of the other language.
+
+In every one of these cases the first two guarantees hold: the text of the script is fixed, and the shell does not read a value as a script.
+
+### Sensitive values
+
+An insertion of a script is an exposing sink (section 24.4): a sensitive value needs `expose`. The value reaches the shell privately, as a variable. But a script usually passes an inserted value on as an argument of a program, and there other users of the machine can see it.
+
+A secret that a program reads from its environment or from its input needs no mark. It goes through `env` or `stdin`:
+
+```gdx
+secret token: string
+
+sh "curl -sS --config - $url | jq -r .version":
+    stdin: "header = \"Authorization: Bearer $token\""
+```
+
+### Diagnostics of a script
+
+| Situation | Code | Position |
+|---|---|---|
+| An insertion directly after a backslash, in the contexts `plain` and `double` | `GDX2503` | The dollar sign of the insertion |
+| An insertion after a here-document operator | `GDX2503` | The dollar sign of the insertion |
+| `$[...]` | `GDX2503` | The dollar sign of the insertion |
+| An insertion whose type is not a scalar, or whose value can be null or missing | As in every string (section 10.4) | The expression |
+| A sensitive insertion without `expose` | `GDX2401` | The expression of the insertion |
+| A script that is neither a string literal nor a constant expression | `GDX2208` | The first name or call that is not constant |
 
 ---
 
@@ -4336,7 +4615,7 @@ Every place that receives a value is a sink of one of three classes.
 | Class | A sensitive value is | Examples |
 |---|---|---|
 | Protected | Accepted. The engine uses the value and never shows it | `stdin`, the values of `env`, HTTP headers, the `content` of a file, the credentials of a session |
-| Exposing | Accepted only when the author marked it with `expose` | The arguments of a process |
+| Exposing | Accepted only when the author marked it with `expose` | The arguments of a process, the insertions of a script |
 | Public | Rejected | `message`, `description`, the name of a group, a path, a data parameter of a module |
 
 The contract of an operation gives the class of each argument (section 30.12). An argument without a class is public. A sensitive value in the wrong sink is the error `GDX2401`.
@@ -4361,6 +4640,12 @@ exec ["registry-cli", "login", "--username", "deploy", "--password", expose(regi
 - The mark does not pass through `using`, a parameter or an output. A module that receives a secret calls `expose` itself.
 
 Where a program can read the secret from its standard input, from the environment or from a file, that way is safer and needs no mark.
+
+A word of a command line is an argument of a process, and the same rules hold for it (section 12.10). An insertion of a script is an exposing sink too (section 12.11): the value reaches the shell privately, but the script usually passes it on to a program as an argument.
+
+```gdx
+exec "registry-cli login --username deploy --password $(expose(registryToken))"
+```
 
 ### Environment variables and files
 
@@ -4519,7 +4804,7 @@ The execution engine must respect provider limits independently of group concurr
 
 A session interface is an abstract session type. It names operations with fixed contracts. Several session types can implement it.
 
-The core library defines the interface `host`: a machine that runs processes and holds files. Its operations are `exec`, `readfile`, `writefile`, `fs.stat` and `fs.list` (section 31.3).
+The core library defines the interface `host`: a machine that runs processes and holds files. Its operations are `exec`, `sh`, `readfile`, `writefile`, `fs.stat` and `fs.list` (section 31.3).
 
 | Session type | Provided by | The machine is |
 |---|---|---|
@@ -5369,8 +5654,11 @@ An argument of a command contract has these keys.
 | `minimum`, `maximum` | Limits of an `int` or a `duration` argument |
 | `minItems` | The smallest length of a list argument |
 | `sensitive` | The sink class (section 30.12) |
+| `literal` | How a string literal in the place of the argument is read: `command` as a command line (section 12.10), `script` as a script (section 12.11) |
 
 A value outside `enum`, `minimum`, `maximum` or `minItems` is the error `GDX4005`, at the value (section 12.9).
+
+`literal: command` belongs to an argument of the type `list[string]`. `literal: script` belongs to an argument of the type `string`. Its command has an argument `env` of the type `map[string]`, which receives the variables of the script.
 
 ## 30.5. File operation extension
 
@@ -5724,10 +6012,10 @@ A compiler generates code from the checked plan. It can target any programming l
 
 The signature of every function, with its error cases, is in [contracts/functions.yaml](contracts/functions.yaml). Where a function works on text, numbers or documents, [portability.md](portability.md) defines the result exactly.
 
-`quote.sh` quotes a value for a POSIX shell. Use it for every value that is inserted into the text of a shell command:
+`quote.sh` quotes a value for a POSIX shell. A script of `sh` needs no quoting, because its values are variables (section 12.11). `quote.sh` is for the text of a shell that another program starts:
 
 ```gdx
-exec ["sh", "-c", "umask 027 && touch $(quote.sh(path))"]:
+exec ["docker", "exec", container, "sh", "-c", "umask 027 && touch $(quote.sh(path))"]:
     description: "Creating $path"
 ```
 
@@ -5816,6 +6104,7 @@ All collection-transforming functions preserve their input collections.
 | `sleep` | `duration` | Wait with cancellation support |
 | `fail` | `string` | Fail with a message |
 | `exec` | `list[string]` | Execute a local process |
+| `sh` | `string` | Run a script with a shell |
 | `readfile` | `string` | Read a runtime file |
 | `writefile` | `string` | Manage file contents |
 | `fs.stat` | `string` | Inspect filesystem state |
@@ -5828,7 +6117,7 @@ All collection-transforming functions preserve their input collections.
 
 SSH, HTTP, inventory, databases and cloud integrations are supplied through extensions. [network.md](network.md) proposes the extension for HTTP and the type `stream`; they are not implemented yet.
 
-`exec`, `readfile`, `writefile`, `fs.stat` and `fs.list` are the operations of the interface `host` (section 25.8). `facts`, `directory`, `package` and `service` are commands whose receiver is `host`. Without a session they act on the machine that runs the engine; with a session they act on its machine.
+`exec`, `sh`, `readfile`, `writefile`, `fs.stat` and `fs.list` are the operations of the interface `host` (section 25.8). `facts`, `directory`, `package` and `service` are commands whose receiver is `host`. Without a session they act on the machine that runs the engine; with a session they act on its machine.
 
 ```gdx
 session target: host
@@ -5851,6 +6140,8 @@ The operations fall into two layers.
 An engine can implement a composed operation in its own language, if it makes the same calls of `host` and gives the same result.
 
 The primitive layer is small on purpose. It is all that a new engine or a new compilation target has to write. Its profile (section 30.14) lists the session types that it has; `local` is always among them.
+
+`sh` is `exec` in another form (section 12.11). An engine or a target that has `exec` has `sh`, and writes no code for it.
 
 A composed operation is compiled or interpreted like any module. An engine can replace it with native code if the contract and the observable behavior stay the same.
 
@@ -5972,6 +6263,8 @@ The tag `!literal` keeps a text as it is.
 content: !literal |
   TOKEN: ${{ secrets.TOKEN }}
 ```
+
+A command line and a script are YAML strings. `${{ }}` in them is an insertion (sections 12.10 and 12.11).
 
 ## 32.4. Representation rules
 
@@ -6811,6 +7104,12 @@ Further rules:
 
 A syntactically recognized structural property cannot silently fall back to an ordinary command argument after validation fails.
 
+## 33.16. Text inside a literal
+
+The grammar above ends at the tokens `STR`, `RAW` and `BLOCK`. Two contracts give the text of such a token a structure of its own: a command line (section 12.10) and a script (section 12.11).
+
+Their rules are applied by the check, after the literal is bound to an argument. They are not part of the syntax stage: in these places every string literal is valid syntax.
+
 ---
 
 # 34. Grammar ambiguity review
@@ -7068,6 +7367,20 @@ The `ArgKey` token class excludes `sensitive`.
 
 **Resolution:** `sensitive` in the block of an operation always marks its result. A command-specific argument with this name remains available through `args`.
 
+## 34.17. String versus command line
+
+```gdx
+exec "ls -l /var/log"
+
+message "ls -l /var/log"
+```
+
+Both primary arguments are the token `STR`. The grammar does not tell them apart.
+
+The contract of the argument does: `cmd` reads a string literal as a command line, and `text` reads it as a string.
+
+**Resolution:** one token, read by the contract after the invocation is bound (sections 12.10 and 12.11). Only a literal that is the whole value of the argument is read this way. A computed string in the same place stays a string.
+
 ---
 
 # 35. Resolved design decisions and removed redundancy
@@ -7109,6 +7422,8 @@ The `ArgKey` token class excludes `sensitive`.
 | `embed` | Scenario invocation with supplied implementations |
 | `fill ... with` | Slot-bound scenario invocation |
 | `group.items` | Repeated group output collection |
+| A command line | A list of words |
+| `sh` with a script | `exec` of a shell, with the inserted values as variables |
 
 ## 35.3. Important semantic decisions
 
@@ -7130,6 +7445,8 @@ The `ArgKey` token class excludes `sensitive`.
 - A module is written against the interface `host` and runs on any machine that a session reaches.
 - Privileges are chosen by the session, not by a property of an operation.
 - A secret reaches a process argument only through `expose`.
+- A command line is split into words by the checker. No value is ever split, and no shell reads the line.
+- A value reaches the script of a shell as a variable. It is never a part of the text of the script.
 - An `int` and a `float` are never mixed without a conversion.
 - The higher operations of the standard library are GDX modules, so every engine and every compilation target has them.
 
@@ -7218,6 +7535,8 @@ A conforming implementation must provide automated tests for at least the follow
 | Duplicate pattern in a match | Compilation error |
 | Module written for `host` | Same events on a local and on a remote session |
 | Secret in a process argument | Compilation error without `expose`; redacted with it |
+| Value in a command line | One argument of the program, whatever the value holds |
+| Value in a script | A variable of the shell; the text of the script does not depend on it |
 | Mixed `int` and `float` operands | Compilation error |
 | Operation outside the profile of the target | Compilation error |
 | Dry run | No call that changes a machine; a step with an unknown guard is neither performed nor skipped |

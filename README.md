@@ -176,6 +176,19 @@ retention "/opt/releases":
 
 The nearest directory above the scenario with a file `godexer.yaml` is the root of the project, and imports cannot leave it. Without such a file, the root is the directory of the scenario. `--project-root` names another one.
 
+`exec` runs a program without a shell. Its command can be a list or one line of text, which the checker splits into words. An inserted value is always one word, whatever it holds, and `|`, `;`, `>` and the other characters of a shell are errors outside single quotes. `sh` runs a script with a shell, for pipelines and redirections. Each inserted value reaches the shell as a variable and never becomes part of the script:
+
+```gdx
+param archive: string
+param database: string
+
+exec "curl -sS -T $archive ftp://backup.example.com/incoming/"
+
+sh "pg_dump $database | gzip > $archive"
+```
+
+The `sh` above runs `sh -e -c 'pg_dump "${gdx_1}" | gzip > "${gdx_2}"'` with `gdx_1` and `gdx_2` in its environment. [spec/gdx.md](spec/gdx.md), sections 12.10 and 12.11, has the rules.
+
 Steps can be repeated, grouped and tried again, and hooks run after a failure or in any case:
 
 ```gdx
@@ -330,7 +343,7 @@ A backup is made only when an existing file changes, so the hooks restore the co
 
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
-What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).
+What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec` (with a list or a command line), `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ### Debugging in an editor
 

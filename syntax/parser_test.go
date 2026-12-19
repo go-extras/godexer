@@ -326,3 +326,47 @@ func BenchmarkPipelineGap(b *testing.B) {
 		})
 	}
 }
+
+// TestStringOrigins finds the source of a character of the text of a
+// string literal.
+func TestStringOrigins(t *testing.T) {
+	cases := []struct {
+		name, src string
+		part      int    // the part of the string
+		char      string // its first occurrence in the text of the part
+		want      string // line:column; "" for no position
+	}{
+		{name: "plain", src: `"ab|c"`, char: "|", want: "2:11"},
+		{name: "after an escape", src: `"a\"b|c"`, char: "|", want: "2:13"},
+		{name: "escape", src: `"a\"b|c"`, char: `"`, want: "2:10"},
+		{name: "Unicode escape", src: `"a\u00e9|"`, char: "é", want: "2:10"},
+		{name: "after a multibyte character", src: `"é|"`, char: "|", want: "2:10"},
+		{name: "dollar", src: `"a $$x"`, char: "$", want: "2:11"},
+		{name: "after an insertion", src: `"$x a|"`, part: 1, char: "|", want: "2:13"},
+		{name: "raw", src: `'it''s|'`, char: "|", want: "2:14"},
+		{name: "raw quote", src: `'it''s|'`, char: "'", want: "2:11"},
+		{name: "block", src: "|\n        a\n        b|\n", char: "|", want: "4:10"},
+		{name: "folded", src: "f>\n        a $$\n        b|\n", char: "|", want: "4:10"},
+		{name: "joined", src: "f>\n        a\n        b|\n", char: " ", want: ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f, diags := syntax.Parse("t", "values:\n    v: "+c.src)
+			if len(diags) > 0 {
+				t.Fatal(diags)
+			}
+			s, ok := f.Steps[0].(*syntax.Values).Fields[0].Value.(*syntax.String)
+			if !ok {
+				t.Fatal("not a string")
+			}
+			p := &s.Parts[c.part]
+			got := ""
+			if pos := p.PosOf(strings.Index(p.Text, c.char)); pos.IsValid() {
+				got = pos.String()
+			}
+			if got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}

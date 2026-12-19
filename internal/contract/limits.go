@@ -53,19 +53,30 @@ var rules = map[string]func(v any) error{
 		}
 		return nil
 	},
-	"exec env": func(v any) error {
-		env, _ := v.(map[string]any)
-		for name, el := range env {
-			if name == "" || strings.Contains(name, "=") {
-				return fmt.Errorf("%q is no name of a variable", name)
-			}
-			if err := errors.Join(checkText(name), checkText(el)); err != nil {
-				return err
-			}
-		}
-		return nil
-	},
+	"exec env":     checkEnv,
 	"exec workdir": checkPath,
+	"sh shell": func(v any) error {
+		if v == "" {
+			return errors.New("the name of the shell is empty")
+		}
+		return checkText(v)
+	},
+	"sh script":  checkText,
+	"sh env":     checkEnv,
+	"sh workdir": checkPath,
+}
+
+func checkEnv(v any) error {
+	env, _ := v.(map[string]any)
+	for name, el := range env {
+		if name == "" || strings.Contains(name, "=") {
+			return fmt.Errorf("%q is no name of a variable", name)
+		}
+		if err := errors.Join(checkText(name), checkText(el)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkPath(v any) error {

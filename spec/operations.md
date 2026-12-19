@@ -2,7 +2,7 @@
 
 This document is normative. It belongs to [gdx.md](gdx.md), Version 2, Draft 3.
 
-It defines what the primitive operations do, what their results hold and how they fail: `message`, `sleep`, `fail`, and the operations of the interface `host`, which are `exec`, `readfile`, `writefile`, `fs.stat` and `fs.list`. It also defines the composed operations of the core library: `facts`, and the state operations `directory`, `package` and `service`. [contracts/core.yaml](contracts/core.yaml) holds their contracts.
+It defines what the primitive operations do, what their results hold and how they fail: `message`, `sleep`, `fail`, and the operations of the interface `host`, which are `exec`, `sh`, `readfile`, `writefile`, `fs.stat` and `fs.list`. It also defines the composed operations of the core library: `facts`, and the state operations `directory`, `package` and `service`. [contracts/core.yaml](contracts/core.yaml) holds their contracts.
 
 The rules for `host` describe the session type `local` on a POSIX system. Another session type gives the same results for the same state of its machine. Where a rule names the engine, such as its working directory or its environment, another session type names its own.
 
@@ -81,6 +81,8 @@ A relative path is relative to the working directory of the engine. This holds f
 
 `exec` runs a program and waits for it. No shell is involved.
 
+`cmd` is written as a list, or as a command line that the checker splits into the same list (gdx.md, section 12.10). The operation receives the list in both cases.
+
 ## 3.1. The program
 
 `cmd` has at least one element, and the first one is not empty (`GDX4005`). The elements are the arguments of the process, the first one included, exactly as they are written.
@@ -154,6 +156,34 @@ exec ["tar", "-xzf", archive, "-C", "/opt/app"]:
 - In a dry run the check is made, because it only reads. If it skips the process, the step is skipped as in a run. Otherwise the rules of [dry-run.md](dry-run.md) decide about the process.
 
 The check looks at the path only. It does not look at what the file holds, and a process that failed half-way and left the file behind is skipped next time.
+
+## 3.7. sh
+
+`sh` runs a script with a shell and waits for it. Section 12.11 of gdx.md says how a script is written, and how the values that are inserted into it become variables.
+
+`sh` is `exec` in another form. An invocation of `sh` is performed as the `exec` with these arguments.
+
+| Argument of `exec` | Value |
+|---|---|
+| `cmd` | `[shell, "-e", "-c", script]`: the value of `shell`, the two options, and the text of the script |
+| `env` | The entries of `env` of the invocation, and then the variables of the script. A variable replaces an entry with the same name |
+| `stdin`, `workdir`, `readOnly`, `okCodes` | Those of the invocation |
+
+- `shell` is `"sh"` unless it is given. The program is found like every program (section 3.1), so the shell is that of the machine of the session. It must read the syntax of the POSIX shell, as `bash`, `dash`, `ksh` and `zsh` do: the references of a script need that. An empty `shell` is the error `GDX4005`.
+- With `-e` the shell ends the script at the first command that fails, with the exit code of that command. A script turns this off with `set +e`. Of a pipeline only the last command counts, unless the script says otherwise, for example with `set -o pipefail` in a shell that has it.
+- The script is an argument of the shell, not its input. `stdin` is the input of the script.
+- Sections 3.1 to 3.5 define everything else: the environment, the working directory, the output, the result with its fields, cancellation and the deadline.
+
+The plan holds the `exec`, and an engine performs nothing else. The events and the result are those of the `exec`. An engine or a compilation target that has `exec` therefore has `sh`.
+
+| What happened | Result |
+|---|---|
+| The script ended with a code in `okCodes` | `success` |
+| The script ended with another code, also because one of its commands failed | `GDX5101`, with the code |
+| A command of the script was not found | `GDX5101`. The shell ends with the code 127 |
+| The shell itself was not found | `GDX5102` |
+
+In a dry run ([dry-run.md](dry-run.md)) a command line and `sh` count as the `exec` that they are.
 
 ---
 

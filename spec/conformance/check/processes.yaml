@@ -1,0 +1,365 @@
+# Command lines and scripts (gdx.md, sections 12.10 and 12.11).
+cases:
+  # Command lines
+  - name: command line
+    source: |
+      param archive: string
+
+      exec "curl -sS -T $archive ftp://backup.example.com/incoming/"
+    ok: true
+  - name: quotes in a command line
+    source: |
+      param name: string
+
+      exec "git commit --message 'Release of $name' --author=\"A B <ab@example.com>\""
+    ok: true
+  - name: command line in a literal string
+    source: |
+      exec 'grep --count ''^root:'' /etc/passwd'
+    ok: true
+  - name: command line in a folded block
+    source: |
+      param image: string
+      param dataDir: string
+
+      exec as backup:
+          cmd: f>
+              docker run --rm
+              --volume $dataDir:/data
+              $image backup
+
+      message backup.stdout
+    ok: true
+  - name: list in a command line
+    source: |
+      param packages: list[string]
+
+      exec "apt-get install --yes $packages"
+    ok: true
+  - name: number in a command line
+    source: |
+      param port: int
+
+      exec "nc -z localhost $port"
+    ok: true
+  - name: characters of a shell between single quotes
+    source: |
+      exec "find /var/log -name '*.log' -exec gzip {} ';'"
+
+      exec "sh -c 'echo $$HOME | wc -c'"
+
+      exec "awk -F: '{ print $$1 }' /etc/passwd"
+    ok: true
+  - name: characters of a shell between double quotes
+    source: |
+      exec 'tool --filter "a|b" --range "(1;2)" --redirect "<in>" "x&y"'
+    ok: true
+  - name: secret in a command line with expose
+    source: |
+      secret token: string
+
+      exec "tool login --token $(expose(token))"
+
+      exec "tool login --token=$(expose(token)) --user deploy"
+    ok: true
+  - name: quote that is not closed
+    source: |
+      exec "echo 'a b"
+    error: {code: GDX2501, at: "1:12"}
+  - name: quote from an escape that is not closed
+    source: |
+      exec "echo \"a b"
+    error: {code: GDX2501, at: "1:12"}
+  - name: pipeline in a command line
+    source: |
+      exec "ls -l /var/log | wc -l"
+    error: {code: GDX2502, at: "1:22"}
+  - name: redirection inside a word
+    source: |
+      exec "sort data.txt >sorted.txt"
+    error: {code: GDX2502, at: "1:21"}
+  - name: dollar sign outside quotes
+    source: |
+      exec "echo $$HOME"
+    error: {code: GDX2502, at: "1:12"}
+  - name: dollar sign between double quotes
+    source: |
+      exec 'echo "$HOME"'
+    error: {code: GDX2502, at: "1:13"}
+  - name: backslash in a command line
+    source: |
+      exec 'find . -name \*.log'
+    error: {code: GDX2502, at: "1:20"}
+  - name: backslash from an escape between double quotes
+    source: |
+      exec "printf \"a\\tb\""
+    error: {code: GDX2502, at: "1:17"}
+  - name: character of a shell in a block
+    source: |
+      exec:
+          cmd: f>
+              tar -czf /tmp/a.tgz /srv
+              && echo done
+    error: {code: GDX2502, at: "4:9"}
+  - name: list next to other text
+    source: |
+      param packages: list[string]
+
+      exec "apt-get install --only=$packages"
+    error: {code: GDX2503, at: "3:30"}
+  - name: list between quotes
+    source: |
+      param packages: list[string]
+
+      exec "apt-get install '$packages'"
+    error: {code: GDX2503, at: "3:24"}
+  - name: fragments in a command line
+    source: |
+      param flags: list[string]
+
+      exec:
+          cmd: f>
+              tool
+              $[flags]
+    error: {code: GDX2503, at: "6:9"}
+  - name: list of numbers in a command line
+    source: |
+      param ports: list[int]
+
+      exec "tool $ports"
+    error: {code: GDX2301, at: "3:13"}
+  - name: value that can be null in a command line
+    source: |
+      param dir: string? = null
+
+      exec "ls $dir"
+    error: {code: GDX2304, at: "3:11"}
+  - name: command line without a word
+    source: |
+      exec "  "
+    error: {code: GDX4005, at: "1:6"}
+  - name: empty first word
+    source: |
+      exec "'' --version"
+    error: {code: GDX4005, at: "1:6"}
+  - name: secret in a command line
+    source: |
+      secret token: string
+
+      exec "tool login --token $token"
+    error: {code: GDX2401, at: "3:27"}
+  - name: marked and sensitive insertions in one word
+    source: |
+      secret token: string
+
+      secret other: string
+
+      exec "tool $(expose(token))$other"
+    error: {code: GDX2401, at: "5:29"}
+  - name: computed string is no command line
+    source: |
+      param line: string
+
+      exec line
+    error: {code: GDX2301, at: "3:6"}
+  - name: string in parentheses is no command line
+    source: |
+      exec ("ls -l")
+    error: {code: GDX2301, at: "1:7"}
+
+  # Scripts
+  - name: script
+    source: |
+      param database: string
+      param file: string
+
+      sh "pg_dump $database | gzip > $file" as dump:
+          workdir: "/var/backups"
+          readOnly: false
+          okCodes: [0, 1]
+
+      message dump.stdout
+
+      message dump.stderr
+
+      values:
+          code: dump.exitCode ?? 0
+    ok: true
+  - name: script with quotes of the shell
+    source: |
+      param name: string
+
+      sh "echo $name \"to $name\" 'for $name' $$HOME # by $name"
+    ok: true
+  - name: script in a block
+    source: |
+      param dir: string
+      param archive: string
+
+      secret password: string
+
+      sh:
+          script: f|
+              cd $dir
+              tar -xzf $archive
+
+          env:
+              ARCHIVE_PASSWORD: password
+    ok: true
+  - name: script without insertions
+    source: |
+      param dir: string
+
+      sh:
+          script: |
+              cat > "$DIR/motd" <<EOF
+              Welcome to $(hostname)
+              EOF
+
+          env:
+              DIR: dir
+    ok: true
+  - name: insertion before a here-document
+    source: |
+      param file: string
+
+      sh:
+          script: f|
+              cat > $file <<EOF
+              static text
+              EOF
+    ok: true
+  - name: backslash that is itself escaped
+    source: |
+      param name: string
+
+      sh "printf '%s\\n' $name"
+
+      sh "echo a\\\\$name"
+    ok: true
+  - name: script that is a constant expression
+    source: |
+      sh "echo a" + " b"
+    ok: true
+  - name: syntax of the shell is not checked
+    source: |
+      sh "echo 'a"
+    ok: true
+  - name: number and duration in a script
+    source: |
+      param port: int
+      param pause: duration
+
+      sh "sleep $pause; nc -z localhost $port"
+    ok: true
+  - name: secret in a script with expose, in env and in stdin
+    source: |
+      secret token: string
+
+      sh "tool --token $(expose(token)) | tee /var/log/tool.log"
+
+      sh "tool | tee /var/log/tool.log":
+          env:
+              TOOL_TOKEN: token
+
+      sh "tool --config - | tee /var/log/tool.log":
+          stdin: "token = $token"
+    ok: true
+  - name: script on a session
+    source: |
+      param unit: string
+
+      session target: host
+
+      target.sh "systemctl restart $unit && systemctl is-active $unit":
+          shell: "bash"
+    ok: true
+  - name: insertion after a backslash
+    source: |
+      param name: string
+
+      sh:
+          script: f|
+              echo \$name
+    error: {code: GDX2503, at: "5:15"}
+  - name: insertion after a backslash between double quotes
+    source: |
+      param name: string
+
+      sh "echo \"\\$name\""
+    error: {code: GDX2503, at: "3:14"}
+  - name: insertion after a here-document
+    source: |
+      param name: string
+
+      sh:
+          script: f|
+              cat <<EOF
+              hello $name
+              EOF
+    error: {code: GDX2503, at: "6:15"}
+  - name: fragments in a script
+    source: |
+      param lines: list[string]
+
+      sh:
+          script: f|
+              set -u
+              $[lines]
+    error: {code: GDX2503, at: "6:9"}
+  - name: list in a script
+    source: |
+      param packages: list[string]
+
+      sh "apt-get install --yes $packages"
+    error: {code: GDX2301, at: "3:28"}
+  - name: script that is computed
+    source: |
+      param script: string
+
+      sh script
+    error: {code: GDX2208, at: "3:4"}
+  - name: script that is joined with a value
+    source: |
+      param dir: string
+
+      sh "ls " + dir
+    error: {code: GDX2208, at: "3:12"}
+  - name: secret in a script
+    source: |
+      secret password: string
+
+      sh "mysql --password=$password app < dump.sql"
+    error: {code: GDX2401, at: "3:23"}
+  - name: argument that sh does not have
+    source: |
+      sh "ls":
+          cmd: ["ls"]
+    error: {code: GDX2202, at: "2:5"}
+  - name: script that is not given
+    source: |
+      sh:
+          workdir: "/tmp"
+    error: {code: GDX2203, at: "1:1"}
+  - name: empty name of a shell
+    source: |
+      sh "ls":
+          shell: ""
+    error: {code: GDX4005, at: "2:12"}
+  - name: output of a script
+    source: |
+      sh "ls" as x
+
+      message x.output
+    error: {code: GDX2002, at: "3:11"}
+  - name: alias with the name of the operation sh
+    files:
+      main.gdx: |
+        import "./lib.gdx" as sh
+
+        sh "a"
+      lib.gdx: |
+        primary param name: string
+
+        message name
+    error: {code: GDX2006, at: "1:23"}
