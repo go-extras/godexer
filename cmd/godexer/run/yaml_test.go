@@ -36,8 +36,9 @@ outputs:
   text: ${{ hello.output }}
 `
 
-// position is the place of a step in an event.
-var position = regexp.MustCompile(`main\.(gdx|yaml):\d+:\d+`)
+// position is the place of a step in an event, or the duration of a run
+// in the summary of the progress.
+var position = regexp.MustCompile(`main\.(gdx|yaml):\d+:\d+| in [0-9.]+[µm]?s\n`)
 
 // TestRunCmd_YAMLForm runs a scenario in both forms. They give the same
 // output; positions point into the file that was run.
