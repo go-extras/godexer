@@ -264,6 +264,8 @@ A record never holds a value that is not public (secrets.md, section 7). A taken
 
 Not kept is a state of a value in a resumed run. It is not missing and it is not null. The checker knows nothing about it: types, presence and sensitivity are those of a run. A resumed run never asks a machine for the value again, and never puts another value in its place.
 
+A stream is not kept either: the record holds its marker, not a way to read it ([network.md](network.md), section 10.5). An operation whose output is a stream, such as `fs.stream`, is therefore performed again instead of being taken, also if it succeeded. It has no effect.
+
 A list, a map or a record can hold a value that is not kept: the result of a taken step, `items` and `iterations` of a repeated step with a taken iteration.
 
 **Reading**

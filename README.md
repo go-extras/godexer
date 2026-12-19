@@ -275,6 +275,31 @@ group "Server":
             notify: reload
 ```
 
+`fs.stream` refers to a file on a machine without reading it. `writefile` and the `stdin` of `exec` read such a stream, so a file of any size, binary or not, moves from one machine to another in pieces, and the engine never holds all of it:
+
+```gdx
+secret key: ssh.identity
+
+sessions:
+    build: ssh
+        host: "build01"
+        user: "ci"
+        identity: key
+
+    web: ssh
+        host: "web01"
+        user: "deploy"
+        identity: key
+
+build.fs.stream "/srv/out/app.tar.gz" as artifact
+
+web.writefile "/opt/app/app.tar.gz":
+    content: artifact.output
+    permissions: 0o644
+```
+
+`writefile` writes only if the content differs, and a stream cannot be printed, compared or put into a value. [spec/network.md](spec/network.md), section 10, has the rules.
+
 `godexer run` takes the secret from `--secret-file deployKey=./deploy.key`, from `--secret-env`, from the environment as `GDX_SECRET_deployKey`, from `godexer.yaml`, or asks for it on a terminal. [spec/sessions.md](spec/sessions.md) and [spec/secrets.md](spec/secrets.md) have the rules.
 
 State operations make a machine have a state, on Debian, Ubuntu, the Red Hat family, SUSE and Alpine. They look first and change only what differs, so a scenario can run again and again:
@@ -391,7 +416,7 @@ http.post "https://api.example.com/v1/deployments" as created:
 
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
-What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec` (with a list or a command line), `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, and the network operations `http.get`, `http.post`, `http.put`, `http.patch`, `http.delete`, `http.check`, `http.download` and `http.upload`, on the local machine and through sessions. A dry run does not perform the network operations yet. Other parts of the language are reported as not supported yet (`GDX2104`).
+What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec` (with a list or a command line), `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `fs.stream`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, and the network operations `http.get`, `http.post`, `http.put`, `http.patch`, `http.delete`, `http.check`, `http.download` and `http.upload`, on the local machine and through sessions. A dry run does not perform the network operations yet. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ### Debugging in an editor
 

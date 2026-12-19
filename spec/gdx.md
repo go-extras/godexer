@@ -630,6 +630,8 @@ session[http]
 
 These types have additional propagation, visibility and lifetime restrictions.
 
+`stream` is a resource type too: a reference to bytes outside the scenario, such as a file on a machine. Only an operation reads it. [network.md](network.md), section 10, defines it. Unlike a session, a stream can be a value of a `values` block and a choice of `if`, `??` and `match`; section 10.3 there gives every place that it can take.
+
 ## 4.10. Assignability
 
 A place that requires the type `T` accepts an expression of the type `S` when `S` is assignable to `T`.
@@ -644,6 +646,7 @@ A place that requires the type `T` accepts an expression of the type `S` when `S
 | `map[A]` | `map[B]` | `A` is assignable to `B` |
 | A record type | A record type | See below |
 | `session[A]` | `session[B]` | `A` is `B`, or `A` implements the interface `B` (section 25.8) |
+| `stream`, `string` or `bytes` | `stream` | |
 
 No other pair is assignable. An `int` is not assignable to a `float`. A value of the type `any` is assignable only to `any`. A record is not assignable to a map.
 
@@ -4809,7 +4812,7 @@ The execution engine must respect provider limits independently of group concurr
 
 A session interface is an abstract session type. It names operations with fixed contracts. Several session types can implement it.
 
-The core library defines the interface `host`: a machine that runs processes and holds files. Its operations are `exec`, `sh`, `readfile`, `writefile`, `fs.stat` and `fs.list` (section 31.3).
+The core library defines the interface `host`: a machine that runs processes and holds files. Its operations are `exec`, `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list` and `fs.stream` (section 31.3).
 
 | Session type | Provided by | The machine is |
 |---|---|---|
@@ -5295,7 +5298,7 @@ A name is looked up in the name space that its place in the source selects.
 | Name space | Holds | Used |
 |---|---|---|
 | Values | Parameters, values, results, iteration variables, aliases of `fill`, secrets, sessions, aliases of modules and extensions, and the predeclared `args`, `params`, `resources` and `result` | In expressions and in `using`. An alias or a session can also start an invocation head or a qualified name |
-| Types | Declared types, type parameters, and the built-in types `string`, `bytes`, `int`, `float`, `bool`, `duration`, `datetime`, `any`, `list`, `map`, `partial`, `secret` and `session` | Where the grammar has `Type` |
+| Types | Declared types, type parameters, and the built-in types `string`, `bytes`, `int`, `float`, `bool`, `duration`, `datetime`, `any`, `list`, `map`, `partial`, `secret`, `session` and `stream` | Where the grammar has `Type` |
 | Functions | The standard functions and the functions of extensions | Before the parenthesis of a call, and as a pipeline stage |
 | Operations | The core operations | As an invocation head |
 | Templates | Declared templates | As the first argument of `render`, and in a test |
@@ -6116,15 +6119,16 @@ All collection-transforming functions preserve their input collections.
 | `writefile` | `string` | Manage file contents |
 | `fs.stat` | `string` | Inspect filesystem state |
 | `fs.list` | `string` | Return structured directory entries |
+| `fs.stream` | `string` | Refer to a file as a stream, without reading it ([network.md](network.md), section 10.1) |
 | `facts` | None | Describe the machine: operating system, version, architecture |
 | `directory` | `string` | Make a directory exist |
 | `package` | `list[string]` | Install or remove packages |
 | `service` | `string` | Start or stop a service, and enable it |
 | `password` | `string` | Obtain protected interactive input |
 
-SSH, HTTP, inventory, databases and cloud integrations are supplied through extensions. [network.md](network.md) defines the extension `godexer/http`, whose contracts are in [contracts/http.yaml](contracts/http.yaml), and proposes the type `stream`, which is not implemented yet.
+SSH, HTTP, inventory, databases and cloud integrations are supplied through extensions. [network.md](network.md) defines the extension `godexer/http`, whose contracts are in [contracts/http.yaml](contracts/http.yaml), and the type `stream`.
 
-`exec`, `sh`, `readfile`, `writefile`, `fs.stat` and `fs.list` are the operations of the interface `host` (section 25.8). `facts`, `directory`, `package` and `service` are commands whose receiver is `host`. Without a session they act on the machine that runs the engine; with a session they act on its machine.
+`exec`, `sh`, `readfile`, `writefile`, `fs.stat`, `fs.list` and `fs.stream` are the operations of the interface `host` (section 25.8). `facts`, `directory`, `package` and `service` are commands whose receiver is `host`. Without a session they act on the machine that runs the engine; with a session they act on its machine.
 
 ```gdx
 session target: host
