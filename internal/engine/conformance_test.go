@@ -17,13 +17,12 @@ import (
 	"github.com/go-extras/godexer/internal/host"
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
-	"github.com/go-extras/godexer/syntax"
 )
 
-func TestConformance(t *testing.T) {
+func TestConformance_Run(t *testing.T) {
 	name := func(c conformance.RunCase) string { return c.Name }
 	conformance.Run(t, "../../spec", "run", name, func(t *testing.T, c conformance.RunCase) {
-		p := load(t, c.Source)
+		p := load(t, c.Program)
 		env, err := eval.Bind(p, record(t, c.Args))
 		if err != nil {
 			t.Fatal(err)
@@ -42,6 +41,13 @@ func TestConformance(t *testing.T) {
 				t.Fatalf("got %v and the error %v, want %s", got, err, c.Error.Code)
 			}
 			c.Error.Expect(t, failure.Diagnostic)
+			var frames []string
+			for _, f := range failure.Frames {
+				frames = append(frames, f.String())
+			}
+			if !slices.Equal(frames, c.Error.Frames) {
+				t.Errorf("got the frames %v, want %v", frames, c.Error.Frames)
+			}
 			return
 		}
 		if err != nil || c.Status != "success" {
@@ -53,13 +59,9 @@ func TestConformance(t *testing.T) {
 	})
 }
 
-func load(t *testing.T, source string) *ir.Program {
+func load(t *testing.T, source conformance.Program) *ir.Program {
 	t.Helper()
-	tree, diags := syntax.Parse("main.gdx", source)
-	if len(diags) > 0 {
-		t.Fatal(diags)
-	}
-	p, diags := check.Check(tree)
+	p, diags := check.Check(conformance.Entry, source.Read)
 	if len(diags) > 0 {
 		t.Fatal(diags)
 	}
@@ -119,15 +121,22 @@ func (w *world) compare(want []*conformance.Call) {
 			w.t.Errorf("unexpected operation %s %v", got.Operation, got.Args)
 			continue
 		}
-		if got.Operation != want[i].Operation || !w.hasArgs(got, want[i].Args) {
-			w.t.Errorf("got the operation %s %v, want %s %v", got.Operation, got.Args, want[i].Operation, want[i].Args)
+		name := got.Operation
+		if got.Module != "" {
+			name = got.Module
+		}
+		if name != want[i].Operation+want[i].Module || !w.hasArgs(got, want[i].Args) {
+			w.t.Errorf("got the operation %s %v, want %s %v", name, got.Args, want[i].Operation+want[i].Module, want[i].Args)
+		}
+		if file := cmp.Or(want[i].File, conformance.Entry); got.Span.File != file {
+			w.t.Errorf("%s ran in the file %s, want %s", name, got.Span.File, file)
 		}
 		if d := want[i].Description; d != nil && *d != got.Description {
 			w.t.Errorf("got the description %q, want %q", got.Description, *d)
 		}
 	}
 	for _, c := range want[min(len(w.calls), len(want)):] {
-		w.t.Errorf("the operation %s did not run", c.Operation)
+		w.t.Errorf("the operation %s did not run", c.Operation+c.Module)
 	}
 }
 

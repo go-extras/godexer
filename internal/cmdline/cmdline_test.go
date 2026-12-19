@@ -12,7 +12,6 @@ import (
 	"github.com/go-extras/godexer/internal/check"
 	"github.com/go-extras/godexer/internal/cmdline"
 	"github.com/go-extras/godexer/internal/ir"
-	"github.com/go-extras/godexer/syntax"
 )
 
 const source = `type Server:
@@ -43,11 +42,7 @@ params:
 
 func program(t *testing.T, source string) *ir.Program {
 	t.Helper()
-	f, diags := syntax.Parse("main.gdx", source)
-	if len(diags) > 0 {
-		t.Fatal(diags)
-	}
-	p, diags := check.Check(f)
+	p, diags := check.Check("main.gdx", func(string) (string, error) { return source, nil })
 	if len(diags) > 0 {
 		t.Fatal(diags)
 	}
@@ -178,7 +173,7 @@ func TestParse_ParameterHelp(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.DeepEquals, map[string]any{"help": "a"})
 	var out strings.Builder
-	cmdline.Help(&out, p, "run", "")
+	cmdline.Help(&out, p, "run", nil)
 	c.Assert(out.String(), qt.Contains, "help  (string, required, only with --args-file)")
 }
 
@@ -194,7 +189,7 @@ func TestParse_Help(t *testing.T) {
 func TestHelp(t *testing.T) {
 	c := qt.New(t)
 	var out strings.Builder
-	cmdline.Help(&out, program(t, source), "godexer run main.gdx", source)
+	cmdline.Help(&out, program(t, source), "godexer run main.gdx", func(string) string { return source })
 	c.Assert(out.String(), qt.Equals, `Usage:
   godexer run main.gdx [options] dir
 

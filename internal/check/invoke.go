@@ -61,13 +61,10 @@ func (op *operation) check(c *checker) ir.Step {
 	if !c.unsupportedParts(x) {
 		return out
 	}
-	out.Name, out.Span = x.Name.String(), c.span(x.Name.Range)
-	cmd := contract.Commands()[out.Name]
-	if cmd == nil {
-		c.unknownOperation(x.Name)
-	} else if slices.Contains(notImplemented, out.Name) {
-		c.reportf(diag.NotSupported, x.Name.Range, "the operation %s is not supported yet", out.Name)
-	}
+	head := headOf(x)
+	out.Span = c.span(syntax.Range{Start: x.Start, End: head.End})
+	out.Name = nameOf(x)
+	cmd := c.target(x, out)
 	var known facts
 	if x.When != nil {
 		out.When = c.property(x.When, boolType)
@@ -101,11 +98,82 @@ func (op *operation) check(c *checker) ir.Step {
 	return out
 }
 
-// unknownOperation reports the first part of a name with which it is no
-// longer the beginning of the name of an operation (gdx.md, section 12.9).
-func (c *checker) unknownOperation(name *syntax.QName) {
-	if c.foreign[name.Parts[0]] {
-		return
+// headOf returns the range of the name or the path of an invocation.
+func headOf(x *syntax.Invoke) syntax.Range {
+	if x.Path != nil {
+		return x.Path.Range
+	}
+	return x.Name.Range
+}
+
+func nameOf(x *syntax.Invoke) string {
+	if x.Path != nil {
+		text, _ := x.Path.Plain()
+		return text
+	}
+	return x.Name.String()
+}
+
+// target finds what an invocation runs, and returns its contract, or nil if
+// there is none (gdx.md, section 13.10).
+func (c *checker) target(x *syntax.Invoke, op *ir.Op) *contract.Command {
+	m := c.self.at(c.project, x.Path)
+	switch {
+	case x.Path != nil:
+		if m == nil {
+			return nil // reported with the path
+		}
+	case c.foreign[x.Name.Parts[0]]:
+		return nil
+	case c.modules[x.Name.Parts[0]] != nil:
+		m = c.modules[x.Name.Parts[0]]
+		if len(x.Name.Parts) > 1 {
+			c.reportf(diag.UnknownCommand, partOf(x.Name, 1), "a module has no operations")
+			return nil
+		}
+	case x.Form == syntax.Include:
+		c.reportf(diag.UnknownCommand, x.Name.Range, "unknown module %q", op.Name)
+		return nil
+	default:
+		return c.registered(x.Name)
+	}
+	if slices.ContainsFunc(c.project.diags, func(d diag.Diagnostic) bool { return d.Span.File == m.name }) {
+		return nil // a module with an error has no contract
+	}
+	if !m.checker.program.EntryPoint {
+		c.reportf(diag.NoEntryPoint, headOf(x), "%s has only declarations, so it cannot run", m.name)
+		return nil
+	}
+	op.Module = m.checker.program
+	return moduleContract(op.Name, op.Module)
+}
+
+// moduleContract describes a scenario like an operation.
+func moduleContract(name string, p *ir.Program) *contract.Command {
+	out := &contract.Command{Name: name}
+	for _, f := range p.Args.Type.Fields {
+		out.Args = append(out.Args, &contract.CommandArg{Name: f.Name, Type: f.Type, Required: !f.Optional})
+	}
+	for _, in := range p.Inputs {
+		if in.Primary {
+			out.Primary = in.Var.Name
+		}
+	}
+	if p.Output != nil {
+		out.Output = &p.Output.Base().Type
+	}
+	return out
+}
+
+// registered returns the contract of a registered operation. If there is
+// none, the error is at the first part of the name with which it is no
+// longer the beginning of a known name (gdx.md, section 12.9).
+func (c *checker) registered(name *syntax.QName) *contract.Command {
+	if cmd := contract.Commands()[name.String()]; cmd != nil {
+		if slices.Contains(notImplemented, cmd.Name) {
+			c.reportf(diag.NotSupported, name.Range, "the operation %s is not supported yet", cmd.Name)
+		}
+		return cmd
 	}
 	known := slices.Sorted(maps.Keys(contract.Commands()))
 	at := 0
@@ -118,12 +186,9 @@ func (c *checker) unknownOperation(name *syntax.QName) {
 			at = 0 // only the beginning of a name
 		}
 	}
-	r := name.Range
-	for _, part := range name.Parts[:at] {
-		r.Start.Offset += len(part) + 1
-		r.Start.Col += len(part) + 1
-	}
-	c.reportf(diag.UnknownCommand, r, "unknown operation %q%s", name.String(), suggest(name.String(), known))
+	known = append(known, slices.Collect(maps.Keys(c.modules))...)
+	c.reportf(diag.UnknownCommand, partOf(name, at), "unknown operation %q%s", name, suggest(name.String(), known))
+	return nil
 }
 
 func (c *checker) property(x syntax.Expr, want types.Type) ir.Expr {
@@ -152,7 +217,7 @@ func (c *checker) arguments(x *syntax.Invoke, cmd *contract.Command) *ir.Record 
 	slices.SortStableFunc(fields, func(a, b *syntax.Field) int { return a.Start.Offset - b.Start.Offset })
 	c.duplicates(fields)
 	args := c.build(&construction{
-		Node: x, typ: t, forward: x.Forward, fields: fields, at: x.Name.Range, unknown: diag.UnknownArgument,
+		Node: x, typ: t, forward: x.Forward, fields: fields, at: headOf(x), unknown: diag.UnknownArgument,
 	})
 	c.finish(args)
 	c.argumentLimits(args, cmd)
@@ -228,8 +293,8 @@ func (c *checker) unsupportedParts(x *syntax.Invoke) bool {
 	report := func(n syntax.Node, what string) {
 		c.reportf(diag.NotSupported, n.Position(), "%s not supported yet", what)
 	}
-	if x.Form != syntax.Direct {
-		report(x, "modules are")
+	if x.Form == syntax.EmbedFill {
+		report(x, "slots are")
 		return false
 	}
 	for _, p := range []struct {

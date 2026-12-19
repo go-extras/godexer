@@ -6,7 +6,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/godexer/internal/check"
-	"github.com/go-extras/godexer/syntax"
 )
 
 // Every argument of an invocation is checked on its own (gdx.md, section
@@ -27,9 +26,7 @@ func TestCheck_SeveralDiagnostics(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			f, diags := syntax.Parse("main.gdx", tt.source)
-			c.Assert(diags, qt.HasLen, 0)
-			_, diags = check.Check(f)
+			_, diags := check.Check("main.gdx", func(string) (string, error) { return tt.source, nil })
 			var got []string
 			for _, d := range diags {
 				got = append(got, d.Code+" "+d.Span.Start.String())

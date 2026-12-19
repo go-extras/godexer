@@ -23,7 +23,41 @@ func parse(name, src string) (*File, []*token, diag.List) {
 	all := lx.scanFile()
 	p := newParser(name, all)
 	f := p.file()
+	f.Doc = moduleDoc(all)
 	return f, all, p.result(lx.diags)
+}
+
+// moduleDoc returns the first documentation comment, if an empty line
+// follows it (gdx.md, section 3.4).
+func moduleDoc(toks []*token) string {
+	i, line := 0, 0 // the line where the token before i ends
+	for ; i < len(toks); i++ {
+		t := toks[i]
+		if t.kind == tComment && strings.HasPrefix(t.text, "##") && t.pos.Line != line {
+			break // it does not stand after code
+		}
+		line = t.end.Line
+	}
+	if i == len(toks) {
+		return ""
+	}
+	var lines []string
+	next := toks[i].pos.Line
+	for _, t := range toks[i:] {
+		if t.kind == tIndent || t.kind == tDedent {
+			continue
+		}
+		text, isDoc := strings.CutPrefix(t.text, "##")
+		if t.pos.Line != next || t.kind != tComment || !isDoc {
+			if t.pos.Line == next && t.kind != tEOF {
+				return "" // it belongs to the declaration below it
+			}
+			break
+		}
+		lines = append(lines, strings.TrimPrefix(text, " "))
+		next++
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ParseExpr parses one expression. base is the position of src in the file
@@ -275,10 +309,11 @@ func (p *parser) qname(what string) *QName { return p.qualify(p.name(what)) }
 
 // qualify parses the rest of a name with a namespace.
 func (p *parser) qualify(first *Ident) *QName {
-	q := &QName{Parts: []string{first.Name}}
+	q := &QName{Parts: []string{first.Name}, Starts: []diag.Pos{first.Start}}
 	for p.tok.isOp(".") {
 		p.next()
-		q.Parts = append(q.Parts, p.label("a name").Name)
+		part := p.label("a name")
+		q.Parts, q.Starts = append(q.Parts, part.Name), append(q.Starts, part.Start)
 	}
 	q.Range = Range{first.Start, p.toks[p.pos-1].end}
 	return q
@@ -927,7 +962,7 @@ func (p *parser) target(s *Invoke) {
 		return
 	}
 	name := p.name("a scenario")
-	s.Name = &QName{name.Range, []string{name.Name}}
+	s.Name = &QName{name.Range, []string{name.Name}, []diag.Pos{name.Start}}
 }
 
 // tail parses the properties of an invocation.

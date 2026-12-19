@@ -341,9 +341,6 @@ cases:
   - name: missing and null
     args: {given: x}
     source: |
-      type Args:
-          none: int
-
       param given: string? = null
       param nothing: string? = null
       param other: string = "o"

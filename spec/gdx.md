@@ -35,6 +35,7 @@
 | Conformance | `README.md` says what is normative and which stages an implementation can provide |
 | Checking | Defined assignability, expected and common types, narrowing, name spaces, and the order and independence of diagnostics |
 | Operations | `operations.md` defines the primitive operations, the result record, the failure codes and the end of a run |
+| Modules | Defined the files of a project, import cycles, what a module exports, and the result of a module invocation |
 
 ## Changes in Draft 2
 
@@ -351,6 +352,17 @@ param keep: int = 5
 ```
 
 Documentation comments are available to CLI tools, documentation generators and editors.
+
+A documentation comment belongs to the declaration on the line directly below it. Several `##` lines in a row form one comment.
+
+The first documentation comment of a file documents the module if an empty line follows it. A tool shows it as the description of the scenario.
+
+```gdx
+## Removes old releases from a directory.
+
+## The directory that holds the releases.
+primary param dir: string
+```
 
 ## 3.5. Line continuation
 
@@ -681,7 +693,7 @@ For more than two parts the common type is formed from left to right: of the fir
 
 For `x ?? y`, the first type is the type of `x` without `?`.
 
-An `int` and a `float` have no common type. Integer literals are the exception, as in section 8.5. If the other parts have a common type that is `float` or `float?`, every part that is an integer literal is a `float`. The literal must itself be the element, the case value, the branch or the argument.
+An `int` and a `float` have no common type. Integer literals are the exception, as in section 8.5. If the other parts have a common type that is `float` or `float?`, every part that is an integer literal is a `float`. The literal must itself be the element, the case value, the branch or the argument. Parentheses around it do not matter.
 
 | Expression | Type |
 |---|---|
@@ -1375,7 +1387,7 @@ values:
     share: convert[float](done) / convert[float](total)
 ```
 
-The only exception is an integer literal. Where the other operand, or the expected type, is `float`, a decimal integer literal such as `2` is a `float`. The same holds for a literal with a minus sign, for a comparison such as `ratio > 0`, and wherever a common type is formed (section 4.11). An octal literal, and a literal inside parentheses or inside another expression, stays an `int`.
+The only exception is an integer literal. Where the other operand, or the expected type, is `float`, a decimal integer literal such as `2` is a `float`. The same holds for a literal with a minus sign, for a comparison such as `ratio > 0`, and wherever a common type is formed (section 4.11). Parentheses do not matter: `(2)`, `(-2)` and `-(2)` are such literals too. An octal literal, and a literal inside another expression such as `1 + 1`, stays an `int`.
 
 ```gdx
 values:
@@ -2176,6 +2188,8 @@ custom.operation:
 
 The two `when` fields and the two `policy` fields have distinct, unambiguous meanings.
 
+The same holds for a module. A module can declare a parameter with the name of a structural property, such as `description`. Inside the module it is an ordinary name. A caller supplies it through `args`, through `forward`, or on the command line. In the block of the invocation, `description:` is always the structural property.
+
 ## 12.6. Environment variables
 
 Commands declaring `env` accept a map.
@@ -2310,6 +2324,20 @@ A path that starts with `./` or `../` is relative to the directory of the file t
 The same rules hold for the paths of `include`, `embed`, static resources and external templates.
 
 A module resolver maps a path to source text. A command-line tool reads a directory, a program can hold the files inside itself, and a compiler can resolve them while it builds. The result is the same in all three: the path rules do not depend on where the files are stored.
+
+More rules for paths:
+
+- A path that does not start with `./` or `../` is the error `GDX2106`, at the path. So is a path with an empty part, and a path that leaves the root of the project.
+- The name of a file is its path from the root of the project, with `/` between its parts. Diagnostics, events and conformance cases use this name. [command-line.md](command-line.md) says what the root is for a command-line tool.
+- A file is found by its name alone. Two names that reach one file through a symbolic link are two modules.
+- A file that cannot be found or read is the error `GDX2101`, at the path.
+- A module can be imported under several aliases and by several files. It is loaded once.
+
+The files of a project are the entry file and every file that it reaches through `import`, and through `include`, `embed` and `fill ... with` when they name a path. A file that nothing reaches is not checked.
+
+These references cannot form a cycle. A file that reaches itself, directly or through other files, is the error `GDX2008`. Every reference that is part of the cycle has this error, at its path. A module therefore never invokes itself, also not through other modules.
+
+The stages apply to the project as a whole. If one of its files has an error of syntax, no file gets a diagnostic of the check.
 
 ## 13.3. Direct invocation
 
@@ -2554,6 +2582,83 @@ The invocation policy governs the complete module call.
 It does not implicitly modify the policies of individual internal operations.
 
 Automatic replay of an entire scenario is prohibited unless the module explicitly supports safe replay or reconciliation.
+
+## 13.13. What a module exports
+
+Through its alias, an importing file can use these parts of a module.
+
+| Export | Written as | Used |
+|---|---|---|
+| A declared type | `x.Server`, `x.Page[int]` | Where a type stands |
+| A generated type | `x.Args`, `x.Params`, `x.Output` | Where a type stands |
+| A template | `render(x.greeting, name)` | As the first argument of `render` |
+| A trait | `use x.retry` | After `use` |
+| The scenario | `x "/opt/releases"`, `include x` | As an invocation |
+
+Nothing else is exported: no parameter, value, result, resource, handler, session or secret, and no alias that the module declares. `a.b.Server` does not reach a module `b` that `a` imports; it is the error `GDX2005`, at `b`.
+
+Every declaration of these kinds at the top of a file is exported. There are no private declarations.
+
+A module can be imported for its declarations alone. An import runs nothing, and an alias that is never used is not an error.
+
+Inside a module, its generated types `Args` and `Params` have these names. A module cannot declare a type with the name `Args`, `Params` or `Output` (`GDX2006`).
+
+- `Args` and `Params` can be used inside their module like other types. A use that makes a type contain itself, such as `param a: Args`, is the cycle of section 4.5: `GDX2008`, at the name of the first declaration in the source that is part of the cycle.
+- `Output` cannot be used inside its own module, because its type is known only after the last step. The name there is the error `GDX2009`. Other modules write `x.Output`.
+- `Output` exists only if the module declares an output. Without one, `x.Output` is the error `GDX2005`.
+
+The alias of a module is not a value. An alias where a value is needed, as in `message retention` or in an expression that starts with `x.Args`, is the error `GDX2009`, at the alias.
+
+The fields of `Args` and `Params` have the order in which the parameters are declared. A parameter with a default is an optional field of `Args`.
+
+## 13.14. The result of a module invocation
+
+The result of a module invocation is a record with the common fields of [operations.md](operations.md), section 1.1, and no others.
+
+| Field | Value |
+|---|---|
+| `status` | `"success"` if every step of the module succeeded or was skipped, and its output could be evaluated. `"skipped"` if the guard of the invocation was false. `"failed"` otherwise |
+| `outcome` | `"completed"` after a success. After a failure: `"notStarted"` if no operation in the module has another outcome than `"notStarted"`, `"unknown"` if the operation that failed has this outcome, `"completed"` otherwise |
+| `changed` | The aggregate of section 16.3 over all operations that ran in the module, also in the modules that it invokes |
+| `attempts` | 1 if the module was entered, 0 otherwise |
+| `error` | The error of the step that failed, unchanged; null otherwise |
+| `output` | The output of the module. The field exists only if the module declares an output, or the invocation does |
+
+A module whose only step is an `exec` of a program that is not found therefore has the outcome `"notStarted"`: nothing happened on any machine. A module that fails before its first operation, or whose arguments cannot be bound, has it too.
+
+A module is entered when the guard of the invocation is true and its arguments are bound. The steps of an invocation happen in this order:
+
+1. The guard and then the description are evaluated, in the scope of the caller.
+2. The arguments are evaluated in the order of the source, then the source of `forward`, in the scope of the caller.
+3. The defaults of the parameters that are not bound are evaluated in the scope of the module: in the order of their declaration, each after the parameters that it reads.
+4. The steps of the module run. The first failure ends the module.
+5. The output of the module is evaluated, in the scope of the module.
+6. `output` or `outputs` of the invocation is evaluated, in the scope of the caller.
+
+| What fails | Result | Position of the error |
+|---|---|---|
+| The guard, the description or an argument | `failed`, `notStarted`, 0 attempts | The expression, in the file of the caller |
+| A default | `failed`, `notStarted`, 0 attempts | The expression of the default, in the file of the module |
+| A step of the module | `failed`, with the outcome of the table above | The place of that failure, in the file of the module |
+| The output of the module, or of the invocation | `failed`, `completed` | The expression, in the file where it stands |
+
+A failure inside a module is a failure of the invocation. Without a policy that says otherwise, it ends the run of the caller too. `fail` in a module fails the invocation with `GDX5001` and its text.
+
+The error of a run names the file and the position where the failure happened. It also lists the invocations that led there, from the innermost to the entry file. The position of an invocation is its first word.
+
+## 13.15. Properties of a module invocation
+
+| Property | Meaning on a module invocation |
+|---|---|
+| `when` | Evaluated first. If it is false, the invocation is skipped: nothing of the module is evaluated, also no default |
+| `description` | Describes the invocation as a whole (section 12.8). The steps inside the module have their own descriptions |
+| `as` | Binds the result of section 13.14 in the scope of the caller |
+| `output`, `outputs` | Evaluated after the module succeeded. `result` is the result of the invocation, and `result.output` is the output of the module. They replace the output of the result |
+| Arguments | Bound by the rules of sections 12.9 and 18.7 |
+
+`include x:` and the direct form `x:` are the same invocation (section 13.4). `include "./x.gdx":` invokes the module without giving it an alias.
+
+A module invocation is a frame of its own in the events of a run. It has a start and an end, and the frames of its steps lie inside it.
 
 ---
 
@@ -3103,6 +3208,8 @@ The types do not change with the presence. `exitCode` of a process stays an `int
 
 Where `x.failed` is known to be true, `x.error` is not null. No other test of a result narrows: `not x.failed`, `not x.skipped` and a comparison of `x.status` with a string tell nothing.
 
+These two tests work on the name that `as` binds, and on `result`. A value that holds a copy of a result, as `y` after `values:` with `y: x`, is an ordinary record: `y.succeeded` narrows nothing, and `y.stdout is present` works as for every optional field.
+
 A result has the field `output` only if its operation has an output (operations.md, section 1.1). Reading `output` of another result is the error `GDX2002`.
 
 ---
@@ -3401,6 +3508,16 @@ The checker applies these rules to `forward`, in an invocation and in a typed co
 - The type of a forwarded field must be assignable to the type of its receiver (`GDX2301`, at the source).
 - A forwarded field that is possibly missing leaves its receiver unbound, and the default applies. If the receiver is required, has no default and has no explicit binding, this is the error `GDX2303`, at the source.
 - An explicit value that is possibly missing follows the same rule: the default applies, and for a required receiver without a default it is `GDX2303`, at the value.
+
+The source of a `forward` has one of these types.
+
+| Source | Type |
+|---|---|
+| `args` | The type `Args` of the forwarding module. A parameter with a default is an optional field, so it is possibly missing |
+| `params` | The type `Params` of the forwarding module. Every field is present |
+| A result field such as `x.output`, or another name | Its record type. A source that is possibly missing is the error `GDX2303`, at the source |
+
+Types are compared by structure (section 4.10), also between modules. A field is forwarded to a parameter when its type is assignable to the type of the parameter, wherever the two types are declared. Two record types of different modules are the same type when each is assignable to the other: they have the same field names, the same optional fields, and field types that are the same by this rule. Their names, their modules and the order of their fields do not matter.
 
 ## 18.8. Example
 
@@ -4757,7 +4874,7 @@ Within one name space:
 - A name that is declared in an inner scope and is visible from an outer scope is the error `GDX2007`, at the inner declaration.
 - Two scopes that do not contain each other, such as two cases of a `match`, can declare the same name.
 
-The predeclared names and the built-in types belong to the scope of the module. `param args: string` and `type list:` are `GDX2006`. An iteration variable `result` is `GDX2007`.
+The predeclared names and the built-in types belong to the scope of the module. `param args: string` and `type list:` are `GDX2006`. An iteration variable `result` is `GDX2007`. The generated types `Args`, `Params` and `Output` belong to it as well (section 13.13).
 
 A type parameter belongs to the scope of its type declaration. `type Page[string]:` is `GDX2007`, and so is `type Page[Server]:` if a type `Server` is declared. `type Page[T, T]:` is `GDX2006`.
 
@@ -4942,7 +5059,9 @@ To make this true, an error never causes a second diagnostic:
 
 A function call and an operator have at most one diagnostic of their own (sections 8.5 and 8.6). An invocation of an operation or of a module checks every argument on its own, so it can have several.
 
-The diagnostics of a file are ordered by position. If two have the same position, the one with the smaller code comes first. The first diagnostic is normative (portability.md, section 17). In a project of several files, the files are ordered by their paths.
+The diagnostics of a file are ordered by position. If two have the same position, the one with the smaller code comes first. The first diagnostic is normative (portability.md, section 17). In a project of several files, the files are ordered by their names (section 13.2), as strings. The first diagnostic of the first file that has one is normative.
+
+A diagnostic stands in the file where its cause is. A module that cannot be found is reported at the path in the file that names it. An error inside a module is reported in the file of the module, and the files that use the module report nothing because of it.
 
 ---
 

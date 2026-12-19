@@ -161,7 +161,7 @@ func (c *checker) elements(owner ir.Expr, parts []ir.Expr) types.Type {
 }
 
 func (c *checker) deferf(owner ir.Expr, code string, at ir.Expr, format string, args ...any) {
-	n := &checker{file: c.file}
+	n := &checker{self: c.self}
 	n.reportAtf(code, at.Base().Span, format, args...)
 	c.deferred[owner] = n.diags[0]
 }

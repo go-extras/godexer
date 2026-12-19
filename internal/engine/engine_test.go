@@ -10,21 +10,17 @@ import (
 
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/check"
+	"github.com/go-extras/godexer/internal/conformance"
 	"github.com/go-extras/godexer/internal/contract"
 	"github.com/go-extras/godexer/internal/engine"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/host"
-	"github.com/go-extras/godexer/syntax"
 )
 
 // The checker accepts an operation only if the engine can run it.
 func TestEngine_HasEveryOperation(t *testing.T) {
 	for name := range contract.Commands() {
-		tree, diags := syntax.Parse("main.gdx", name+" \"a\"\n")
-		if len(diags) > 0 {
-			t.Fatal(diags)
-		}
-		_, diags = check.Check(tree)
+		_, diags := check.Check(conformance.Entry, conformance.Program{Source: name + " \"a\"\n"}.Read)
 		rejected := len(diags) > 0 && diags[0].Code == diag.NotSupported
 		if engine.Supports(name) == rejected {
 			t.Errorf("%s: the engine supports it: %t, the checker rejects it: %t", name, engine.Supports(name), rejected)
@@ -46,7 +42,7 @@ func TestEngine_Canceled(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			p := load(t, source)
+			p := load(t, conformance.Program{Source: source})
 			env, err := eval.Bind(p, nil)
 			c.Assert(err, qt.IsNil)
 			ctx, cancel := context.WithCancelCause(t.Context())
@@ -80,6 +76,42 @@ func TestEngine_Canceled(t *testing.T) {
 	}
 }
 
+// A module that fails at its output has ended its steps, and the deadline
+// covers the output too.
+func TestEngine_ModuleOutput(t *testing.T) {
+	tests := []struct{ name, module, code, at string }{
+		{"error", "param n: int = 0\n\noutput: 1 / n\n", diag.DivisionByZero, "3:11"},
+		{"canceled", "message \"a\"\n\noutput: 1\n", diag.Canceled, "3:1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			p := load(t, conformance.Program{Files: map[string]string{
+				conformance.Entry: "import \"./lib.gdx\" as lib\n\nlib as r\n", "lib.gdx": tt.module,
+			}})
+			env, err := eval.Bind(p, nil)
+			c.Assert(err, qt.IsNil)
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			var last map[string]any
+			e := &engine.Engine{Host: host.Local{}, Report: func(ev engine.Event) {
+				last = ev.Result
+				if ev.Kind == engine.Finished && ev.Operation == "message" {
+					cancel(errors.New("stop"))
+				}
+			}}
+			_, err = e.Run(ctx, p, env)
+			failure, ok := errors.AsType[*eval.Error](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(failure.Code, qt.Equals, tt.code)
+			c.Assert(failure.Span.Start.String(), qt.Equals, tt.at)
+			c.Assert(last["outcome"], qt.Equals, "completed")
+			_, published := last["output"]
+			c.Assert(published, qt.IsFalse)
+		})
+	}
+}
+
 // slow is a machine that ends an operation after the deadline.
 type slow struct {
 	host.Local
@@ -107,7 +139,7 @@ func TestEngine_Failures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			p := load(t, "readfile \"a\" as a:\n    output: len(result.output)\n")
+			p := load(t, conformance.Program{Source: "readfile \"a\" as a:\n    output: len(result.output)\n"})
 			env, err := eval.Bind(p, nil)
 			c.Assert(err, qt.IsNil)
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)

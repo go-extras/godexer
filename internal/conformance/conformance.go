@@ -4,6 +4,8 @@ package conformance
 
 import (
 	"bytes"
+	"cmp"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,8 +19,12 @@ import (
 type Error struct {
 	Code string `yaml:"code"`
 	At   string `yaml:"at"` // line:column
+	// File is the name of the file if it is not the entry file.
+	File string `yaml:"file"`
 	// Message is compared for the operation "fail" only.
 	Message string `yaml:"message"`
+	// Frames has the invocations that led to the failure of a run.
+	Frames []string `yaml:"frames"`
 }
 
 // SyntaxCase is a case of the syntax stage.
@@ -47,18 +53,20 @@ func Run[T any](t *testing.T, root, stage string, name func(T) string, fn func(*
 	}
 }
 
-// Sources returns the sources of all cases of a stage.
-func Sources(t testing.TB, root, stage string) []string {
+// Programs returns the scenarios of all cases of a stage.
+func Programs(t testing.TB, root, stage string) []Program {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(root, "conformance", stage, "*.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []string
+	var out []Program
 	for _, path := range files {
-		for _, c := range load[map[string]any](t, path) {
-			source, _ := c["source"].(string)
-			out = append(out, source)
+		for _, c := range load[struct {
+			Program `yaml:",inline"`
+			Rest    map[string]any `yaml:",inline"`
+		}](t, path) {
+			out = append(out, c.Program)
 		}
 	}
 	return out
@@ -81,40 +89,61 @@ func load[T any](t testing.TB, path string) []T {
 	return file.Cases
 }
 
+// Program is the scenario of a case: an entry file, and the files that it
+// uses by their names.
+type Program struct {
+	Name   string            `yaml:"name"`
+	Source string            `yaml:"source"`
+	Files  map[string]string `yaml:"files"`
+}
+
+// Entry is the name of the entry file of every case.
+const Entry = "main.gdx"
+
+// Read returns the text of a file of a case.
+func (p Program) Read(name string) (string, error) {
+	if name == Entry && p.Files == nil { // the source can be empty
+		return p.Source, nil
+	}
+	if text, ok := p.Files[name]; ok {
+		return text, nil
+	}
+	return "", fs.ErrNotExist
+}
+
 // CheckCase is a case of the check stage.
 type CheckCase struct {
-	Name   string `yaml:"name"`
-	Source string `yaml:"source"`
-	OK     bool   `yaml:"ok"`
-	Error  *Error `yaml:"error"`
+	Program `yaml:",inline"`
+	OK      bool   `yaml:"ok"`
+	Error   *Error `yaml:"error"`
 }
 
 // EvaluateCase is a case of the evaluate stage. Args and Output are in the
 // notation of spec/portability.md, section 16.
 type EvaluateCase struct {
-	Name   string         `yaml:"name"`
-	Source string         `yaml:"source"`
-	Args   map[string]any `yaml:"args"`
-	Output any            `yaml:"output"`
-	Error  *Error         `yaml:"error"`
+	Program `yaml:",inline"`
+	Args    map[string]any `yaml:"args"`
+	Output  any            `yaml:"output"`
+	Error   *Error         `yaml:"error"`
 }
 
 // RunCase is a case of the run stage.
 type RunCase struct {
-	Name   string         `yaml:"name"`
-	Source string         `yaml:"source"`
-	Args   map[string]any `yaml:"args"`
-	World  []*Answer      `yaml:"world"`
-	Status string         `yaml:"status"`
-	Output any            `yaml:"output"`
-	Error  *Error         `yaml:"error"`
-	Calls  []*Call        `yaml:"calls"`
+	Program `yaml:",inline"`
+	Args    map[string]any `yaml:"args"`
+	World   []*Answer      `yaml:"world"`
+	Status  string         `yaml:"status"`
+	Output  any            `yaml:"output"`
+	Error   *Error         `yaml:"error"`
+	Calls   []*Call        `yaml:"calls"`
 }
 
 // Call is an operation that a run performs.
 type Call struct {
 	Machine     string         `yaml:"machine"`
 	Operation   string         `yaml:"operation"`
+	Module      string         `yaml:"module"` // instead of an operation
+	File        string         `yaml:"file"`   // of the step, if it is not the entry file
 	Args        map[string]any `yaml:"args"`
 	Description *string        `yaml:"description"`
 }
@@ -129,8 +158,8 @@ type Answer struct {
 // Expect compares the first diagnostic with the one that a case requires.
 func (e *Error) Expect(t *testing.T, d diag.Diagnostic) {
 	t.Helper()
-	if d.Code != e.Code || d.Span.Start.String() != e.At {
-		t.Errorf("got %s %s, want %s at %s", d.Code, d, e.Code, e.At)
+	if d.Code != e.Code || d.Span.Start.String() != e.At || d.Span.File != cmp.Or(e.File, Entry) {
+		t.Errorf("got %s %s, want %s at %s:%s", d.Code, d, e.Code, cmp.Or(e.File, Entry), e.At)
 	}
 	if e.Message != "" && d.Message != e.Message {
 		t.Errorf("got the message %q, want %q", d.Message, e.Message)

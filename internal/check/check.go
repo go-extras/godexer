@@ -7,13 +7,20 @@ import (
 	"fmt"
 
 	"github.com/go-extras/godexer/diag"
+	"github.com/go-extras/godexer/internal/contract"
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/types"
 	"github.com/go-extras/godexer/syntax"
 )
 
 type checker struct {
-	file  string
+	project *project
+	self    *file
+	// program is the plan of the file. Its parameters are nil until they
+	// are declared.
+	program *ir.Program
+	// param is the parameter whose type is being resolved.
+	param *syntax.Ident
 	diags diag.List
 	types map[string]*typeDecl
 	scope *scope
@@ -25,22 +32,33 @@ type checker struct {
 	defaults []func()
 	// constant is set while such a default is checked.
 	constant bool
-	// foreign has the names of declarations that are not supported yet.
+	// modules has the imported files by their aliases.
+	modules map[string]*file
+	// foreign has the names of declarations that cannot be used, because
+	// they are not supported yet or because their file is missing.
 	foreign map[string]bool
 	// deferred holds the errors of parts that have no common type.
 	deferred map[ir.Expr]diag.Diagnostic
 }
 
-// Check checks a scenario. The program is valid if the list has no errors.
-func Check(f *syntax.File) (*ir.Program, diag.List) {
-	c := &checker{
-		file: f.Name, types: make(map[string]*typeDecl), scope: newScope(nil),
+func newChecker(p *project, f *file) *checker {
+	return &checker{
+		project: p, self: f, program: &ir.Program{Name: f.name, Doc: f.tree.Doc}, types: make(map[string]*typeDecl), scope: newScope(nil), modules: make(map[string]*file),
 		foreign: make(map[string]bool), deferred: make(map[ir.Expr]diag.Diagnostic),
 	}
-	p := &ir.Program{Name: f.Name}
+}
+
+// file checks a file.
+func (c *checker) file(f *syntax.File) {
+	p := c.program
+	p.EntryPoint = len(f.Steps) > 0 || f.Output != nil
 	c.unsupported(f)
-	c.declareTypes(f)
+	c.declareImports(f)
+	declared := c.declareTypes(f)
 	inputs := c.declareParams(f, p)
+	for _, d := range declared {
+		c.resolveDecl(d)
+	}
 	steps := c.declareSteps(f.Steps)
 	for _, fn := range c.defaults {
 		fn()
@@ -54,12 +72,28 @@ func Check(f *syntax.File) (*ir.Program, diag.List) {
 	if f.Output != nil {
 		p.Output = c.output(f.Output)
 	}
-	c.diags.Sort()
-	return p, c.diags
+}
+
+// declareImports declares the aliases of the imported files.
+func (c *checker) declareImports(f *syntax.File) {
+	for _, d := range f.Imports {
+		name := d.Name.Name
+		if _, ok := contract.Commands()[name]; ok {
+			c.reportf(diag.DuplicateDeclaration, d.Name.Range, "%q is the name of an operation", name)
+			continue
+		}
+		b := &binding{name: d.Name, alias: true}
+		if !c.declare(b) {
+			continue
+		}
+		if c.modules[name] = c.self.at(c.project, d.Path); c.modules[name] == nil {
+			c.foreign[name] = true
+		}
+	}
 }
 
 func (c *checker) span(r syntax.Range) diag.Span {
-	return diag.Span{File: c.file, Start: r.Start, End: r.End}
+	return diag.Span{File: c.self.name, Start: r.Start, End: r.End}
 }
 
 func (c *checker) reportf(code string, r syntax.Range, format string, args ...any) {
@@ -83,10 +117,6 @@ func suggest(name string, known []string) string {
 func (c *checker) unsupported(f *syntax.File) {
 	report := func(n syntax.Node, what string) {
 		c.reportf(diag.NotSupported, n.Position(), "%s not supported yet", what)
-	}
-	for _, d := range f.Imports {
-		report(d, "imports are")
-		c.foreign[d.Name.Name] = true
 	}
 	for _, d := range f.Extensions {
 		report(d, "extensions are")
@@ -150,11 +180,11 @@ func (c *checker) declareParams(f *syntax.File, p *ir.Program) []*binding {
 	for _, d := range f.Decls {
 		switch d := d.(type) {
 		case *syntax.Param:
-			ps.param(d)
+			ps.declareParam(d)
 		case *syntax.Params:
 			for _, e := range d.Entries {
 				if d, ok := e.(*syntax.Param); ok {
-					ps.param(d)
+					ps.declareParam(d)
 				} else if d, ok := e.(*syntax.Embed); ok {
 					ps.embed(d)
 				}
@@ -176,7 +206,7 @@ func (c *checker) declareParams(f *syntax.File, p *ir.Program) []*binding {
 }
 
 // add declares a parameter. def checks its default, if it has one.
-func (ps *paramsOf) add(name *syntax.Ident, in *ir.Param, def func(types.Type) ir.Expr) {
+func (ps *paramsOf) add(name *syntax.Ident, in *ir.Param, def func(types.Type) ir.Expr) *binding {
 	in.Var.Span = ps.span(name.Range)
 	in.Var.Name = name.Name
 	b := &binding{name: name, v: in.Var, optional: def != nil}
@@ -189,12 +219,15 @@ func (ps *paramsOf) add(name *syntax.Ident, in *ir.Param, def func(types.Type) i
 		}
 		ps.program.Inputs = append(ps.program.Inputs, in)
 	}
-	if ps.declare(b) {
-		ps.bindings = append(ps.bindings, b)
+	if !ps.declare(b) {
+		return nil
 	}
+	ps.bindings = append(ps.bindings, b)
+	return b
 }
 
-func (ps *paramsOf) param(d *syntax.Param) {
+func (ps *paramsOf) declareParam(d *syntax.Param) {
+	ps.param = d.Name
 	in := &ir.Param{Var: &ir.Var{Type: ps.typeOf(d.Type)}, Doc: d.Doc, Primary: d.Primary}
 	if d.Default == nil {
 		ps.add(d.Name, in, nil)
@@ -211,7 +244,13 @@ func (ps *paramsOf) param(d *syntax.Param) {
 
 // embed declares a parameter for every field of a record type.
 func (ps *paramsOf) embed(d *syntax.Embed) {
-	for _, f := range ps.embedded(d) {
+	ps.param = &syntax.Ident{Range: d.Type.Range}
+	fields := ps.embedded(d)
+	if m := ps.modules[d.Type.Name.Parts[0]]; m != nil && len(d.Type.Name.Parts) == 2 && d.Type.Name.Parts[1] == "Params" {
+		ps.embedParams(d, fields, m.checker.program)
+		return
+	}
+	for _, f := range fields {
 		name := &syntax.Ident{Range: d.Type.Range, Name: f.Name}
 		in := &ir.Param{Var: &ir.Var{Type: f.Type}}
 		switch {
@@ -227,6 +266,54 @@ func (ps *paramsOf) embed(d *syntax.Embed) {
 			ps.add(name, in, nil)
 		}
 	}
+}
+
+// embedParams declares the parameters of a module again. A default of the
+// module reads the parameters of the module, so the new parameters set them
+// too.
+func (ps *paramsOf) embedParams(d *syntax.Embed, fields []types.Field, m *ir.Program) {
+	inputs, bindings := make(map[string]*ir.Param), make(map[*ir.Var]*binding)
+	for _, in := range m.Inputs {
+		inputs[in.Var.Name] = in
+	}
+	ps.program.AlsoArgs = append(append(ps.program.AlsoArgs, m.Args), m.AlsoArgs...)
+	for _, f := range fields {
+		from := inputs[f.Name]
+		if from == nil {
+			continue // it is part of a cycle
+		}
+		in := &ir.Param{
+			Var: &ir.Var{Type: f.Type}, Doc: from.Doc, Also: append([]*ir.Var{from.Var}, from.Also...),
+		}
+		var def func(types.Type) ir.Expr
+		if from.Default != nil {
+			def = func(types.Type) ir.Expr {
+				for _, v := range variables(from.Default) {
+					if b := bindings[v]; b != nil {
+						ps.resolve(b)
+					}
+				}
+				return from.Default
+			}
+		}
+		if b := ps.add(&syntax.Ident{Range: d.Type.Range, Name: f.Name}, in, def); b != nil {
+			for _, v := range in.Also { // also those of the modules that this one embeds
+				bindings[v] = b
+			}
+		}
+	}
+}
+
+// variables returns the variables that an expression reads.
+func variables(x ir.Expr) []*ir.Var {
+	var out []*ir.Var
+	if r, ok := x.(*ir.Ref); ok {
+		out = append(out, r.Var)
+	}
+	for _, part := range ir.Children(x) {
+		out = append(out, variables(part)...)
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------

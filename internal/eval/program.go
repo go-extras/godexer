@@ -12,18 +12,37 @@ func Bind(p *ir.Program, args map[string]any) (*Env, error) {
 	if err != nil {
 		return nil, err
 	}
-	env := NewEnv(nil)
 	given, _ := supplied.(map[string]any)
+	return Params(p, given)
+}
+
+// Params computes the defaults of the parameters that are not given. The
+// given arguments have the types of the parameters.
+func Params(p *ir.Program, given map[string]any) (*Env, error) {
+	env := NewEnv(nil)
 	env.Set(p.Args, given)
+	for _, v := range p.AlsoArgs {
+		part := make(map[string]any)
+		for _, f := range v.Type.Fields {
+			if x, ok := given[f.Name]; ok {
+				part[f.Name] = x
+			}
+		}
+		env.Set(v, part)
+	}
 	params := make(map[string]any, len(p.Inputs))
 	for _, in := range p.Inputs {
 		v, ok := given[in.Var.Name]
 		if !ok {
+			var err error
 			if v, err = Eval(in.Default, env); err != nil {
 				return nil, err
 			}
 		}
 		env.Set(in.Var, v)
+		for _, also := range in.Also {
+			env.Set(also, v)
+		}
 		params[in.Var.Name] = v
 	}
 	env.Set(p.Params, params)

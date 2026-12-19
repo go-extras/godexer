@@ -153,15 +153,19 @@ GDX2008:
   title: >-
     Declarations depend on each other in a cycle: values, defaults of
     parameters, record types, traits, templates, handlers or modules
-  at: the name of the first declaration in the source that is part of the cycle
+  at: >-
+    the name of the first declaration in the source that is part of the
+    cycle; for a cycle of files, the path of every reference that is part of
+    it
 
 GDX2009:
   name: NotVisible
   title: >-
     A name is declared but cannot be used here: it is bound later, in another
     scope or in the same concurrent batch, it is "result" outside a
-    post-execution expression, or it is a value, a result, a secret or a
-    session in the default of a parameter
+    post-execution expression, it is a value, a result, a secret or a
+    session in the default of a parameter, it is the alias of a module where
+    a value is needed, or it is the type "Output" inside its own module
   at: the name
 
 # ---------------------------------------------------------------------------
@@ -196,7 +200,9 @@ GDX2105:
 
 GDX2106:
   name: InvalidPath
-  title: A path is malformed or leaves the root of the project
+  title: >-
+    A path does not start with "./" or "../", has an empty part, or leaves
+    the root of the project
   at: the path
 
 # ---------------------------------------------------------------------------

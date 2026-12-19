@@ -10,7 +10,7 @@ import (
 func TestConformance(t *testing.T) {
 	name := func(c conformance.SyntaxCase) string { return c.Name }
 	conformance.Run(t, "../spec", "syntax", name, func(t *testing.T, c conformance.SyntaxCase) {
-		tree, diags := syntax.Parse("spec", c.Source)
+		tree, diags := syntax.Parse("main.gdx", c.Source)
 		if c.Error != nil {
 			if len(diags) == 0 {
 				t.Fatalf("accepted, want %s at %s", c.Error.Code, c.Error.At)
@@ -25,7 +25,7 @@ func TestConformance(t *testing.T) {
 		if c.Formatted == nil {
 			return
 		}
-		if got, _ := syntax.Format("spec", c.Source); got != *c.Formatted {
+		if got, _ := syntax.Format("main.gdx", c.Source); got != *c.Formatted {
 			t.Errorf("got\n%s\nwant\n%s", got, *c.Formatted)
 		}
 	})

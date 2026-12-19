@@ -19,6 +19,7 @@ type Node interface{ Position() Range }
 // File is a module: definitions, an executable scenario, or both.
 type File struct {
 	Name       string
+	Doc        string // the description of the module
 	Imports    []*Import
 	Extensions []*Extension
 	Decls      []Decl
@@ -36,7 +37,8 @@ type (
 	// QName is a name with a namespace: "http.get".
 	QName struct {
 		Range
-		Parts []string
+		Parts  []string
+		Starts []diag.Pos // of the parts
 	}
 
 	// Import is import "path" as name.

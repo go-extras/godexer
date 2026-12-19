@@ -1,38 +1,23 @@
-package eval_test
+package engine_test
 
 import (
 	"encoding/json"
 	"errors"
 	"testing"
 
-	"github.com/go-extras/godexer/internal/check"
 	"github.com/go-extras/godexer/internal/conformance"
+	"github.com/go-extras/godexer/internal/engine"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
 	"github.com/go-extras/godexer/internal/types"
-	"github.com/go-extras/godexer/syntax"
 )
 
-func TestConformance(t *testing.T) {
+func TestConformance_Evaluate(t *testing.T) {
 	name := func(c conformance.EvaluateCase) string { return c.Name }
 	conformance.Run(t, "../../spec", "evaluate", name, func(t *testing.T, c conformance.EvaluateCase) {
-		tree, diags := syntax.Parse("main.gdx", c.Source)
-		if len(diags) > 0 {
-			t.Fatal(diags)
-		}
-		p, diags := check.Check(tree)
-		if len(diags) > 0 {
-			t.Fatal(diags)
-		}
-		args := make(map[string]any)
-		for k, v := range c.Args {
-			var err error
-			if args[k], err = rt.FromNotation(v); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got, err := evaluate(p, args)
+		p := load(t, c.Program)
+		got, err := evaluate(t, p, record(t, c.Args))
 		if c.Error != nil {
 			e, ok := errors.AsType[*eval.Error](err)
 			if !ok {
@@ -53,20 +38,13 @@ func TestConformance(t *testing.T) {
 }
 
 // evaluate computes the output of a scenario that has no operations.
-func evaluate(p *ir.Program, args map[string]any) (any, error) {
+func evaluate(t *testing.T, p *ir.Program, args map[string]any) (any, error) {
+	t.Helper()
 	env, err := eval.Bind(p, args)
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range p.Steps {
-		if err := eval.Let(s.(*ir.Let), env); err != nil {
-			return nil, err
-		}
-	}
-	if p.Output == nil {
-		return rt.Missing, nil
-	}
-	return eval.Eval(p.Output, env)
+	return (&engine.Engine{}).Run(t.Context(), p, env)
 }
 
 func compare(t *testing.T, got, want any) {

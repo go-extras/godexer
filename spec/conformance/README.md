@@ -43,8 +43,9 @@ its own choice.
 |---|---|
 | `name` | Unique within the file |
 | `source` | Text of a `.gdx` file. It has no syntax errors |
+| `files` | Instead of `source`: the texts of several files by their names. The entry is `main.gdx` |
 | `ok` | `true` if the source must be accepted |
-| `error` | As above. Its position depends on no order of work: see [gdx.md](../gdx.md), section 29.7 |
+| `error` | As above, and `file` if the error is not in `main.gdx`. Its position depends on no order of work: see [gdx.md](../gdx.md), section 29.7 |
 
 ## Cases of the `evaluate` stage
 
