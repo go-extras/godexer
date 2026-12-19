@@ -79,10 +79,8 @@ func (a *adapter) hook(ctx context.Context, s *engine.Stop) {
 func (a *adapter) decide(s *engine.Stop) (reason string, hit []int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	select {
-	case <-a.ending:
+	if a.ended() {
 		return "", nil
-	default:
 	}
 	if a.pauseNext {
 		a.pauseNext = false

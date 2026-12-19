@@ -588,3 +588,36 @@ func TestDebug_LaunchArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestDebug_EndBeforeTheRun(t *testing.T) {
+	tests := []struct {
+		name     string
+		requests []string // after the launch; "terminated" waits for the event
+	}{
+		{name: "terminate before the configuration", requests: []string{"terminate", "terminated", "configurationDone"}},
+		{name: "terminate without a configuration", requests: []string{"terminate", "terminated"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			marker := filepath.Join(dir, "ran.txt")
+			scenario := fmt.Sprintf("writefile %q:\n    content: \"x\"\n", marker)
+			c.Assert(os.WriteFile(filepath.Join(dir, "main.gdx"), []byte(scenario), 0o600), qt.IsNil)
+			cl := start(c)
+			cl.call("initialize", map[string]any{"adapterID": "godexer"})
+			cl.call("launch", map[string]any{"program": filepath.Join(dir, "main.gdx")})
+			cl.event("initialized")
+			for _, r := range tt.requests {
+				if r == "terminated" {
+					cl.event("terminated")
+					continue
+				}
+				cl.call(r, nil)
+			}
+			cl.call("disconnect", nil)
+			_, err := os.Stat(marker)
+			c.Assert(os.IsNotExist(err), qt.IsTrue, qt.Commentf("the scenario ran: %v", err))
+		})
+	}
+}

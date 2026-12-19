@@ -161,6 +161,12 @@ func (a *adapter) handle(req dap.RequestMessage) (done bool) {
 	case *dap.TerminateRequest:
 		a.end()
 		a.send(&dap.TerminateResponse{Response: response(&r.Request)})
+		a.mu.Lock()
+		started := a.runDone != nil
+		a.mu.Unlock()
+		if !started { // the run would have sent it
+			a.send(&dap.TerminatedEvent{Event: event("terminated")})
+		}
 	case *dap.DisconnectRequest:
 		a.end()
 		a.wait()
@@ -208,12 +214,12 @@ func (a *adapter) launchRun(r *dap.LaunchRequest) {
 }
 
 // start starts the run when the scenario is launched and the editor has
-// sent its configuration.
+// sent its configuration, unless the editor has ended the session.
 func (a *adapter) start() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	t := a.target
-	if t == nil || !a.configured || a.runDone != nil {
+	if t == nil || !a.configured || a.runDone != nil || a.ended() {
 		return
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
@@ -237,6 +243,16 @@ func (a *adapter) start() {
 		a.send(&dap.ExitedEvent{Event: event("exited"), Body: dap.ExitedEventBody{ExitCode: code}})
 		a.send(&dap.TerminatedEvent{Event: event("terminated")})
 	}()
+}
+
+// ended reports whether the editor has ended the session.
+func (a *adapter) ended() bool {
+	select {
+	case <-a.ending:
+		return true
+	default:
+		return false
+	}
 }
 
 // end stops the run and lets a paused step go on.
