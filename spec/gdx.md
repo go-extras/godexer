@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [dry-run.md](dry-run.md), [resume.md](resume.md), [secrets.md](secrets.md), [sessions.md](sessions.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md), [network.md](network.md) (proposed) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [dry-run.md](dry-run.md), [resume.md](resume.md), [secrets.md](secrets.md), [sessions.md](sessions.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md), [network.md](network.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -6122,7 +6122,7 @@ All collection-transforming functions preserve their input collections.
 | `service` | `string` | Start or stop a service, and enable it |
 | `password` | `string` | Obtain protected interactive input |
 
-SSH, HTTP, inventory, databases and cloud integrations are supplied through extensions. [network.md](network.md) proposes the extension for HTTP and the type `stream`; they are not implemented yet.
+SSH, HTTP, inventory, databases and cloud integrations are supplied through extensions. [network.md](network.md) defines the extension `godexer/http`, whose contracts are in [contracts/http.yaml](contracts/http.yaml), and proposes the type `stream`, which is not implemented yet.
 
 `exec`, `sh`, `readfile`, `writefile`, `fs.stat` and `fs.list` are the operations of the interface `host` (section 25.8). `facts`, `directory`, `package` and `service` are commands whose receiver is `host`. Without a session they act on the machine that runs the engine; with a session they act on its machine.
 

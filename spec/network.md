@@ -1,8 +1,8 @@
 # Network operations and byte streams in GDX
 
-**Status: proposed. Not implemented, and not normative yet.**
+**Status: sections 1 to 9 are normative, except section 9.3. Sections 9.3, 10 and 11 are proposed and not normative yet.**
 
-This document is the design that issue #126 asks for. It belongs to [gdx.md](gdx.md), Version 2, Draft 3. No engine has these operations or the type `stream`, no profile lists them, and no conformance case covers them. [contracts/http.yaml](contracts/http.yaml) holds the proposed contracts.
+This document is the design that issue #126 asks for. It belongs to [gdx.md](gdx.md), Version 2, Draft 3. The extension `godexer/http` (sections 2 to 9) is implemented, [contracts/http.yaml](contracts/http.yaml) holds its contracts, and [conformance/run/http.yaml](conformance/run/http.yaml) holds its cases. The type `stream` is not implemented yet.
 
 A part of this document becomes normative when it is implemented together with its conformance cases. Section 13 lists the steps. A step can still change a detail; it then changes this text in the same pull request.
 
@@ -108,6 +108,16 @@ A machine that lacks a program fails the operation with `GDX5103`, as for the to
 >
 > Another way, for later: the session type opens the connection itself, as SSH does with port forwarding, and a client inside the engine uses it. The machine then needs no program. The contracts allow both, because they do not say how a machine performs a request.
 
+The Go engine takes the first way on every session type, `local` included. It runs a short script with `sh` through the `exec` of the session. The script reads the configuration of `curl` from its standard input and keeps it in a new directory that only the user of the session can read, and removes the directory at its end. The body of a request follows the configuration on the same input. Only public values are arguments of the script: a path, a digest, the permissions and the certificates of `ca`.
+
+| The machine has | For |
+|---|---|
+| `sh`, `curl` 7.32.0 or later, `mktemp`, `wc`, `tr`, `cat`, `rm` | Every operation |
+| `stat`, `readlink`, `chmod`, `chown`, `mv`, `cmp` | `http.download` |
+| `awk`, and one of `sha256sum`, `shasum` and `openssl` | `sha256` of `http.download` |
+
+`http.download` writes the content into a file in a new directory next to the target. Only the user of the session can enter that directory. The file gets its owner and its permissions there, and then takes the place of the target in one step.
+
 ---
 
 # 4. Common arguments
@@ -136,6 +146,7 @@ The transfers carry the name of the extension and also speak `ftp` and `sftp`: f
 | `ca` | `string` | The certificates that the machine trusts | Certificates as PEM text. The server is trusted only if one of them signed its certificate |
 | `connectTimeout` | `duration` | `30s` | Above `0s`. The limit for reaching the server |
 
+- A header name is a token of HTTP: letters, digits and ``!#$%&'*+-.^_`|~``. A header value has no line break and no U+0000. A user name has no colon, because Basic authentication separates the user from the password with it. Another value is `GDX4005`, at the argument.
 - A scenario that accepts several statuses uses `failedWhen`, which replaces the judgment of the operation: `failedWhen: result.statusCode not in [200, 404]` (execution.md, section 3.3). It is evaluated after every try that got an answer, as it is after an `exec` that got an exit code.
 - The certificate of a server is always verified. No argument turns this off, as none does for the key of an SSH server (sessions.md, section 4.2). A server with a certificate of its own authority gets `ca`.
 - For `sftp` the key of the server must be in the file of known hosts of the user on the machine.
@@ -159,7 +170,7 @@ The method is part of the name, so the contract knows before the run whether an 
 | Argument | Type | Without it | Meaning |
 |---|---|---|---|
 | `url` | `string` | Required, primary | The URL |
-| `body` | `stream` | No body | The bytes to send (section 10). A `string` is sent as UTF-8. No header is added for it but the length; the author sets `Content-Type` |
+| `body` | `string` | No body | The bytes to send, as UTF-8. No header is added for it but the length; the author sets `Content-Type`. Step 9 of section 13 makes the type `stream` (section 10) |
 | `maxBody` | `int` | 1048576 | Not negative. The largest answer in bytes that the result can hold |
 | `redirects` | `int` | 10 | Not negative. How many redirections `http.get` follows. The other requests follow none: a redirection is their answer |
 | `readOnly` | `bool` | `false` | For the requests other than `http.get`: the author states that the request changes nothing. `changed` is then `false` |
@@ -177,10 +188,10 @@ All three are optional fields of the result (gdx.md, section 16.9). After redire
 | What happened | `status` | `outcome` | Result fields | `error` |
 |---|---|---|---|---|
 | An answer with an accepted status | `success` | `completed` | Present | null |
-| An answer with another status | `failed` | `completed` | Present | `GDX5403` |
+| An answer with another status | `failed` | `completed` | Present | `GDX5503` |
 | An answer whose body is larger than `maxBody` | `failed` | `completed` | `statusCode` and `headers` | `GDX5008` |
-| The server was not reached, or is not trusted | `failed` | `notStarted` | Missing | `GDX5401`, `GDX5402` |
-| The connection ended before the answer was complete | `failed` | `unknown` | Missing | `GDX5405` |
+| The server was not reached, or is not trusted | `failed` | `notStarted` | Missing | `GDX5501`, `GDX5502` |
+| The connection ended before the answer was complete | `failed` | `unknown` | Missing | `GDX5505` |
 
 Where `changed` is null, the engine cannot know what a server did. `changedWhen` says more.
 
@@ -229,15 +240,15 @@ It works like `writefile` (operations.md, section 4.2), with the content coming 
 1. The rules for a symbolic link, for the directory of the target and for the kind of the target are those of `writefile`.
 2. With `sha256`: if the target exists and has this digest, nothing is requested.
 3. Otherwise the content is fetched into a new file in the directory of the target.
-4. With `sha256`: if the fetched content has another digest, the operation fails with `GDX5406`.
+4. With `sha256`: if the fetched content has another digest, the operation fails with `GDX5506`.
 5. If the target exists with the same content and the same permissions, the new file is removed and `changed` is `false`. If only the permissions differ, they are set and `changed` is `true`. Otherwise the new file takes the place of the target in one step and `changed` is `true`.
 6. The permissions and the owner follow the rules of `writefile`.
 7. After a failure the target is as it was before, and no temporary file is left.
 
-- For `http` and `https` a status outside 200 to 299, after the redirections, is `GDX5403`.
+- For `http` and `https` a status outside 200 to 299, after the redirections, is `GDX5503`.
 - The operation has no result field of its own.
 - It has the capability `reconciliation`: to perform it again does no harm.
-- No failure leaves a changed target. A transfer that was interrupted (`GDX5405`) therefore has the outcome `completed` here, not `unknown`. Only a lost session (`GDX5304`) leaves the outcome unknown.
+- No failure leaves a changed target. A transfer that was interrupted (`GDX5505`) therefore has the outcome `completed` here, not `unknown`. Only a lost session (`GDX5304`) leaves the outcome unknown.
 
 ---
 
@@ -264,16 +275,16 @@ It also has `headers`, `expect`, `user`, `password`, `ca` and `connectTimeout`.
 
 ## 9.1. Failures
 
-The codes below are proposed. They enter diagnostics.yaml with the step that implements them.
+diagnostics.yaml lists these codes.
 
 | Code | Name | When | `outcome` | Category |
 |---|---|---|---|---|
-| `GDX5401` | ServerUnreachable | The name of the server cannot be resolved, the server refuses the connection, or it does not answer within `connectTimeout` | `notStarted` | `connection` |
-| `GDX5402` | ServerNotTrusted | The certificate or the key of the server is not trusted | `notStarted` | None |
-| `GDX5403` | UnacceptedStatus | The server answered with a status that is not accepted | `completed` | `execution` |
-| `GDX5404` | RequestRefused | The server refused in a way that is no HTTP status: a login that it does not accept, or a file that it does not have, for `ftp`, `ftps` and `sftp` | `completed` | `execution` |
-| `GDX5405` | TransferInterrupted | The connection ended before the answer or the data was complete | `unknown`; `completed` for `http.download` | `connection` |
-| `GDX5406` | DigestMismatch | The fetched content does not have the digest of `sha256` | `completed` | None |
+| `GDX5501` | ServerUnreachable | The name of the server cannot be resolved, the server refuses the connection, or it does not answer within `connectTimeout` | `notStarted` | `connection` |
+| `GDX5502` | ServerNotTrusted | The certificate or the key of the server is not trusted | `notStarted` | None |
+| `GDX5503` | UnacceptedStatus | The server answered with a status that is not accepted | `completed` | `execution` |
+| `GDX5504` | RequestRefused | The server refused in a way that is no HTTP status: a login that it does not accept, or a file that it does not have, for `ftp`, `ftps` and `sftp` | `completed` | `execution` |
+| `GDX5505` | TransferInterrupted | The connection ended before the answer or the data was complete | `unknown`; `completed` for `http.download` | `connection` |
+| `GDX5506` | DigestMismatch | The fetched content does not have the digest of `sha256` | `completed` | None |
 | `GDX5008` | DataTooLarge | Data is larger than the limit that the operation has for holding it in memory: `maxBody`, or `limit` of `read` | `completed` | None |
 
 The position of each of them is the operation. A failure of the file on the machine has its code of operations.md, section 7. A failure of the session has its code of sessions.md, section 6.
@@ -288,6 +299,8 @@ The policies of execution.md, section 3, work as for every operation. Nothing is
 - A cancellation ends the operation as it ends a process (operations.md, section 3.5).
 
 ## 9.3. Dry runs
+
+This section is proposed and not normative yet. Until step 10 of section 13, a dry run leaves every network operation out, as it leaves out an `exec` without `readOnly`: the step is `planned`, and its result fields are unknown.
 
 In a dry run ([dry-run.md](dry-run.md)) an operation that cannot change anything can run: `http.get`, `http.check`, and a request with `readOnly`. The others are reported as planned. The design of dry runs decides the rest.
 
@@ -474,8 +487,7 @@ Left out, with the reasons:
 Open points:
 
 - The name of the transfers. `http.download` and `http.upload` also speak `ftp` and `sftp`. A neutral home, such as an extension `net`, is the alternative. It would also give the requests and the check another name than the examples of gdx.md use.
-- The oldest version of `curl` that the operations need. The first implementation step states it.
-- Whether `local` uses a client inside the engine. For the Go engine it costs little. For the Rust runtime it adds a TLS library to every program, and `curl` adds nothing.
+- Whether `local` uses a client inside the engine. The Go engine uses `curl` on `local` too (section 3), so that one code path serves every session type. For the Rust runtime a client inside the program adds a TLS library to every program, and `curl` adds nothing.
 - A check of a port that speaks no HTTP, such as a database, or SSH after a restart. `http.check` could accept `tcp://host:port`, or the check gets a home with another name. On a machine that is reached through a session it needs a program such as `nc`, or forwarding by the session type.
 - A check of freshness for `http.download` without `sha256`, with the headers `ETag` and `If-Modified-Since`, so that an unchanged file is not fetched again.
 - Progress of a long transfer as events.
@@ -484,12 +496,12 @@ Open points:
 
 # 13. Implementation steps
 
-Each step is one pull request with its conformance cases and one issue. A run case scripts a network operation by its name, as it scripts an operation of `host`; the first step adds this to the format of README.md. The cases do not test how an operation reaches the network. That needs tests against real servers, as for the session types.
+Each step is one pull request with its conformance cases and one issue. Steps 1 to 5 are done. A run case scripts a network operation by its name, as it scripts an operation of `host`; the first step adds this to the format of README.md. The cases do not test how an operation reaches the network. That needs tests against real servers, as for the session types.
 
-1. **The requests on the machine of the engine.** `http.get`, `http.post`, `http.put`, `http.patch` and `http.delete` with a `string` as `body`: the contract, the result fields, `expect`, `headers`, `user` and `password`, `ca`, `redirects`, `maxBody`, `changed`, and the codes `GDX5401` to `GDX5405` and `GDX5008`. The format of run cases for network operations.
+1. **The requests on the machine of the engine.** `http.get`, `http.post`, `http.put`, `http.patch` and `http.delete` with a `string` as `body`: the contract, the result fields, `expect`, `headers`, `user` and `password`, `ca`, `redirects`, `maxBody`, `changed`, and the codes `GDX5501` to `GDX5505` and `GDX5008`. The format of run cases for network operations.
 2. **`http.check`.**
 3. **The network operations on `ssh` and `sudo`.** `curl` through the session, with private delivery of the URL, the headers, the body and the credentials; `GDX5103` and `GDX5002`. Tests against the SSH server of the test suite.
-4. **`http.download`.** Replacement in one step, `changed`, `permissions`, `sha256` with `GDX5406`, and the schemes `ftp`, `ftps` and `sftp` with `GDX5404`.
+4. **`http.download`.** Replacement in one step, `changed`, `permissions`, `sha256` with `GDX5506`, and the schemes `ftp`, `ftps` and `sftp` with `GDX5504`.
 5. **`http.upload`.**
 6. **The type `stream` and `bytes` as content.** The rules of section 10.3 in the checker, `bytes` and `string` in the places of section 10.2, and `writefile` of a binary resource. No file source yet.
 7. **`fs.stream` on one machine.** The operation, `writefile` and `stdin` from a stream on the same session, the marker `$stream`, and run cases.
