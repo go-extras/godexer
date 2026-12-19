@@ -4707,19 +4707,25 @@ writefile "/etc/nginx/conf.d/app.conf":
     notify: reloadNginx
 ```
 
-A handler is scheduled when its notifying operation succeeds and definitely changes managed state.
+A handler is declared at the top of a file or in a group. Its name is unique among the handlers of that scope (`GDX2006`, at the second name). Handlers have a name space of their own (section 28.8).
 
-Notifications are deduplicated within the owning scope.
+`notify` stands in an operation or a module invocation. It names one handler, or a list of them in brackets. A name is looked up among the handlers of the scope of the step and of the scopes around it in the same file. Another name is the error `GDX2001`, at the name. A module does not see the handlers of its caller, and the caller does not see those of the module.
 
-The deduplication identity includes the handler declaration and owning invocation or iteration.
+A handler is scheduled when an execution of the notifying step succeeds and its `changed` is `true`. A step with `each` notifies for every iteration that changed something. `changed: false`, an unknown `changed` and a tolerated failure schedule nothing.
+
+Notifications are deduplicated within the owning scope: a handler runs at most once for one execution of the scope that declares it. A group with `each` executes its scope once for every iteration, and a module once for every invocation.
 
 ## 27.2. Handler ordering
 
-Handlers execute in first-notification order.
+The scheduled handlers run at the end of their scope: after its last step, before its output is evaluated and before its sessions are closed. They run only if the steps of the scope succeeded. A failure or a cancellation before the end leaves them out.
 
-For concurrent work, ordering is determined by logical input order and source order.
+Handlers execute in first-notification order, one after the other. A handler that a handler notifies is scheduled like any other and runs after those that are already scheduled. In a group whose iterations run at the same time, the order of notifications is the order in which the notifying executions end.
 
-Handler dependency cycles are rejected.
+The steps of a handler see what the last step of its scope sees: the results of the steps are published, and a result that can be skipped can be missing. A result inside a handler is not visible outside it.
+
+A failure of a step of a handler is the failure of the scope, with the position of that step. The effects of the handlers count for the result of the scope.
+
+Handlers that notify each other in a cycle are the error `GDX2008`, at the name of the first handler in the source that is part of the cycle.
 
 Handlers cannot retain resources beyond their declared lifetime.
 

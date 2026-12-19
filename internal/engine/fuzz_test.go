@@ -117,7 +117,7 @@ func exercise(t *testing.T, p *ir.Program, r *rand.Rand) {
 		e.Sessions[n.Var.Name] = m
 	}
 	for _, s := range p.Steps {
-		if _, err := e.Run(ctx, &ir.Program{Needs: p.Needs, Head: p.Head, Steps: []ir.Step{s}}, env); !expected(t, err) {
+		if _, err := e.Run(ctx, &ir.Program{Needs: p.Needs, Head: p.Head, Steps: []ir.Step{s}, Handlers: p.Handlers}, env); !expected(t, err) {
 			if _, isLet := s.(*ir.Let); !isLet && context.Cause(ctx) == nil {
 				for _, v := range declared(s) {
 					sound(t, v.Name, env.Get(v), v.Type)

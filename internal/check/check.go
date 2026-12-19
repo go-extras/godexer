@@ -50,6 +50,8 @@ type checker struct {
 	inner map[string]bool
 	// deferred holds the errors of parts that have no common type.
 	deferred map[ir.Expr]diag.Diagnostic
+	// handler is the handler whose steps are checked, or nil.
+	handler *handler
 }
 
 func newChecker(p *project, f *file) *checker {
@@ -76,6 +78,8 @@ func (c *checker) file(f *syntax.File) {
 	}
 	needs := c.declareNeeds(f)
 	head := c.declareSessions(f)
+	var handlers []*handler
+	p.Handlers, handlers = c.declareHandlers(fileHandlers(f))
 	steps := c.declareSteps(f.Steps)
 	for _, fn := range c.defaults {
 		fn()
@@ -92,6 +96,7 @@ func (c *checker) file(f *syntax.File) {
 	}
 	p.Head = c.checkSteps(head, sequential)
 	p.Steps = c.checkSteps(steps, sequential)
+	c.checkHandlers(handlers)
 	if f.Output != nil {
 		p.Output = c.output(f.Output)
 	}
@@ -148,7 +153,7 @@ func (c *checker) unsupported(f *syntax.File) {
 	for _, d := range f.Decls {
 		switch d := d.(type) {
 		case *syntax.Param, *syntax.Params, *syntax.TypeDecl, *syntax.Template, *syntax.Resources, *syntax.Test,
-			*syntax.Need, *syntax.Sessions:
+			*syntax.Need, *syntax.Sessions, *syntax.Handler:
 		default:
 			report(d, "this declaration is")
 		}

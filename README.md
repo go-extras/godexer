@@ -177,9 +177,39 @@ writefile "/etc/nginx/conf.d/app.conf":
     content: render(upstream, "app", ["10.0.0.1", "10.0.0.2"])
 ```
 
+Sessions run operations on other machines over SSH, and as another user with sudo. Secrets never appear in logs or results, and a handler runs once at the end, after the steps that changed something:
+
+```gdx
+param servers: list[string]
+
+secret deployKey: ssh.identity
+
+group "Server":
+    each: server in servers
+
+    sessions:
+        remote: ssh
+            host: server
+            user: "deploy"
+            identity: deployKey
+
+        admin: sudo
+            via: remote
+
+    handler reload:
+        admin.exec ["systemctl", "reload", "nginx"]
+
+    steps:
+        admin.writefile "/etc/nginx/conf.d/app.conf":
+            content: render(upstream, "app", servers)
+            notify: reload
+```
+
+`godexer run` takes the secret from `--secret-file deployKey=./deploy.key`, from `--secret-env`, from the environment as `GDX_SECRET_deployKey`, from `godexer.yaml`, or asks for it on a terminal. [spec/sessions.md](spec/sessions.md) and [spec/secrets.md](spec/secrets.md) have the rules.
+
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
-What runs today: parameters, types, values and functions, modules, templates, static resources, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail` on the local machine. Other parts of the language are reported as not supported yet (`GDX2104`).
+What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ## CLI logging
 - `godexer run --log-level <trace|debug|info|warn|warning|error> scenario.yaml` selects the runtime log threshold.

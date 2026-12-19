@@ -356,9 +356,12 @@ func (g *group) check(c *checker) ir.Step {
 		}
 		c.within(nil, func() {
 			head := c.declareHead(x)
+			var handlers []*handler
+			out.Handlers, handlers = c.declareHandlers(x.Handlers)
 			steps := c.declareSteps(x.Steps)
 			out.Head = c.checkSteps(head, sequential)
 			out.Steps = c.checkSteps(steps, order)
+			c.checkHandlers(handlers)
 			if x.Output != nil {
 				out.Output = c.output(x.Output)
 			}
@@ -366,6 +369,7 @@ func (g *group) check(c *checker) ir.Step {
 		})
 		one = resultType("the group", typeOfOutput(out.Output), nil)
 		c.hooks(&x.Common, &out.Execution, one)
+		out.Notify = c.notify(x.Notify)
 	})
 	g.published(&out.Execution, one)
 	return out
@@ -374,7 +378,6 @@ func (g *group) check(c *checker) ir.Step {
 func (c *checker) supportedGroup(x *syntax.Group) bool {
 	return c.supported(x, []unsupportedPart{
 		{x.Defaults != nil, "defaults are"},
-		{x.Handlers != nil, "handlers are"},
 		{x.Uses != nil, "traits are"},
 	})
 }

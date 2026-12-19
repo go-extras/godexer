@@ -1,0 +1,107 @@
+# Handlers and notifications (gdx.md, section 27)
+cases:
+  - name: handler and notify
+    source: |
+      param release: string
+
+      handler reload:
+          exec ["systemctl", "reload", "app"]
+
+      writefile "/etc/app.conf":
+          content: release
+          notify: reload
+    ok: true
+  - name: handler with the name of a value
+    source: |
+      param reload: string
+
+      handler reload:
+          message reload
+
+      message "a":
+          notify: reload
+    ok: true
+  - name: unknown handler
+    source: |
+      handler reload:
+          message "reload"
+
+      message "a":
+          notify: [reload, restart]
+    error: {code: GDX2001, at: "5:22"}
+  - name: handler declared twice
+    source: |
+      handler reload:
+          message "a"
+
+      handler reload:
+          message "b"
+    error: {code: GDX2006, at: "4:9"}
+  - name: handler of a group outside the group
+    source: |
+      group "app":
+          handler reload:
+              message "reload"
+
+          steps:
+              message "a"
+
+      message "b":
+          notify: reload
+    error: {code: GDX2001, at: "9:13"}
+  - name: handler of the file in a group
+    source: |
+      handler reload:
+          message "reload"
+
+      group "app":
+          steps:
+              message "a":
+                  notify: reload
+    ok: true
+  - name: handlers that notify each other
+    source: |
+      handler a:
+          message "a":
+              notify: b
+
+      handler b:
+          message "b":
+              notify: a
+    error: {code: GDX2008, at: "1:9"}
+  - name: handler that notifies itself
+    source: |
+      handler a:
+          message "a":
+              notify: a
+    error: {code: GDX2008, at: "1:9"}
+  - name: handler sees a result that can be skipped
+    source: |
+      param on: bool
+
+      handler reload:
+          message v.stdout
+
+      exec ["version"] as v:
+          when: on
+    error: {code: GDX2303, at: "4:13"}
+  - name: result of a step in a handler is not visible outside
+    source: |
+      handler reload:
+          exec ["a"] as inner
+
+      message inner.stdout
+    error: {code: GDX2001, at: "4:9"}
+  - name: handler of a module is not visible to the caller
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        message "a":
+            notify: reload
+      lib.gdx: |
+        handler reload:
+            message "reload"
+
+        message "b"
+    error: {code: GDX2001, at: "4:13"}
