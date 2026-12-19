@@ -133,7 +133,9 @@ func (r *run) repeat(ctx context.Context, x *ir.Execution, create func() body, e
 		}
 		inner.Set(x.Each.Value, elements[i].value)
 		ev.Key, _ = elements[i].key.(string)
-		return r.once(ctx, x, create(), inner, ev, func() { started(); began() })
+		at := r.iteration(ctx, x, i, elements[i].key, env)
+		r.stopIteration(at, x, inner)
+		return r.once(at, x, create(), inner, ev, func() { started(); began() })
 	})
 	lost, err := firstFailure(jobs)
 	if err == nil && len(jobs) < len(elements) {
@@ -207,6 +209,7 @@ func (r *run) batches(ctx context.Context, steps []ir.Step, env *eval.Env, concu
 	var sum effects
 	for len(steps) > 0 {
 		if let, ok := steps[0].(*ir.Let); ok {
+			r.stop(ctx, let, env)
 			if err := eval.Let(let, env); err != nil {
 				return sum, err
 			}
@@ -220,6 +223,7 @@ func (r *run) batches(ctx context.Context, steps []ir.Step, env *eval.Env, concu
 		batch := steps[:n]
 		steps = steps[n:]
 		jobs := schedule(ctx, n, concurrency, maxFailures, func(i int, began func()) done {
+			r.stop(ctx, batch[i], env)
 			return r.step(ctx, batch[i], env, began)
 		})
 		for i, d := range jobs {

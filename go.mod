@@ -10,6 +10,7 @@ require (
 	github.com/frankban/quicktest v1.14.6
 	github.com/ghodss/yaml v1.0.0
 	github.com/go-extras/errors v0.11.0
+	github.com/google/go-dap v0.12.0
 	github.com/hashicorp/go-version v1.9.0
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/afero v1.16.1

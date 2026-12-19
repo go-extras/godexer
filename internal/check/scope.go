@@ -42,6 +42,9 @@ type binding struct {
 
 	optional bool       // a parameter with a default
 	all      []*binding // the parameters, for "params"
+	// record is set for the "params" of a debugger, which has the values
+	// but not the bindings of the parameters: params.name is a field.
+	record bool
 }
 
 // find returns the binding of a name.

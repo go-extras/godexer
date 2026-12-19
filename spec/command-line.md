@@ -204,6 +204,34 @@ A step has `operation`, `module` for a module invocation, `group: true` for a gr
 
 `godexer history directory` lists the runs, the oldest first: the id, the time, the user, the status, the number of operations that changed something, and the scenario. With an id or `--last` it shows the steps of one run. `--json` prints the records instead. The exit status is 2 if the run does not exist.
 
+## Debugging
+
+```text
+godexer debug
+```
+
+The command is a debug adapter: it speaks the Debug Adapter Protocol on standard input and output ([gdx.md](gdx.md), section 28.7). An editor starts it and sends a `launch` request with these arguments:
+
+| Argument | Value |
+|---|---|
+| `program` | The path of a `.gdx` scenario |
+| `args` | The rest of the command line of a run: the options of the parameters, the argument file and the options of the secrets |
+| `projectRoot` | The root of the project, as `--project-root` gives it |
+| `env` | Environment variables in which the secrets are looked up, before those of the tool: `GDX_SECRET_` variables and the variables that `env` sources of `godexer.yaml` and of the options name. The processes of the scenario and the commands that give secrets get the environment of the tool, as with `godexer run` |
+| `stopOnEntry` | `true` to pause before the first step |
+
+The scenario runs on the machine of the tool, as with `godexer run`, after the same checks of the scenario, the arguments and the secrets. An error in them is the error of the `launch` request. The editor can end the session while the launch prepares; a command that gives a secret is then stopped. A secret is never asked for on a terminal, because standard input belongs to the protocol. The progress of the run, its output and its error go to the debug console.
+
+- The run pauses only before a step: an operation, a module invocation, a group, a `match` step or a block of values. A step with `each` pauses before each of its iterations, in the scope of the iteration, and not at all when its collection is empty. Step over goes from one iteration to the next.
+- A breakpoint is on a line where a step starts. A breakpoint on another line is not verified and is never hit. Its condition is a boolean expression, checked and evaluated in the scope of the step. A condition that cannot be evaluated pauses the run, and the debug console says why.
+- Step over pauses before the next step of the same frame or of an outer one. Step into pauses before the next step, which can be the first step of a group, a module, a case, a handler or a hook. Step out pauses before the next step of an outer frame.
+- The stack has the logical frames of gdx.md, section 28.3: the scenario, module invocations, groups, iterations, the chosen case of a `match` step, handlers and hooks. Each frame shows the step where it is.
+- The variables of a frame are the values that are visible at its step: the parameters, `args`, `params`, computed values, step results, iteration variables, and `result` in a hook. A sensitive value is shown as `[redacted]` (gdx.md, section 24.4). In a step result with sensitive fields, these fields and `iterations` are.
+- An expression to evaluate is checked in the scope of the frame, as an expression of the scenario at that place, and evaluated without an operation, so it has no external effect. The result of a sensitive expression is `[redacted]`.
+- All steps share one thread. Steps that run at the same time pause one after the other.
+
+The `exited` event has the exit code 0 for a run that succeeded and 1 for a run that failed or was terminated. Not implemented yet: the inspection of pipelines, of parallel branches and of the state of sessions, and attaching to a run that has started.
+
 ## Go code
 
 ```text

@@ -1,10 +1,12 @@
 package cmdline
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"time"
 
 	"golang.org/x/term"
 
@@ -30,5 +32,15 @@ func Terminal(w io.Writer) func(n *ir.Need) (string, error) {
 // RunProgram runs the program of a secret source with an empty input. What
 // it writes to its standard error is not shown: it can contain the secret.
 func RunProgram(args []string) ([]byte, error) {
-	return exec.Command(args[0], args[1:]...).Output() //nolint:gosec,noctx // the manifest or the option names the program
+	return RunProgramContext(context.Background())(args)
+}
+
+// RunProgramContext returns RunProgram that kills the program at the end of
+// ctx.
+func RunProgramContext(ctx context.Context) func(args []string) ([]byte, error) {
+	return func(args []string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // the manifest or the option names the program
+		cmd.WaitDelay = time.Second                           // a child of the program can keep the output open
+		return cmd.Output()
+	}
 }

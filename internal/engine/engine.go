@@ -37,6 +37,11 @@ type Engine struct {
 	// Abort ends the cleanup of a canceled run when it is closed. It can be
 	// nil.
 	Abort <-chan struct{}
+	// Debug is called before every step, by the goroutine that runs the
+	// step, which waits until Debug returns (gdx.md, section 28.7). Steps
+	// that run at the same time can call it at the same time. It can be nil;
+	// a run without it has no frames to keep.
+	Debug func(ctx context.Context, s *Stop)
 }
 
 // EventKind says what happened.
@@ -123,6 +128,7 @@ func (e *Engine) run(ctx context.Context, p *ir.Program, env *eval.Env, dry bool
 	if err := r.bindSessions(p, env); err != nil {
 		return rt.Missing, false, err
 	}
+	ctx = r.enterFrame(ctx, &Frame{Kind: FrameScenario, Name: p.Name, Span: diag.Span{File: p.Name}, Index: -1})
 	ctx, stop := e.cleanable(ctx, nil)
 	defer stop()
 	sum, out, err := r.program(ctx, p, env)
@@ -258,6 +264,7 @@ func (r *run) sequence(ctx context.Context, steps []ir.Step, env *eval.Env) (eff
 				return sum, interrupted(ctx, spanOf(next))
 			}
 		}
+		r.stop(ctx, s, env)
 		if let, ok := s.(*ir.Let); ok {
 			if err := eval.Let(let, env); err != nil {
 				sum.lost = false
@@ -364,6 +371,7 @@ func (r *run) branch(ctx context.Context, s *ir.Choice, env *eval.Env, res *resu
 		began()
 		start := time.Now()
 		inner := eval.NewEnv(env)
+		ctx = r.enterFrame(ctx, &Frame{Kind: FrameCase, Name: "match", Span: s.Span, Index: -1, Caller: env})
 		sum, err := r.sequence(ctx, b.Steps, inner)
 		if err == nil {
 			res.output, err = sum.output(b.Output, inner)

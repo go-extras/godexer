@@ -4994,7 +4994,7 @@ A conforming debugger should support:
 
 Debugger evaluation must not introduce external effects.
 
-The Debug Adapter Protocol is the recommended editor integration interface.
+The Debug Adapter Protocol is the recommended editor integration interface. [command-line.md](command-line.md), "Debugging", defines the debug adapter of a tool.
 
 ## 28.8. Name spaces
 
