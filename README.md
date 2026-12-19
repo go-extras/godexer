@@ -308,24 +308,34 @@ VS Code starts a debug adapter that an extension declares. A minimal extension n
 
 ```json
 "contributes": {
+  "languages": [{ "id": "gdx", "extensions": [".gdx"], "aliases": ["GDX"] }],
   "breakpoints": [{ "language": "gdx" }],
-  "debuggers": [{ "type": "godexer", "label": "GDX", "program": "godexer", "args": ["debug"], "languages": ["gdx"] }]
+  "debuggers": [{ "type": "godexer", "label": "GDX", "program": "./bin/godexer", "args": ["debug"], "languages": ["gdx"] }]
 }
 ```
 
-The launch configuration in `.vscode/launch.json` names the scenario and its command line:
+The `languages` entry makes `.gdx` files the language `gdx`, so that breakpoints can be set in them. Leave it out if another extension already declares the language `gdx`. VS Code resolves `program` relative to the folder of the extension and does not search `PATH`, so copy the `godexer` binary to `bin/` in that folder, or give an absolute path.
+
+`.vscode/launch.json` names the scenario and its command line:
 
 ```json
 {
-  "type": "godexer",
-  "request": "launch",
-  "name": "Debug the scenario",
-  "program": "${file}",
-  "args": ["--name", "Ann"],
-  "env": { "GDX_SECRET_deployKey": "..." },
-  "stopOnEntry": false
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "godexer",
+      "request": "launch",
+      "name": "Debug the scenario",
+      "program": "${file}",
+      "args": ["--name", "Ann"],
+      "env": { "GDX_SECRET_deployKey": "..." },
+      "stopOnEntry": false
+    }
+  ]
 }
 ```
+
+`env` holds variables in which the secrets are looked up before those of `godexer`. The processes of the scenario get the environment of `godexer`, as with `godexer run`.
 
 ## CLI logging
 - `godexer run --log-level <trace|debug|info|warn|warning|error> scenario.yaml` selects the runtime log threshold.

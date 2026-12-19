@@ -57,8 +57,9 @@ type launchArgs struct {
 	// "godexer run".
 	Args        []string `json:"args"`
 	ProjectRoot string   `json:"projectRoot"`
-	// Env has environment variables that come before those of the
-	// process, for example GDX_SECRET_ variables.
+	// Env has environment variables in which the secrets are looked up
+	// before those of the process. The processes of the scenario do not
+	// get them.
 	Env map[string]string `json:"env"`
 }
 

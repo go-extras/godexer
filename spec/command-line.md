@@ -215,7 +215,7 @@ The command is a debug adapter: it speaks the Debug Adapter Protocol on standard
 | `program` | The path of a `.gdx` scenario |
 | `args` | The rest of the command line of a run: the options of the parameters, the argument file and the options of the secrets |
 | `projectRoot` | The root of the project, as `--project-root` gives it |
-| `env` | Environment variables that come before those of the tool, for example `GDX_SECRET_` variables |
+| `env` | Environment variables in which the secrets are looked up, before those of the tool: `GDX_SECRET_` variables and the variables that `env` sources of `godexer.yaml` and of the options name. The processes of the scenario and the commands that give secrets get the environment of the tool, as with `godexer run` |
 | `stopOnEntry` | `true` to pause before the first step |
 
 The scenario runs on the machine of the tool, as with `godexer run`, after the same checks of the scenario, the arguments and the secrets. An error in them is the error of the `launch` request. The editor can end the session while the launch prepares; a command that gives a secret is then stopped. A secret is never asked for on a terminal, because standard input belongs to the protocol. The progress of the run, its output and its error go to the debug console.
