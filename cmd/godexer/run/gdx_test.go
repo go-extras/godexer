@@ -5,6 +5,7 @@ package runcmd_test
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -506,4 +507,48 @@ func TestRunCmd_DryRunOfYAML(t *testing.T) {
 	exit, ok := errors.AsType[*shared.ExitError](cmd.Execute())
 	c.Assert(ok, qt.IsTrue)
 	c.Check(exit.Code, qt.Equals, shared.ExitArguments)
+}
+
+func TestRunCmd_GDXBackup(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	const scenario = `writefile "app.conf" as conf:
+    content: "new"
+    backup: "app.conf.bak"
+
+exec ["false"]:
+    on failure:
+        exec ["mv", "app.conf.bak", "app.conf"]:
+            when: conf.changed == true
+`
+	c.Assert(os.WriteFile("main.gdx", []byte(scenario), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("app.conf", []byte("old"), 0o600), qt.IsNil)
+	cmd := newRunCmd().Cmd()
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"main.gdx"})
+	c.Assert(cmd.Execute(), qt.ErrorMatches, `(?s).*GDX5101.*`)
+	data, err := os.ReadFile("app.conf")
+	c.Assert(err, qt.IsNil)
+	c.Check(string(data), qt.Equals, "old") // put back from the backup
+	info, err := os.Stat("app.conf")
+	c.Assert(err, qt.IsNil)
+	c.Check(info.Mode().Perm(), qt.Equals, os.FileMode(0o600))
+	_, err = os.Stat("app.conf.bak")
+	c.Check(err, qt.ErrorIs, fs.ErrNotExist)
+
+	// Without a failure the backup stays.
+	c.Assert(os.WriteFile("main.gdx", []byte("writefile \"app.conf\":\n    content: \"new\"\n    backup: \"app.conf.bak\"\n"), 0o600), qt.IsNil)
+	cmd = newRunCmd().Cmd()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"main.gdx"})
+	c.Assert(cmd.Execute(), qt.IsNil)
+	data, err = os.ReadFile("app.conf.bak")
+	c.Assert(err, qt.IsNil)
+	c.Check(string(data), qt.Equals, "old")
+	info, err = os.Stat("app.conf.bak")
+	c.Assert(err, qt.IsNil)
+	c.Check(info.Mode().Perm(), qt.Equals, os.FileMode(0o600))
 }

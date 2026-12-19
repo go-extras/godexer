@@ -30,6 +30,10 @@ func (Local) Close() error { return nil }
 
 // ReadFile implements Host.
 func (Local) ReadFile(ctx context.Context, path string) (string, error) {
+	// A named pipe or a device can block a read for any time.
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() && !info.IsDir() {
+		return "", &Error{Code: diag.WrongFileKind, Msg: path + " is not a regular file"}
+	}
 	var data []byte
 	var err error
 	done := make(chan struct{})
@@ -40,8 +44,8 @@ func (Local) ReadFile(ctx context.Context, path string) (string, error) {
 	select {
 	case <-done:
 	case <-ctx.Done():
-		// A named pipe that nobody writes to can block the system call for
-		// any time. Nothing can end it, so it is left behind.
+		// A slow file system can block the system call for any time.
+		// Nothing can end it, so it is left behind.
 		return "", context.Cause(ctx)
 	}
 	if err != nil {

@@ -179,6 +179,9 @@ interfaces:
             minimum: 0
             maximum: 4095     # 0o7777
 
+          backup:
+            type: string      # a path for a copy of the old content (operations.md, section 4.2)
+
         capabilities:
           inspection: true
           planning: true
