@@ -1,0 +1,5840 @@
+# Godexer Scenario Language (GDX)
+
+## Language specification — Version 2, Draft 2
+
+| Property | Value |
+|---|---|
+| Status | Proposed |
+| Language | Godexer Scenario Language |
+| Native source extension | `.gdx` |
+| External template extension | `.gdxt` |
+| Alternative representation | Strict YAML 2 |
+| Execution models | Interpreted and compiled |
+| Primary design goal | Human-readable, declarative, composable automation |
+| Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
+| Supersedes | Version 2, Draft 1 |
+
+> GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
+
+## Changes in Draft 2
+
+| Area | Change |
+|---|---|
+| Computed values | `values` blocks may appear between operations |
+| Expressions | Added the pipeline operator `\|>` |
+| Iteration | Added `each` directly to operations and module invocations |
+| Concurrency | Added concurrency limits to repeated operations |
+| Modules | Imported scenarios may be invoked as commands |
+| Parameters | Added explicitly declared primary parameters |
+| Invocation | Unified command and scenario argument binding |
+| Extensions | Added explicit extension declarations and extension contracts |
+| Functions | Added generic constraints |
+| Type system | Added `datetime` and extension-defined scalar types |
+| Standard library | Added collection and text processing functions |
+| Grammar | Resolved contextual keyword and statement ambiguities |
+| Debugging | Defined logical frames for command-style module invocation |
+
+---
+
+# 1. Design principles
+
+## 1.1. Declarative by default
+
+A scenario describes operations, required resources, inputs, conditions and desired outcomes.
+
+```gdx
+package "nginx":
+    version: "1.26.0"
+    state: "present"
+
+systemd.service "nginx":
+    state: "running"
+    enabled: true
+```
+
+Operations may be ordered explicitly when required by the task.
+
+```gdx
+exec ["go", "test", "./..."]
+exec ["go", "build", "./..."]
+```
+
+## 1.2. Human readability
+
+Common operations require minimal syntax.
+
+```gdx
+message "Starting deployment"
+
+sleep 5s
+
+exec ["go", "version"] as version
+
+message version.stdout
+```
+
+Indentation expresses structural relationships.
+
+## 1.3. One expression language
+
+A single expression language is used for:
+
+- Parameter defaults.
+- Computed values.
+- Command arguments.
+- Conditions.
+- Execution policies.
+- Templates.
+- Data transformations.
+- Output declarations.
+- Debugger expressions.
+
+All expression contexts share the same type system and pure function registry.
+
+## 1.4. Explicit effects
+
+Every interaction with an external system must be represented by an operation or a declared resource dependency.
+
+Expressions are pure.
+
+```gdx
+http.get endpoint as response
+
+values:
+    version: response.body |> trim
+```
+
+The following is invalid.
+
+```gdx
+values:
+    response: http.get(endpoint)
+```
+
+## 1.5. Immutable data
+
+Parameters, computed values and published operation results are immutable.
+
+There are no mutable global variables, imperative assignment statements or implicit result variables.
+
+## 1.6. Composition
+
+Reusable capabilities are expressed through:
+
+- Scenario modules.
+- Typed invocation contracts.
+- Embedded scenarios and slots.
+- Traits.
+- Templates.
+- Registered extensions.
+
+## 1.7. Predictable execution
+
+Given the same inputs and external observations, execution must have predictable observable behavior.
+
+Collection ordering, configuration precedence, failure propagation and resource ownership are defined independently of implementation details.
+
+## 1.8. Implementation independence
+
+The specification defines language semantics and observable behavior.
+
+It does not prescribe:
+
+- A particular implementation language.
+- Memory representation.
+- Threading mechanisms.
+- Networking libraries.
+- Plugin transport mechanisms.
+- A particular compilation target.
+
+## 1.9. Explicit non-goals
+
+The initial language excludes:
+
+- Mutable variables.
+- General-purpose user-defined functions.
+- Classes and implementation inheritance.
+- Runtime code evaluation.
+- Unbounded loops.
+- Dynamically generated executable scenarios.
+- Dynamic inclusion paths.
+- Commands inside expressions.
+- User-defined operators.
+- Implicit access to caller variables.
+
+---
+
+# 2. Language overview
+
+## 2.1. Application configuration
+
+```gdx
+param application: string
+param port: int = 8080
+param environment: string = "production"
+
+values:
+    root: "/opt/$application"
+
+writefile "$root/application.conf" as config:
+    permissions: 0o644
+
+    content: f|
+        application.name=$application
+        application.port=$port
+        application.environment=$environment
+
+systemd.service application:
+    state: "running"
+    enabled: true
+    reloadOn: config.changed
+```
+
+## 2.2. Remote deployment
+
+```gdx
+import "./deploy.gdx" as deploy
+
+param servers: list[string]
+param release: string
+
+secret deployKey: ssh.identity
+
+group "Deployment":
+    each: server in servers
+    concurrency: 3
+
+    sessions:
+        remote: ssh
+            host: server
+            user: "deploy"
+            identity: deployKey
+
+    steps:
+        deploy release:
+            using:
+                target: remote
+
+        http.check "https://$server/health":
+            expect: 200
+
+            policy:
+                attempts: 5
+                delay: 3s
+                recovery: "retry"
+```
+
+## 2.3. Fundamental constructs
+
+| Construct | Purpose |
+|---|---|
+| `param` | Declare an incoming parameter |
+| `primary param` | Declare the primary positional parameter |
+| `secret` | Declare a protected dependency |
+| `session` | Declare a required session |
+| `type` | Define a data structure |
+| `values` | Introduce immutable computed values |
+| `resources` | Declare static assets |
+| `sessions` | Declare managed external connections |
+| `command` | Perform an operation |
+| `as` | Bind an operation result |
+| `when` | Declare applicability |
+| `each` | Apply an operation to multiple elements |
+| `group` | Organize operations |
+| `collect` | Construct a collection |
+| `policy` | Configure operation execution |
+| `defaults` | Declare inherited configuration |
+| `import` | Import a GDX module |
+| `extension` | Declare an external extension dependency |
+| `include` | Explicitly invoke another scenario |
+| `embed` | Invoke a scenario with supplied implementations |
+| `slot` | Declare an extension point |
+| `fill` | Supply an implementation |
+| `trait` | Declare reusable configuration |
+| `use` | Apply a trait |
+| `template` | Declare a pure transformation |
+| `handler` | Declare a deferred operation |
+| `notify` | Schedule a handler following a change |
+| `output` | Publish a single value |
+| `outputs` | Publish named output values |
+
+---
+
+# 3. Source files and lexical conventions
+
+## 3.1. Encoding
+
+Source files use UTF-8.
+
+LF and CRLF line endings are accepted. Textual source literals use LF internally.
+
+Binary resources preserve their original bytes.
+
+## 3.2. Indentation
+
+Indentation defines blocks.
+
+```gdx
+group "Build":
+    steps:
+        exec ["go", "test", "./..."]
+        exec ["go", "build", "./..."]
+```
+
+Rules:
+
+- Structural indentation uses spaces.
+- Tabs in structural indentation are prohibited.
+- A nested block must be indented further than its parent.
+- A dedent must return to a previously established indentation level.
+- The canonical formatter uses four spaces per level.
+- Empty structural blocks are prohibited.
+- Blank lines and comment-only lines do not change structural indentation.
+
+## 3.3. Identifiers
+
+Identifiers are case-sensitive.
+
+```gdx
+application
+applicationName
+application_name
+server01
+_internal
+```
+
+Hyphens are prohibited in identifiers.
+
+Quoted keys allow arbitrary names in external data structures.
+
+```gdx
+headers["Content-Type"]
+```
+
+## 3.4. Comments
+
+```gdx
+# Deploy application.
+
+exec ["deploy"]    # Execute deployment
+```
+
+Documentation comments use `##`.
+
+```gdx
+## Number of releases to preserve.
+param keep: int = 5
+```
+
+Documentation comments are available to CLI tools, documentation generators and editors.
+
+## 3.5. Line continuation
+
+A newline normally terminates a declaration, property or operation.
+
+Newlines inside parentheses and square brackets are insignificant.
+
+```gdx
+exec [
+    "docker",
+    "run",
+    "--name", application,
+    "--restart", "always",
+    image,
+]
+```
+
+```gdx
+message "Deployment required":
+    when: (
+        enabled
+        and not maintenance
+        and currentVersion != release
+    )
+```
+
+A more deeply indented line beginning with `|>` continues the preceding expression.
+
+```gdx
+values:
+    files: output
+        |> trim
+        |> lines
+        |> sort
+```
+
+Pipeline continuation indentation does not introduce a lexical scope.
+
+Backslash-based continuation is unsupported.
+
+---
+
+# 4. Type system
+
+GDX is statically typed with local type inference.
+
+## 4.1. Primitive types
+
+| Type | Examples |
+|---|---|
+| `string` | `"hello"`, `'literal'` |
+| `bytes` | Binary resource data |
+| `int` | `42`, `-1`, `0o644` |
+| `float` | `3.14`, `0.5` |
+| `bool` | `true`, `false` |
+| `duration` | `500ms`, `5s`, `2m`, `1h30m` |
+| `datetime` | A timestamp with a defined instant |
+| `null` | `null` |
+| `any` | Dynamically typed external data |
+
+`int` represents signed 64-bit integers.
+
+`float` represents IEEE 754 binary64 values. Non-finite values are rejected.
+
+Arithmetic overflow, invalid conversion and division by zero produce errors.
+
+`duration` represents a signed interval with nanosecond precision.
+
+`datetime` values support comparison by instant and explicit textual parsing and formatting.
+
+## 4.2. Composite types
+
+```gdx
+list[string]
+list[int]
+map[string]
+map[list[string]]
+list[map[string]]
+string?
+list[string]?
+list[string?]
+```
+
+Map keys are strings.
+
+`T?` represents a nullable value of type `T`.
+
+| Type | Meaning |
+|---|---|
+| `list[string]` | A list of strings |
+| `list[string]?` | A nullable list of strings |
+| `list[string?]` | A list containing strings or nulls |
+| `list[string?]?` | A nullable list containing strings or nulls |
+
+## 4.3. Record types
+
+```gdx
+type Server:
+    name: string
+    host: string
+    port: int = 22
+    enabled: bool = true
+    region?: string
+    description?: string?
+```
+
+Records are closed by default.
+
+Unknown fields are rejected during construction and decoding.
+
+Record compatibility is structural. A source must satisfy the complete target schema, including presence requirements and field types.
+
+Discarding undeclared fields requires explicit projection.
+
+## 4.4. Typed construction
+
+```gdx
+values:
+    primaryServer: Server
+        name: "web01"
+        host: "10.0.0.11"
+```
+
+Applicable field defaults are evaluated during construction.
+
+## 4.5. Structural embedding
+
+```gdx
+type NetworkTarget:
+    host: string
+    port: int = 22
+
+type ApplicationServer:
+    embed NetworkTarget
+
+    application: string
+    environment: string
+```
+
+Embedded fields become direct members of the containing record.
+
+Field collisions are compilation errors.
+
+Structural embedding does not provide virtual methods or implementation inheritance.
+
+## 4.6. Generic types
+
+```gdx
+type Response[T]:
+    success: bool
+    data: T
+    requestId: string
+
+type Page[T]:
+    items: list[T]
+    total: int
+    next?: string?
+```
+
+Instantiation:
+
+```gdx
+Response[Server]
+Response[list[Server]]
+Page[Server]
+Response[Page[Server]]
+```
+
+Generic types are resolved statically.
+
+Recursive data types are excluded from the initial language version.
+
+## 4.7. Partial records
+
+`partial[T]` derives a record with every top-level field optional.
+
+Given:
+
+```gdx
+type Settings:
+    host: string
+    port: int
+    description: string?
+```
+
+`partial[Settings]` is equivalent to:
+
+```gdx
+type PartialSettings:
+    host?: string
+    port?: int
+    description?: string?
+```
+
+Partial conversion preserves nullability and removes default application.
+
+Conversion is shallow.
+
+## 4.8. Generic constraints
+
+Registered generic functions may constrain their type parameters.
+
+Standard constraints include:
+
+| Constraint | Meaning |
+|---|---|
+| `any` | Any supported data type |
+| `scalar` | A scalar data type |
+| `numeric` | An integer or floating-point value |
+| `comparable` | Supports equality comparison |
+| `ordered` | Supports ordering |
+| `record` | A structured record |
+| `serializable` | Supports the requested public serialization format |
+
+For example, `reverse[T]` accepts any list element type, while `sort[T]` requires an ordered element type.
+
+## 4.9. Resource types
+
+Resource contracts may include types such as:
+
+```gdx
+secret[string]
+secret[bytes]
+session[ssh]
+session[http]
+```
+
+These types have additional propagation, visibility and lifetime restrictions.
+
+---
+
+# 5. Presence, nullability and missing values
+
+Presence and nullability are independent concepts.
+
+## 5.1. Record field declarations
+
+```gdx
+type Example:
+    a: string
+    b: string?
+    c?: string
+    d?: string?
+```
+
+| Declaration | Missing | Null | String |
+|---|:---:|:---:|:---:|
+| `a: string` | No | No | Yes |
+| `b: string?` | No | Yes | Yes |
+| `c?: string` | Yes | No | Yes |
+| `d?: string?` | Yes | Yes | Yes |
+
+## 5.2. Missing
+
+Missing represents the absence of an attribute.
+
+It is not a general-purpose value literal.
+
+Missing may originate from:
+
+- An omitted argument.
+- An optional record field.
+- An absent map key.
+- An unavailable step output.
+- An unimplemented optional slot.
+
+Missing cannot be inserted into a list, interpolated into a string or serialized as a standalone value.
+
+## 5.3. Null
+
+`null` is an explicit value.
+
+A supplied null blocks default application.
+
+Assigning null to a non-nullable type produces an error.
+
+## 5.4. Presence predicates
+
+```gdx
+when: description is missing
+```
+
+```gdx
+when: description is present
+```
+
+```gdx
+when: description is null
+```
+
+```gdx
+when: description has value
+```
+
+| Value | `is missing` | `is present` | `is null` | `has value` |
+|---|:---:|:---:|:---:|:---:|
+| Missing | true | false | false | false |
+| `null` | false | true | true | false |
+| `""` | false | true | false | true |
+| `false` | false | true | false | true |
+| `0` | false | true | false | true |
+| `[]` | false | true | false | true |
+
+## 5.5. Defaulting
+
+```gdx
+default(value, fallback)
+```
+
+Uses the fallback when the value is missing.
+
+```gdx
+value ?? fallback
+```
+
+Uses the fallback when the value is missing or null.
+
+| Input | `default(x, "D")` | `x ?? "D"` |
+|---|---|---|
+| Missing | `"D"` | `"D"` |
+| `null` | `null` | `"D"` |
+| `""` | `""` | `""` |
+| `"value"` | `"value"` | `"value"` |
+
+Both evaluate their fallback lazily.
+
+Neither suppresses evaluation errors.
+
+## 5.6. Propagation
+
+Assigning a missing value to an optional named field omits that field.
+
+```gdx
+values:
+    patch:
+        description: user.description
+```
+
+Explicit null remains explicit null.
+
+An optional value must be handled before being used in a context requiring a present value.
+
+Unknown identifiers and undeclared record fields remain compilation errors, including inside presence tests and fallback expressions.
+
+---
+
+# 6. Parameters and invocation contracts
+
+## 6.1. Parameter declarations
+
+```gdx
+param application: string
+param release: string
+param servers: list[string]
+
+param environment: string = "production"
+param timeout: duration = 30s
+param proxy: string? = null
+```
+
+Every accepted input must be declared.
+
+A parameter without a default is required.
+
+A parameter with a default may be omitted.
+
+| Declaration | Required | Accepts null |
+|---|:---:|:---:|
+| `param x: string` | Yes | No |
+| `param x: string?` | Yes | Yes |
+| `param x: string = "abc"` | No | No |
+| `param x: string? = null` | No | Yes |
+
+Optional parameters without defaults are prohibited.
+
+```gdx
+param x?: string    # Invalid
+```
+
+Optional presence without a default remains available for record fields.
+
+## 6.2. Parameter blocks
+
+The following declarations are equivalent.
+
+```gdx
+param host: string
+param port: int = 22
+```
+
+```gdx
+params:
+    host: string
+    port: int = 22
+```
+
+The block form also permits structural embedding of imported invocation contracts.
+
+## 6.3. Computed defaults
+
+```gdx
+param application: string
+param root: string = "/opt/$application"
+param configDir: string = "$root/config"
+param configFile: string = "$configDir/app.yaml"
+```
+
+Defaults may reference other declared parameters through pure expressions.
+
+The checker builds a dependency graph.
+
+Declaration order is insignificant. Cyclic dependencies are rejected.
+
+Defaults are evaluated only for omitted arguments.
+
+## 6.4. Arguments and parameters
+
+Every invocation exposes two immutable records.
+
+| Identifier | Meaning |
+|---|---|
+| `args` | Supplied arguments before defaults |
+| `params` | Fully resolved parameter values |
+
+Given:
+
+```gdx
+param application: string
+param environment: string = "production"
+param proxy: string? = null
+```
+
+and the supplied arguments:
+
+```yaml
+application: myapp
+```
+
+`args` contains:
+
+```yaml
+application: myapp
+```
+
+`params` contains:
+
+```yaml
+application: myapp
+environment: production
+proxy: null
+```
+
+A parameter name is shorthand for its corresponding field in `params`.
+
+```gdx
+message application
+message params.application
+```
+
+These statements are equivalent.
+
+## 6.5. Generated invocation types
+
+Every scenario exposes three generated types.
+
+| Type | Description |
+|---|---|
+| `Scenario.Args` | Accepted input before default application |
+| `Scenario.Params` | Fully resolved input |
+| `Scenario.Output` | Published result payload |
+
+Given:
+
+```gdx
+primary param dir: string
+param keep: int = 5
+```
+
+The generated input contract is equivalent to:
+
+```gdx
+type Args:
+    dir: string
+    keep?: int
+```
+
+The resolved parameter contract is equivalent to:
+
+```gdx
+type Params:
+    dir: string
+    keep: int
+```
+
+The primary designation is invocation metadata. It does not change the underlying data type.
+
+Secret and session requirements belong to a separate resource contract.
+
+## 6.6. Invocation validation
+
+Before executing an invocation, the engine must:
+
+1. Resolve the invocation target.
+2. Resolve positional and named arguments.
+3. Apply explicit forwarding.
+4. Reject unknown arguments.
+5. Check required arguments.
+6. Evaluate applicable defaults.
+7. Validate resulting types.
+8. Verify required resource bindings.
+9. Create the invocation scope.
+
+All independently detectable input errors should be reported together.
+
+No operation belonging to the invocation may execute before successful input validation.
+
+---
+
+# 7. Primary parameters
+
+Primary parameters allow a scenario or command to identify its principal input.
+
+## 7.1. Declaration
+
+```gdx
+primary param dir: string
+param keep: int = 5
+```
+
+Equivalent block form:
+
+```gdx
+params:
+    primary dir: string
+    keep: int = 5
+```
+
+A scenario may declare zero or one primary parameter.
+
+The designation is explicit.
+
+Declaration order never determines which parameter is primary.
+
+## 7.2. Invocation
+
+Given:
+
+```gdx
+import "./retention.gdx" as retention
+```
+
+the following forms are equivalent.
+
+### Positional invocation
+
+```gdx
+retention "/opt/releases":
+    keep: 10
+
+    using:
+        h: remote
+```
+
+### Named invocation
+
+```gdx
+retention:
+    dir: "/opt/releases"
+    keep: 10
+
+    using:
+        h: remote
+```
+
+### Explicit scenario invocation
+
+```gdx
+include retention:
+    dir: "/opt/releases"
+    keep: 10
+
+    using:
+        h: remote
+```
+
+All three produce the same semantic invocation.
+
+## 7.3. Optional primary parameter
+
+A primary parameter may have a default.
+
+```gdx
+primary param environment: string = "production"
+```
+
+Both invocations are valid.
+
+```gdx
+deploy
+```
+
+```gdx
+deploy "staging"
+```
+
+When omitted, the normal binding rules apply.
+
+## 7.4. Nullable primary parameter
+
+```gdx
+primary param proxy: string? = null
+```
+
+```gdx
+configureProxy null
+```
+
+Explicit null is distinguishable from omission through `args.proxy`.
+
+## 7.5. Complex primary parameters
+
+A primary parameter may have any permitted data type.
+
+```gdx
+primary param servers: list[Server]
+```
+
+```gdx
+deploy inventory.output.servers
+```
+
+```gdx
+primary param configuration: ApplicationConfig
+```
+
+```gdx
+configure settings
+```
+
+Computed primary arguments are supported.
+
+```gdx
+retention (root + "/releases"):
+    keep: 10
+
+    using:
+        h: remote
+```
+
+## 7.6. Restrictions
+
+The following declarations are invalid.
+
+```gdx
+primary param dir: string
+primary param keep: int
+```
+
+```gdx
+primary session remote: ssh
+```
+
+```gdx
+primary secret token: string
+```
+
+A primary parameter must be a directly declared data parameter.
+
+Structural parameter embedding does not automatically promote primary designations into the importing scenario.
+
+A wrapper may declare its own primary parameter.
+
+```gdx
+import "./retention.gdx" as retention
+
+primary param directory: string
+param count: int = 5
+
+session target: ssh
+
+retention directory:
+    keep: count
+
+    using:
+        h: target
+```
+
+## 7.7. Duplicate bindings
+
+A primary argument and a named argument participate in the same explicit binding set.
+
+```gdx
+retention "/opt/releases":
+    dir: "/tmp/releases"
+```
+
+This is a compilation error.
+
+The same applies when the arguments contain identical values.
+
+```gdx
+retention "/opt/releases":
+    dir: "/opt/releases"
+```
+
+Explicit bindings take precedence over forwarded bindings.
+
+## 7.8. Compatibility
+
+The primary parameter is part of the public invocation contract.
+
+The following changes may break consumers:
+
+- Removing the primary designation.
+- Moving it to another parameter.
+- Changing its type incompatibly.
+- Removing its default when callers depend on omission.
+
+Adding a primary designation to an existing named parameter is backward-compatible with existing named invocations.
+
+---
+
+# 8. Values and expressions
+
+## 8.1. Computed values
+
+```gdx
+param application: string
+param release: string
+
+values:
+    root: "/opt/$application"
+    image: "registry.example.com/$application:$release"
+    config: "$root/config.yaml"
+```
+
+A `values` block introduces immutable computed values.
+
+Values within one block may reference each other independent of declaration order.
+
+Dependency cycles are prohibited.
+
+## 8.2. Values between operations
+
+A `values` block may appear at any point in an execution sequence.
+
+```gdx
+exec ["git", "rev-parse", "HEAD"] as git
+
+values:
+    revision: trim(git.stdout)
+    image: "registry.example.com/application:$revision"
+
+exec ["docker", "pull", image]
+```
+
+A value may reference:
+
+- Parameters.
+- Earlier value bindings.
+- Other values within the same block.
+- Previously available operation results.
+- Static resources.
+- Current iteration bindings.
+
+It cannot reference future operations.
+
+```gdx
+values:
+    revision: trim(git.stdout)
+
+exec ["git", "rev-parse", "HEAD"] as git
+```
+
+The preceding program is invalid.
+
+Every sequential `values` block is evaluated when execution reaches it. Its bindings are published atomically.
+
+## 8.3. Operator precedence
+
+Listed from highest to lowest.
+
+| Operators | Meaning |
+|---|---|
+| `()` `[]` `.` | Function call, indexing and field access |
+| Unary `-` | Numeric negation |
+| `*` `/` `%` | Multiplicative operations |
+| `+` `-` | Additive operations |
+| `==` `!=` `<` `<=` `>` `>=` | Comparison |
+| `in` `not in` | Membership |
+| `is` `has value` | Type and presence tests |
+| `not` | Logical negation |
+| `and` | Logical conjunction |
+| `or` | Logical disjunction |
+| `??` | Null and missing coalescing |
+| `if ... else` | Conditional expression |
+| `\|>` | Pipeline |
+
+Comparisons, membership and type or presence tests share one non-associative precedence level.
+
+```gdx
+values:
+    enabled: environment == "production"
+    replicas: 5 if enabled else 1
+    region: override ?? "eu-west-1"
+    permitted: role in ["admin", "operator"]
+```
+
+Chained comparisons are prohibited.
+
+```gdx
+port > 0 and port < 65536
+```
+
+## 8.4. Boolean semantics
+
+Conditions must evaluate to `bool`.
+
+There are no implicit truthiness conversions.
+
+```gdx
+when: len(servers) > 0
+```
+
+Logical operators, fallback expressions and conditional expressions use short-circuit evaluation.
+
+## 8.5. Arithmetic
+
+- Integer division truncates toward zero.
+- Floating-point division requires compatible numeric operands.
+- `%` accepts integers.
+- `+` concatenates strings.
+- Durations support addition and subtraction with durations.
+- Multiplication and division of a duration by an integer produce a duration.
+- Datetimes support addition and subtraction with durations.
+- Subtracting two datetimes produces a duration.
+
+Lossy numeric conversions must be explicit.
+
+## 8.6. Function calls
+
+```gdx
+len(servers)
+trim(result.stdout)
+join(servers, ", ")
+version.lt(current, required)
+```
+
+Functions may accept positional and named arguments.
+
+```gdx
+json.decode[Server](body, at: "/data")
+```
+
+Positional arguments must precede named arguments.
+
+## 8.7. Flow-sensitive type checking
+
+The checker narrows types using conditions.
+
+```gdx
+param description: string? = null
+
+message "Description: $description":
+    when: description has value
+```
+
+Inside the command arguments, `description` is known to be a non-null string.
+
+Type narrowing applies to guards, short-circuit expressions, conditional branches, collection filters and result predicates.
+
+---
+
+# 9. Pipelines
+
+## 9.1. Basic syntax
+
+A pipeline applies pure transformations from left to right.
+
+```gdx
+values:
+    old: ls.stdout
+        |> trim
+        |> lines
+        |> sort
+        |> reverse
+        |> drop(keep)
+```
+
+This expression is equivalent to:
+
+```gdx
+values:
+    old: drop(reverse(sort(lines(trim(ls.stdout)))), keep)
+```
+
+## 9.2. Argument insertion
+
+The result of the preceding expression becomes the first positional argument of the next function.
+
+| Pipeline | Equivalent expression |
+|---|---|
+| `x \|> trim` | `trim(x)` |
+| `x \|> trim()` | `trim(x)` |
+| `x \|> drop(5)` | `drop(x, 5)` |
+| `x \|> join(", ")` | `join(x, ", ")` |
+| `x \|> json.decode[Server]` | `json.decode[Server](x)` |
+| `x \|> json.decode[Server](at: "/data")` | `json.decode[Server](x, at: "/data")` |
+
+Each stage is evaluated exactly once.
+
+## 9.3. Generic functions
+
+```gdx
+values:
+    servers: response.body
+        |> json.decode[list[Server]]
+        |> sortBy("name")
+        |> take(10)
+```
+
+The type checker propagates the output type of each stage into the next stage.
+
+For the retention example:
+
+| Stage | Input | Output |
+|---|---|---|
+| `files.output` | — | `list[FileInfo]` |
+| `sortBy("name")` | `list[FileInfo]` | `list[FileInfo]` |
+| `reverse` | `list[FileInfo]` | `list[FileInfo]` |
+| `drop(keep)` | `list[FileInfo]` | `list[FileInfo]` |
+
+## 9.4. Pipeline precedence
+
+The pipeline operator has the lowest precedence and associates to the left.
+
+```gdx
+values:
+    title: primaryTitle ?? fallbackTitle |> trim
+```
+
+Equivalent to:
+
+```gdx
+values:
+    title: trim(primaryTitle ?? fallbackTitle)
+```
+
+Use parentheses when applying further operators to a pipeline result.
+
+```gdx
+when: (response.body |> trim) == "OK"
+```
+
+```gdx
+values:
+    first: (servers |> sortBy("name"))[0]
+```
+
+## 9.5. Restrictions
+
+Pipeline stages must resolve to pure functions.
+
+The following is invalid.
+
+```gdx
+values:
+    data: endpoint
+        |> http.get
+        |> json.decode[Inventory]
+```
+
+A pipeline cannot invoke commands, scenarios or session operations.
+
+Pipeline syntax introduces no new runtime execution model.
+
+---
+
+# 10. Strings, escaping and multiline literals
+
+## 10.1. String forms
+
+| Syntax | Interpolation | Escaping | Purpose |
+|---|---|---|---|
+| `"..."` | Yes | Yes | Ordinary string |
+| `'...'` | No | Doubled apostrophe | Literal string |
+| `\|` | No | No | Multiline literal |
+| `f\|` | Yes | Dollar escaping | Multiline template |
+| `>` | No | No | Folded text |
+| `f>` | Yes | Dollar escaping | Folded template |
+
+## 10.2. Quoted strings
+
+```gdx
+message "Hello, $name!"
+message "Line one\nLine two"
+message "User: \"$name\""
+```
+
+| Sequence | Meaning |
+|---|---|
+| `\\` | Backslash |
+| `\"` | Double quote |
+| `\n` | Line feed |
+| `\r` | Carriage return |
+| `\t` | Tab |
+| `\uXXXX` | Unicode escape |
+| `$$` | Literal dollar sign |
+
+Unknown escapes are compilation errors.
+
+## 10.3. Literal strings
+
+```gdx
+message 'Hello, $name'
+message 'C:\Users\admin'
+message '$(hostname)'
+message 'It''s a literal string'
+```
+
+Backslashes and dollar signs have no special meaning.
+
+## 10.4. Interpolation
+
+Three forms are supported.
+
+```gdx
+$name
+$(expression)
+$[fragments]
+```
+
+Simple interpolation consumes one identifier.
+
+```gdx
+message "Configuration: $name.conf"
+```
+
+Field access requires expression interpolation.
+
+```gdx
+message "Version: $(check.stdout)"
+message "Found $(len(servers)) servers"
+message "Region: $(region ?? 'default')"
+```
+
+| Source | Result when `name = "John"` |
+|---|---|
+| `"$name"` | `John` |
+| `"$$name"` | `$name` |
+| `"$$(name)"` | `$(name)` |
+| `"$$$name"` | `$John` |
+| `'$name'` | `$name` |
+
+Only non-null scalar values may be interpolated directly.
+
+Records, lists, maps, bytes, missing values and null require explicit handling.
+
+Interpolation occurs exactly once.
+
+## 10.5. Multiline raw literals
+
+```gdx
+writefile "/tmp/script.sh":
+    permissions: 0o755
+
+    content: |
+        #!/bin/sh
+
+        echo "Hello, $USER"
+        echo "Directory: $(pwd)"
+```
+
+The contents of a raw block are opaque to the language.
+
+Comments, keywords, interpolation markers, quotes and pipeline operators are preserved literally.
+
+## 10.6. Embedding GDX inside GDX
+
+```gdx
+writefile "generated.gdx":
+    content: |
+        param name: string = "world"
+
+        writefile "greeting.txt":
+            content: f|-
+                Hello, $name!
+                Price: $$5
+```
+
+The outer scenario does not evaluate expressions belonging to the generated scenario.
+
+Nested raw blocks may contain further GDX documents without requiring new delimiters.
+
+## 10.7. Indentation and chomping
+
+The content margin is four spaces beyond the indentation of the introducing property.
+
+The scanner removes exactly this margin from content lines.
+
+Additional indentation and trailing spaces are preserved.
+
+| Marker | Behavior |
+|---|---|
+| `\|-` | Remove all trailing line feeds |
+| `\|` | Keep one trailing line feed for a nonempty block |
+| `\|+` | Preserve all trailing line feeds |
+
+The same modifiers apply to `f|`, `>` and `f>`.
+
+An empty block evaluates to an empty string.
+
+## 10.8. Folded blocks
+
+```gdx
+message:
+    text: f>-
+        Version $release of $application has been
+        successfully deployed to $(len(servers)) servers
+        in the $environment environment.
+```
+
+Single line breaks between ordinary nonempty lines become spaces.
+
+Blank lines separate paragraphs.
+
+Additional indentation preserves line breaks.
+
+## 10.9. Exact long strings
+
+```gdx
+values:
+    endpoint: (
+        "https://$host/api/v2"
+        + "/applications/$application"
+        + "/releases/$release"
+    )
+```
+
+Adjacent string literals are never concatenated implicitly.
+
+## 10.10. Processing order
+
+1. Identify the source extent.
+2. Remove the structural content margin.
+3. Normalize source line endings.
+4. Apply folding, where requested.
+5. Apply chomping to source text.
+6. Evaluate interpolation and fragment insertion.
+
+Inserted values are never recursively evaluated.
+
+---
+
+# 11. Collections and data construction
+
+## 11.1. Lists
+
+```gdx
+values:
+    ports: [80, 443, 8080]
+
+    servers:
+        - "web01"
+        - "web02"
+        - "web03"
+```
+
+Lists preserve element order.
+
+Elements must have a compatible common type.
+
+An empty list requires an expected type.
+
+```gdx
+param servers: list[string] = []
+```
+
+## 11.2. Maps and records
+
+```gdx
+values:
+    environment:
+        LOG_LEVEL: "info"
+        APP_ENV: "production"
+        "custom-key": "value"
+```
+
+A mapping literal is interpreted according to its expected type.
+
+Without an expected type, a mapping with statically named fields produces an anonymous record.
+
+Maps have a homogeneous value type.
+
+## 11.3. Lists of records
+
+```gdx
+values:
+    servers:
+        - name: "web01"
+          address: "10.0.0.11"
+
+        - name: "web02"
+          address: "10.0.0.12"
+```
+
+## 11.4. Indexing
+
+```gdx
+servers[0]
+labels["region"]
+```
+
+An absent map key produces missing.
+
+An invalid list index produces an error.
+
+The `at` function provides optional access.
+
+```gdx
+values:
+    first: at(servers, 0) ?? "localhost"
+```
+
+## 11.5. Declarative collection construction
+
+```gdx
+values:
+    endpoints: collect
+        each: server in servers
+        item: "https://$server:8080"
+```
+
+Filtering:
+
+```gdx
+values:
+    activeServers: collect
+        each: server in servers
+        when: server.enabled
+        item: server.host
+```
+
+Record projection:
+
+```gdx
+values:
+    targets: collect
+        each: server in servers
+        when: server.enabled
+
+        item:
+            name: server.name
+            address: "$(server.host):$(server.port)"
+```
+
+## 11.6. Map construction
+
+```gdx
+values:
+    addresses: collect
+        each: server in servers
+        key: server.name
+        item: server.host
+```
+
+When `key` is present, the result is a map.
+
+Computed keys must be strings. Duplicate keys produce errors.
+
+## 11.7. Evaluation order
+
+Every collection projection:
+
+1. Evaluates its source once.
+2. Binds an element and optional index or key.
+3. Evaluates its guard.
+4. Computes the projected value for applicable elements.
+5. Publishes the resulting collection.
+
+Lists are traversed in input order.
+
+Maps are traversed in ascending Unicode code-point order of their keys.
+
+`collect` requires exactly one `each` and one `item`.
+
+---
+
+# 12. Commands
+
+## 12.1. General form
+
+```gdx
+command argument as name:
+    property: value
+```
+
+The primary argument, result binding and property block are optional syntactic components.
+
+The operation contract determines which inputs are required.
+
+## 12.2. Anonymous commands
+
+```gdx
+message "Hello"
+
+sleep 5s
+
+exec ["go", "version"]
+```
+
+## 12.3. Named commands
+
+```gdx
+exec ["go", "version"] as version
+
+message version.stdout
+```
+
+A named operation publishes an immutable structured result.
+
+## 12.4. Named and primary arguments
+
+```gdx
+exec ["go", "build", "./..."] as build:
+    workdir: "/opt/application"
+
+    env:
+        GOOS: "linux"
+        CGO_ENABLED: "0"
+
+    policy:
+        timeout: 2m
+```
+
+Equivalent expanded form:
+
+```gdx
+exec as build:
+    args:
+        cmd: ["go", "build", "./..."]
+        workdir: "/opt/application"
+
+        env:
+            GOOS: "linux"
+            CGO_ENABLED: "0"
+
+    policy:
+        timeout: 2m
+```
+
+## 12.5. Structural properties
+
+The following properties belong to the execution language.
+
+```text
+each
+when
+concurrency
+maxFailures
+policy
+notify
+using
+args
+output
+outputs
+always
+```
+
+The following clauses also have structural meaning:
+
+```text
+use
+forward
+fill
+on failure
+```
+
+An extension may declare an argument whose name conflicts with a structural property.
+
+Such arguments must be supplied through `args`.
+
+```gdx
+custom.operation:
+    args:
+        when: "scheduled"
+        policy: "external"
+
+    when: enabled
+
+    policy:
+        timeout: 30s
+```
+
+The two `when` fields and the two `policy` fields have distinct, unambiguous meanings.
+
+## 12.6. Environment variables
+
+Commands declaring `env` accept a map.
+
+```gdx
+exec ["deploy", release]:
+    env:
+        APP_ENV: environment
+        LOG_LEVEL: "info"
+```
+
+The supplied environment extends the command's inherited environment by default.
+
+Environment replacement requires an explicit command option.
+
+## 12.7. Read-only operations
+
+A command may expose a read-only declaration.
+
+```gdx
+h.exec ["ls", "-1", dir] as ls:
+    readOnly: true
+```
+
+For arbitrary process execution, this declaration expresses the author's assertion.
+
+A provider may independently classify specific operations as read-only.
+
+Dry-run execution must follow the configured trust policy for author-provided assertions.
+
+A read-only operation cannot report a managed-state change.
+
+---
+
+# 13. GDX modules as commands
+
+## 13.1. Module identity
+
+Every GDX source file defines a module.
+
+A module may contain:
+
+- Types.
+- Traits.
+- Templates.
+- Static resources.
+- A scenario entry point.
+- Tests.
+
+A module containing executable steps or a declared scenario output has an invocation entry point.
+
+A definitions-only module cannot be invoked as a command.
+
+## 13.2. Imports
+
+```gdx
+import "./lib/retention.gdx" as retention
+import "./lib/deploy.gdx" as deploy
+import "./lib/types.gdx" as types
+```
+
+Importing a module loads its declarations without executing its scenario.
+
+An imported module alias may be used in two contexts.
+
+| Context | Example |
+|---|---|
+| Module namespace | `retention.Args` |
+| Scenario invocation | `retention "/opt/releases"` |
+
+The syntactic context determines which interpretation applies.
+
+## 13.3. Direct invocation
+
+```gdx
+import "./retention.gdx" as retention
+
+retention "/opt/releases":
+    keep: 5
+
+    using:
+        h: remote
+```
+
+A direct invocation is valid when:
+
+1. The target resolves to an imported scenario module.
+2. The target has an executable entry point.
+3. Its required inputs can be satisfied.
+4. Its required resources can be supplied.
+5. It has no unresolved mandatory slots.
+
+## 13.4. Equivalence with include
+
+The following:
+
+```gdx
+retention "/opt/releases" as cleanup:
+    keep: 5
+
+    using:
+        h: remote
+```
+
+is semantically equivalent to:
+
+```gdx
+include retention as cleanup:
+    dir: "/opt/releases"
+    keep: 5
+
+    using:
+        h: remote
+```
+
+The designated primary parameter determines the positional binding.
+
+The two forms have identical:
+
+- Argument resolution.
+- Default application.
+- Resource bindings.
+- Execution scope.
+- Error propagation.
+- Output validation.
+- Debugger visibility.
+- Handler ownership.
+
+## 13.5. Invocation of modules without primary parameters
+
+```gdx
+import "./migrate.gdx" as migrate
+
+migrate:
+    database: "application"
+    version: release
+
+    using:
+        connection: db
+```
+
+A positional argument is prohibited if the module declares no primary parameter.
+
+## 13.6. Calling a module without arguments
+
+```gdx
+import "./health-check.gdx" as healthCheck
+
+healthCheck
+```
+
+This is valid when every data parameter has a default and no additional resource bindings are required.
+
+## 13.7. Module results
+
+### `version.gdx`
+
+```gdx
+exec ["git", "rev-parse", "HEAD"] as git
+
+output: trim(git.stdout)
+```
+
+### `main.gdx`
+
+```gdx
+import "./version.gdx" as version
+
+version as current
+
+message "Revision: $(current.output)"
+```
+
+The result of an invocation includes the common operation result and the module's declared output.
+
+Internal operation results remain private.
+
+## 13.8. Named output records
+
+### `inspect.gdx`
+
+```gdx
+primary param directory: string
+
+session target: ssh
+
+target.list directory as listing:
+    kind: "file"
+
+outputs:
+    count: len(listing.output)
+    files: listing.output
+```
+
+### Invocation
+
+```gdx
+import "./inspect.gdx" as inspect
+
+inspect "/opt/releases" as snapshot:
+    using:
+        target: remote
+
+message "Found $(snapshot.output.count) files"
+```
+
+## 13.9. Definition-only modules
+
+```gdx
+import "./types.gdx" as types
+```
+
+```gdx
+param server: types.Server
+```
+
+If `types.gdx` contains only declarations, the following is invalid.
+
+```gdx
+types
+```
+
+The compiler reports that the module has no scenario entry point.
+
+## 13.10. Name resolution
+
+An invocation head is parsed before the target kind is known.
+
+```gdx
+exec ["go", "version"]
+
+retention "/opt/releases"
+
+remote.exec ["uname", "-a"]
+
+inventory.servers "production"
+```
+
+Resolution follows the declared symbol table.
+
+| Invocation head | Resolution |
+|---|---|
+| `exec` | Registered unqualified operation |
+| `retention` | Imported scenario entry point |
+| `remote.exec` | Operation provided by the bound session |
+| `inventory.servers` | Registered extension operation |
+
+The compiler must reject conflicts between:
+
+- Imported module aliases.
+- Extension namespace aliases.
+- Session bindings.
+- Unqualified command names in scope.
+- Reserved statement introducers.
+
+Resolution never depends on registration order, the number of supplied arguments or inferred argument types.
+
+Explicit aliases resolve otherwise conflicting names.
+
+```gdx
+import "./http.gdx" as deployHttp
+extension "godexer/http" as http
+```
+
+## 13.11. Commands and functions
+
+Command invocation and function invocation use separate syntax.
+
+```gdx
+retention directory
+```
+
+```gdx
+trim(value)
+```
+
+A command head must be separated from its primary argument by whitespace.
+
+```gdx
+retention(dir)     # Invalid command invocation
+
+retention (dir)    # Valid parenthesized primary argument
+```
+
+Scenario modules cannot be invoked inside expressions.
+
+```gdx
+values:
+    result: retention(directory)
+```
+
+The preceding declaration is invalid.
+
+## 13.12. Module invocation policies
+
+A module invocation may declare an outer execution policy.
+
+```gdx
+retention directory:
+    using:
+        h: remote
+
+    policy:
+        timeout: 5m
+        allowFail: true
+```
+
+The invocation policy governs the complete module call.
+
+It does not implicitly modify the policies of individual internal operations.
+
+Automatic replay of an entire scenario is prohibited unless the module explicitly supports safe replay or reconciliation.
+
+---
+
+# 14. Conditional execution and iteration
+
+## 14.1. Conditional operations
+
+```gdx
+exec ["install-nginx"] as install:
+    when: not installed
+```
+
+The guard is evaluated before operation arguments and resource acquisition.
+
+When false:
+
+- No operation is performed.
+- Ordinary operation arguments are not evaluated.
+- No retry is attempted.
+- A named operation receives a skipped result.
+- Notifications and failure hooks are suppressed.
+
+All expressions remain subject to static checking.
+
+## 14.2. Repeated commands
+
+Any ordinary operation may declare `each`.
+
+```gdx
+message "Deploying to $server":
+    each: server in servers
+```
+
+```gdx
+h.file entry.path:
+    each: entry in obsolete
+    state: "absent"
+```
+
+The iteration variable is visible throughout the operation, including its primary argument.
+
+The textual position of `each` does not affect visibility.
+
+## 14.3. Repeated modules
+
+```gdx
+retention directory:
+    each: directory in directories
+
+    keep: 10
+
+    using:
+        h: remote
+```
+
+Repeated explicit includes are also supported.
+
+```gdx
+include "./deploy.gdx":
+    each: server in servers
+
+    host: server.host
+    release: release
+```
+
+## 14.4. Filtering
+
+```gdx
+h.file entry.path:
+    each: entry in files.output
+    when: entry.kind == "file"
+    state: "absent"
+```
+
+## 14.5. Iteration over pipelines
+
+```gdx
+h.file entry.path:
+    each: entry in files.output
+        |> sortBy("name")
+        |> reverse
+        |> drop(keep)
+
+    state: "absent"
+```
+
+The collection expression is evaluated once.
+
+## 14.6. Index and key bindings
+
+```gdx
+message "$(index + 1): $server":
+    each: index, server in servers
+```
+
+```gdx
+message "$key = $value":
+    each: key, value in labels
+```
+
+The first binding represents a zero-based list index or map key.
+
+The second binding represents the element.
+
+A single binding represents the value.
+
+## 14.7. Execution order
+
+A repeated operation is evaluated in this order:
+
+1. Resolve the operation declaration.
+2. Evaluate the collection and scheduling limits in the enclosing scope.
+3. Establish an independent iteration scope.
+4. Bind the element and optional index.
+5. Evaluate the iteration guard.
+6. Resolve operation arguments, traits and resource bindings.
+7. Execute the operation.
+8. Publish the iteration result.
+9. Aggregate results.
+
+## 14.8. Repeated operation results
+
+```gdx
+h.file entry.path as removed:
+    each: entry in obsolete
+    state: "absent"
+
+    outputs:
+        path: entry.path
+        changed: result.changed
+```
+
+```gdx
+message "Processed $(len(removed.items)) files"
+```
+
+The alias belongs to the aggregate result and is visible after the repeated operation.
+
+Each iteration's output is computed independently.
+
+The aggregate exposes:
+
+| Field | Meaning |
+|---|---|
+| `items` | Successful iteration payloads in input order |
+| `iterations` | Ordered execution metadata for all iterations |
+| `changed` | Aggregate change state |
+| `failed` | Whether an unhandled iteration failed |
+| `skipped` | Whether the complete operation was skipped |
+| `duration` | Total elapsed execution time |
+
+Skipped iterations do not contribute payloads to `items`.
+
+An empty input collection produces a successful empty aggregate.
+
+The number of published items must not be interpreted as the number of actual state changes.
+
+---
+
+# 15. Groups and concurrency
+
+## 15.1. Groups
+
+A group contains an execution sequence.
+
+```gdx
+group "Install application":
+    when: not installed
+
+    steps:
+        exec ["install-app", release]
+        exec ["systemctl", "enable", "app"]
+        exec ["systemctl", "start", "app"]
+```
+
+A group establishes a lexical scope.
+
+## 15.2. Repeated groups
+
+```gdx
+group "Deploy servers":
+    each: server in servers
+
+    steps:
+        message "Deploying to $server"
+
+        include "./deploy.gdx":
+            host: server
+            release: release
+```
+
+Each iteration establishes its own bindings and owned resources.
+
+## 15.3. Group-local values
+
+```gdx
+group "Deploy":
+    each: server in servers
+
+    values:
+        endpoint: "https://$(server.host)/health"
+
+    steps:
+        http.check endpoint as health:
+            expect: 200
+
+        values:
+            status: health.statusCode
+
+        message "Received $status"
+```
+
+Group-level values are evaluated after iteration binding and successful guard evaluation.
+
+Sequential values inside `steps` may reference earlier results.
+
+## 15.4. Concurrency
+
+```gdx
+group "Deploy":
+    each: server in servers
+    concurrency: 5
+
+    steps:
+        include "./deploy.gdx":
+            host: server
+```
+
+`concurrency` must be a positive integer.
+
+The default is `1`.
+
+The limit applies to complete iterations, including child calls, handlers and cleanup.
+
+Repeated single operations use identical scheduling semantics.
+
+```gdx
+h.file entry.path:
+    each: entry in obsolete
+    concurrency: 5
+    state: "absent"
+```
+
+For a single operation, `concurrency` requires `each`.
+
+For a group without `each`, a concurrency limit greater than one permits independent child operations to run concurrently.
+
+Sequential `values` blocks act as synchronization boundaries between concurrent operation batches.
+
+Operations in the same concurrent batch cannot depend on one another's results.
+
+## 15.5. Failure limits
+
+```gdx
+group "Rolling deployment":
+    each: server in servers
+    concurrency: 3
+    maxFailures: 1
+
+    steps:
+        include "./deploy.gdx":
+            host: server
+```
+
+When the failure threshold is reached:
+
+- No additional work is scheduled.
+- Running work may finish unless cancellation is requested.
+- The aggregate reports failure.
+- Completed results remain available for diagnostics.
+
+The default threshold is one unhandled failure.
+
+`maxFailures` affects scheduling. It does not convert failed operations into successful ones.
+
+## 15.6. Group outputs
+
+```gdx
+group "Check servers" as checks:
+    each: server in servers
+    concurrency: 10
+
+    steps:
+        http.check "https://$server/health" as health:
+            expect: 200
+
+            policy:
+                allowFail: true
+
+    outputs:
+        host: server
+        healthy: health.succeeded
+```
+
+A repeated group publishes its successful iteration outputs in input order.
+
+`checks.items` is shorthand for the resulting collection.
+
+Iteration-local bindings remain private.
+
+## 15.7. Semantic equivalence
+
+The following operation:
+
+```gdx
+h.file entry.path:
+    each: entry in obsolete
+    concurrency: 3
+    state: "absent"
+```
+
+is equivalent to a group containing one operation with the same iteration, scheduling and result semantics.
+
+The implementation may normalize both constructs into a common execution representation.
+
+---
+
+# 16. Results and output transformation
+
+## 16.1. Common result fields
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status` | `Status` | `success`, `failed`, `skipped` |
+| `outcome` | `Outcome` | `notStarted`, `completed`, `unknown` |
+| `succeeded` | `bool` | Successful status |
+| `failed` | `bool` | Failed status |
+| `skipped` | `bool` | Skipped status |
+| `changed` | `bool?` | Observed state change or unknown |
+| `attempts` | `int` | Operation attempts performed |
+| `duration` | `duration` | Elapsed execution time |
+| `error` | `Error?` | Structured failure |
+| `output` | Declared type | Published output, possibly missing |
+
+The boolean status properties are derived from `status`.
+
+## 16.2. Command-specific results
+
+Process commands additionally expose optional fields.
+
+| Field | Type |
+|---|---|
+| `stdout` | `string` |
+| `stderr` | `string` |
+| `exitCode` | `int?` |
+
+HTTP commands may expose:
+
+```gdx
+response.statusCode
+response.headers
+response.body
+```
+
+Command-specific fields are defined by the registered schema.
+
+A scenario invocation exposes its declared output and common result fields. Internal step results remain private.
+
+## 16.3. Execution result semantics
+
+| Situation | Status | Outcome | Exit code | Changed |
+|---|---|---|---|---|
+| Successful process | success | completed | `0` | Command-defined |
+| Unaccepted exit code | failed | completed | Actual code | Command-defined |
+| Process could not start | failed | notStarted | `null` | `false` |
+| Connection lost after dispatch | failed | unknown | `null` | Unknown unless independently established |
+| Guard false | skipped | notStarted | Missing | `false` |
+| Output conversion failed | failed | completed | Preserved | Preserved |
+
+For arbitrary process commands, `changed` defaults to unknown unless explicitly determined.
+
+For read-only operations, `changed` is `false`.
+
+Aggregate change status follows these rules:
+
+1. `true` when any operation definitely changed state.
+2. `null` when no definite change was observed and at least one effect is unknown.
+3. `false` otherwise.
+
+## 16.4. Accepted exit codes
+
+```gdx
+exec ["test", "-x", "/usr/sbin/nginx"] as check:
+    okCodes: [0, 1]
+
+exec ["install-nginx"]:
+    when: check.exitCode == 1
+```
+
+Accepted exit codes apply only to confirmed process completion.
+
+## 16.5. Single output
+
+```gdx
+exec ["nproc"] as cpu:
+    output: parse[int](trim(result.stdout))
+```
+
+An optional type annotation may be supplied.
+
+```gdx
+exec ["nproc"] as cpu:
+    output: int = parse[int](trim(result.stdout))
+```
+
+## 16.6. Multiple outputs
+
+```gdx
+exec ["git", "rev-parse", "HEAD"] as git:
+    outputs:
+        revision: trim(result.stdout)
+        code: result.exitCode
+```
+
+`outputs` is syntactic sugar for a record-valued output.
+
+`output` and `outputs` are mutually exclusive.
+
+## 16.7. The result binding
+
+`result` is available inside post-execution expressions and applicable hooks.
+
+It refers to the current operation's original result.
+
+```gdx
+http.get endpoint as response:
+    output: json.decode[ApplicationStatus](result.body)
+```
+
+The original operation-specific fields remain available.
+
+```gdx
+response.body
+response.statusCode
+response.output
+```
+
+## 16.8. Publication rules
+
+Outputs are published atomically following successful evaluation and validation.
+
+A failed or skipped operation has no published output.
+
+Raw diagnostic fields may remain available after failure.
+
+Access to optional results requires appropriate presence checks, fallback expressions or statically established execution guarantees.
+
+---
+
+# 17. Type conversion and external data
+
+## 17.1. Conversion operations
+
+| Operation | Purpose |
+|---|---|
+| `parse[T](text)` | Parse textual representation |
+| `convert[T](value)` | Convert compatible typed data |
+| `bind[T](value)` | Validate and construct a typed record |
+| `json.decode[T](value)` | Decode JSON |
+| `yaml.decode[T](value)` | Decode YAML |
+| `json(value)` | Serialize JSON |
+| `yaml(value)` | Serialize YAML |
+
+## 17.2. Text parsing
+
+```gdx
+values:
+    port: parse[int]("8080")
+    interval: parse[duration]("30s")
+    enabled: parse[bool]("true")
+    ratio: parse[float]("0.75")
+```
+
+Parsing is strict.
+
+Whitespace normalization is explicit.
+
+```gdx
+exec ["appctl", "port"] as probe
+
+values:
+    port: probe.stdout
+        |> trim
+        |> parse[int]
+```
+
+## 17.3. Typed conversion
+
+```gdx
+convert[float](42)
+convert[string](8080)
+convert[int](42.0)
+```
+
+Lossy conversion is prohibited.
+
+```gdx
+convert[int](42.7)    # Error
+```
+
+## 17.4. External document decoding
+
+```gdx
+type Server:
+    name: string
+    address: string
+    enabled: bool = true
+```
+
+```gdx
+http.get inventoryUrl as inventory:
+    expect: 200
+
+    output: json.decode[list[Server]](
+        result.body,
+        at: "/data/servers",
+    )
+```
+
+The optional `at` argument selects a subtree using JSON Pointer semantics.
+
+The selected subtree is validated against the declared target type.
+
+## 17.5. Binding external data to scenario contracts
+
+```gdx
+import "./deploy.gdx" as deploy
+
+http.get configUrl as config:
+    output: json.decode[deploy.Args](result.body)
+
+deploy:
+    forward config.output
+```
+
+The scenario input contract is also the schema of the decoded document.
+
+## 17.6. Partial configuration
+
+```gdx
+http.get configUrl as config:
+    output: json.decode[partial[deploy.Args]](result.body)
+```
+
+```gdx
+deploy:
+    forward config.output
+
+    servers: servers
+    release: release
+```
+
+The complete receiving contract is validated before invocation.
+
+If required fields may be absent, the caller must supply them explicitly or construct and validate a complete record before invoking the scenario.
+
+## 17.7. Conversion errors
+
+Malformed data, incorrect field types and invalid conversions produce structured errors.
+
+```gdx
+parse[int]("invalid") ?? 8080
+```
+
+The preceding expression fails.
+
+The fallback operator cannot hide conversion errors.
+
+---
+
+# 18. Includes and argument forwarding
+
+## 18.1. Isolated invocation
+
+```gdx
+include "./deploy.gdx" as deployment:
+    host: "web01"
+    release: release
+```
+
+The child receives explicitly bound arguments and resources.
+
+It does not capture the caller's lexical scope.
+
+## 18.2. Forwarding resolved parameters
+
+```gdx
+deploy:
+    forward params
+    host: "web01"
+```
+
+Matching declared parameter names are forwarded from the caller's resolved parameters.
+
+Unrelated source fields are excluded.
+
+## 18.3. Forwarding supplied arguments
+
+```gdx
+deploy:
+    forward args
+    host: "web01"
+```
+
+Only supplied values are forwarded.
+
+The child applies its own defaults to omitted arguments.
+
+## 18.4. Selective forwarding
+
+```gdx
+deploy:
+    forward params only [
+        release,
+        environment,
+        timeout,
+    ]
+
+    host: server
+```
+
+Exclusion is also supported.
+
+```gdx
+deploy:
+    forward params except [timeout]
+
+    host: server
+```
+
+Filter names are checked against the source contract.
+
+## 18.5. Forwarding records
+
+```gdx
+database:
+    forward configuration.database
+```
+
+The source must be a record with a known schema.
+
+## 18.6. Passing a context as a nested object
+
+```gdx
+audit:
+    deployment: params
+    event: "started"
+```
+
+The child declares:
+
+```gdx
+param deployment: Deployment
+param event: string
+```
+
+## 18.7. Binding precedence
+
+For each receiving parameter:
+
+1. Use its explicit positional or named binding when supplied.
+2. Otherwise, select its forwarded value.
+3. Apply the receiving default if the selected value is missing.
+4. Report an error if a required value remains missing.
+5. Validate its type.
+
+An explicit null blocks default application.
+
+An explicit binding evaluating to missing suppresses automatic forwarding of the same name.
+
+Only one `forward` directive is permitted per binding operation.
+
+Forwarding is shallow.
+
+## 18.8. Example
+
+Parent:
+
+```gdx
+param release: string
+param timeout: duration = 2m
+```
+
+Child:
+
+```gdx
+primary param release: string
+param timeout: duration = 30s
+```
+
+When the external caller supplies only `release`:
+
+| Invocation | Child timeout |
+|---|---|
+| `deploy release` | `30s` |
+| `forward args` | `30s` |
+| `forward params` | `2m` |
+| `forward params` and `timeout: 5m` | `5m` |
+| Explicit `timeout: args.timeout` | `30s` |
+
+## 18.9. Embedding parameter contracts
+
+```gdx
+import "./database.gdx" as database
+
+params:
+    embed database.Params
+    application: string
+
+database:
+    forward args
+```
+
+Embedding a generated parameter contract imports its field declarations, defaults and documentation.
+
+An ordinary value of type `database.Params` represents an already resolved record.
+
+---
+
+# 19. Embedding and slots
+
+## 19.1. Declaring a slot
+
+### `rolling.gdx`
+
+```gdx
+param hosts: list[string]
+
+group "Rollout":
+    each: host in hosts
+    concurrency: 2
+
+    steps:
+        slot install as app:
+            host: host
+
+            returns:
+                healthUrl: string
+
+        http.check app.output.healthUrl:
+            expect: 200
+```
+
+A slot declares:
+
+- Its name.
+- Values provided to the implementation.
+- Optional resource bindings.
+- An expected output contract.
+- An optional default implementation.
+
+## 19.2. Filling a slot
+
+```gdx
+param servers: list[string]
+param release: string
+
+embed "./rolling.gdx":
+    hosts: servers
+
+    fill install as target:
+        exec ["deploy-web", target.host, release]
+
+        outputs:
+            healthUrl: "https://$(target.host)/health"
+```
+
+The embedded scenario controls iteration, scheduling and verification.
+
+The supplied implementation controls installation.
+
+## 19.3. Slot scope
+
+A slot implementation has access to:
+
+- Its definition-site lexical context.
+- Its explicitly supplied slot input.
+- Its own local results.
+- Explicitly authorized resources.
+
+It cannot access private bindings belonging to the embedded scenario.
+
+## 19.4. Default implementations
+
+```gdx
+slot verify:
+    host: server
+
+    default:
+        http.check "https://$server/health":
+            expect: 200
+```
+
+An explicitly supplied implementation replaces the default.
+
+A default implementation executes in the lexical context of the slot declaration.
+
+## 19.5. Optional slots
+
+```gdx
+slot beforeInstall:
+    optional: true
+    host: server
+```
+
+An unfilled optional slot produces a skipped result.
+
+An optional slot cannot require unconditional outputs.
+
+## 19.6. Binding an existing module
+
+```gdx
+import "./install.gdx" as install
+
+embed "./rolling.gdx":
+    hosts: servers
+
+    fill install with install:
+        release: release
+```
+
+The first `install` identifies the slot. The second identifies the imported module.
+
+Slot input fields are matched against the selected module's declared parameters.
+
+Additional arguments are supplied explicitly.
+
+The selected module's output contract must satisfy the slot contract.
+
+## 19.7. Validation
+
+The checker rejects:
+
+- Missing required implementations.
+- Duplicate fills.
+- Unknown slot names.
+- Incompatible contracts.
+- Private binding access.
+- Cyclic expansion.
+- Replacement of arbitrary internal operations.
+
+## 19.8. Invocation model
+
+`include`, `embed` and command-style module invocation share the same underlying invocation mechanism.
+
+Their differences concern source-level argument syntax and slot binding.
+
+Each invocation preserves its own logical execution frame.
+
+---
+
+# 20. Traits and defaults
+
+## 20.1. Traits
+
+Traits are reusable declarative configuration fragments.
+
+```gdx
+trait retry:
+    policy:
+        attempts: 3
+        delay: 5s
+```
+
+```gdx
+exec ["build"]:
+    use retry
+```
+
+## 20.2. Target restrictions
+
+```gdx
+trait remote for ssh.exec:
+    user: "deploy"
+    port: 22
+```
+
+A trait may target multiple compatible command contracts.
+
+```gdx
+trait remote for ssh.exec, ssh.writefile:
+    user: "deploy"
+```
+
+A session-bound operation is checked against its underlying declared operation type.
+
+## 20.3. Parameterized traits
+
+```gdx
+trait retry:
+    param count: int = 3
+    param interval: duration = 5s
+
+    policy:
+        attempts: count
+        delay: interval
+```
+
+```gdx
+http.check endpoint:
+    use retry:
+        count: 10
+        interval: 2s
+
+    expect: 200
+```
+
+Trait arguments are evaluated at the application site.
+
+Trait bodies resolve names at the definition site.
+
+## 20.4. Composition
+
+```gdx
+trait longRunning:
+    policy:
+        timeout: 10m
+
+trait reliable:
+    use retry
+    use longRunning
+```
+
+Trait dependency cycles are rejected.
+
+## 20.5. Defaults
+
+```gdx
+defaults:
+    timeout: 30s
+    attempts: 3
+```
+
+Command-specific defaults may additionally contain command arguments.
+
+```gdx
+defaults for ssh.exec:
+    user: "deploy"
+
+    policy:
+        timeout: 1m
+```
+
+Group defaults apply to descendant operations within the same scenario invocation.
+
+Defaults stop at scenario invocation boundaries.
+
+## 20.6. Precedence
+
+Configuration is resolved in ascending priority.
+
+1. Command schema defaults.
+2. Scenario defaults.
+3. Enclosing group defaults, from outermost to innermost.
+4. Applied traits.
+5. Explicit local properties.
+
+Command-specific defaults take precedence over general defaults within a single scope.
+
+## 20.7. Merge rules
+
+| Situation | Result |
+|---|---|
+| Distinct record paths | Combined |
+| Same property from two traits | Conflict |
+| Explicit property over trait | Local property wins |
+| Trait property over default | Trait property wins |
+| Missing property | No contribution |
+| Explicit null | Overrides lower-priority values |
+| List | Entire value replaced |
+| Computed map | Entire value replaced |
+| Literal nested configuration | Merged by field path |
+
+Trait application order does not resolve conflicts.
+
+```gdx
+http.get endpoint:
+    use fast
+    use reliable
+
+    policy:
+        timeout: 30s
+```
+
+A potentially missing local property cannot resolve a static conflict.
+
+## 20.8. Restrictions
+
+Traits cannot introduce executable operations, hidden resource acquisition, arbitrary control flow or new caller-visible bindings.
+
+They cannot provide a primary argument implicitly when doing so would conflict with an explicit invocation.
+
+A trait targeting an imported scenario is checked against its public argument contract.
+
+---
+
+# 21. Execution policies
+
+```gdx
+exec ["go", "test", "./..."] as tests:
+    policy:
+        description: "Run application tests"
+        timeout: 5m
+        attempts: 3
+        delay: 5s
+        backoff: "exponential"
+        maxDelay: 30s
+        recovery: "fail"
+```
+
+## 21.1. Standard policies
+
+| Property | Type | Default |
+|---|---|---|
+| `description` | `string` | Generated |
+| `timeout` | `duration?` | Inherited |
+| `attempts` | `int` | `1` |
+| `delay` | `duration` | `0s` |
+| `backoff` | `string` | `"constant"` |
+| `maxDelay` | `duration?` | No additional cap |
+| `allowFail` | `bool` | `false` |
+| `recovery` | `string` | `"fail"` |
+| `retryOn` | `list[string]` | Eligible execution failures |
+| `changedWhen` | `bool` | Command-defined |
+| `failedWhen` | `bool` | Command-defined |
+
+`attempts` includes the initial attempt.
+
+Negative retry delays and non-positive attempt counts are invalid.
+
+## 21.2. Timeout
+
+The effective deadline is the earliest applicable deadline from the root invocation, enclosing scopes and operation policy.
+
+The deadline covers acquisition, execution, retry delays and output transformation.
+
+## 21.3. Retries
+
+Retry counters belong to individual executions.
+
+A retry never modifies the loaded program.
+
+Standard retry categories include:
+
+- `connection`
+- `execution`
+- `timeout`
+- `decode`
+
+Input validation and configuration errors are never retryable.
+
+Output conversion failure cannot automatically replay an external operation without an explicit compatible recovery policy.
+
+## 21.4. Failure tolerance
+
+```gdx
+exec ["optional-check"] as check:
+    policy:
+        allowFail: true
+
+message "Optional check failed":
+    when: check.failed
+```
+
+The operation retains its actual failure status.
+
+## 21.5. Post-execution conditions
+
+```gdx
+exec ["appctl", "update"] as update:
+    policy:
+        changedWhen: result.stdout == "updated"
+        failedWhen: result.exitCode == 2
+```
+
+These expressions have access to `result`.
+
+They cannot convert missing execution evidence or an unknown transport outcome into a confirmed success.
+
+---
+
+# 22. Declarative templates
+
+Templates are pure, typed transformations producing text or structured data.
+
+## 22.1. Text templates
+
+```gdx
+template greeting:
+    param name: string
+
+    text: f|
+        Hello, $name!
+        Welcome to the application.
+```
+
+```gdx
+message render(greeting, "John")
+```
+
+Named arguments are supported.
+
+```gdx
+message render(greeting, name: "John")
+```
+
+## 22.2. Fragment insertion
+
+```gdx
+template backend:
+    param name: string
+    param nodes: list[Node]
+
+    values:
+        members: collect
+            each: node in nodes
+            when: node.enabled
+            item: "server $(node.name) $(node.address) check"
+
+    text: f|
+        backend $name
+            balance roundrobin
+            $[members]
+```
+
+Fragment insertion rules:
+
+- The expression must produce `list[string]` or a text section.
+- The insertion must occupy an entire logical line.
+- The insertion's indentation is applied to every nonempty inserted line.
+- An empty collection removes the insertion line.
+- One terminal line feed per fragment is consumed before joining.
+- The default fragment separator is one line feed.
+- Inserted contents are never evaluated recursively.
+
+## 22.3. Sections
+
+```gdx
+template backend:
+    param name: string
+    param nodes: list[Node]
+
+    section members:
+        each: node in nodes
+        when: node.enabled
+        text: "server $(node.name) $(node.address) check"
+
+    text: f|
+        backend $name
+            balance roundrobin
+            $[members]
+```
+
+A section without `each` produces zero or one fragment.
+
+```gdx
+section proxyConfig:
+    when: proxy has value
+
+    text: f|
+        proxy.enabled=true
+        proxy.url=$proxy
+```
+
+Sections are shorthand for text collection construction with insertion metadata.
+
+## 22.4. Separators
+
+```gdx
+section hosts:
+    each: server in servers
+    separator: "\n\n"
+
+    text: f|-
+        Host $(server.name)
+            HostName $(server.address)
+            User deploy
+```
+
+## 22.5. Structured transformations
+
+```gdx
+type Target:
+    host: string
+    port: int
+    enabled: bool = true
+
+type InventoryServer:
+    ip: string
+    port: string
+    active: bool
+```
+
+```gdx
+template normalizeServer returns Target:
+    param source: InventoryServer
+
+    data:
+        host: source.ip
+        port: parse[int](source.port)
+        enabled: source.active
+```
+
+```gdx
+values:
+    targets: collect
+        each: server in inventory
+        item: render(normalizeServer, server)
+```
+
+A template has exactly one of `text`, `data` or `source`.
+
+Structured templates preserve presence and nullability.
+
+## 22.6. External templates
+
+```gdx
+template upstream:
+    param name: string
+    param servers: list[Server]
+
+    section members:
+        each: server in servers
+        when: server.enabled
+        text: "server $(server.address);"
+
+    source: "./upstream.conf.gdxt"
+```
+
+External file:
+
+```nginx
+upstream $name {
+    least_conn;
+
+    $[members]
+
+    keepalive 32;
+}
+```
+
+External templates are statically resolved and checked with their declaring module.
+
+## 22.7. Restrictions
+
+Templates may use pure functions, static resources, collections and other templates.
+
+They cannot perform runtime I/O, execute scenarios, acquire sessions, retrieve new credentials or evaluate dynamically generated source.
+
+Recursive template dependencies are prohibited.
+
+## 22.8. Template tests
+
+```gdx
+template greeting:
+    param name: string
+    text: "Hello, $name!"
+
+test "Basic greeting":
+    template: greeting
+
+    input:
+        name: "Ada"
+
+    expect: "Hello, Ada!"
+```
+
+Template tests compare exact text or typed data.
+
+---
+
+# 23. Static resources
+
+```gdx
+resources:
+    startupScript: text "./scripts/start.sh"
+    application: bytes "./dist/application"
+    certificate: bytes "./certificates/server.crt"
+```
+
+```gdx
+writefile "/usr/local/bin/start":
+    content: resources.startupScript
+    permissions: 0o755
+```
+
+Resources are resolved during program loading or compilation.
+
+Text resources use UTF-8.
+
+Binary resources preserve the original byte sequence.
+
+Compiled artifacts may contain declared static resources.
+
+Secret values must never be embedded automatically as static resources.
+
+---
+
+# 24. Secrets
+
+## 24.1. Declarations
+
+```gdx
+secret registryToken: string
+secret deployKey: ssh.identity
+secret databasePassword: string
+```
+
+The execution environment supplies secret providers.
+
+Example binding configuration:
+
+```yaml
+secrets:
+  registryToken:
+    provider: env
+    name: REGISTRY_TOKEN
+
+  deployKey:
+    provider: vault
+    path: infrastructure/deployment
+    field: ssh_identity
+```
+
+## 24.2. Sensitivity propagation
+
+```gdx
+http.get endpoint:
+    headers:
+        Authorization: "Bearer $registryToken"
+```
+
+The interpolated authorization header remains sensitive.
+
+```gdx
+message "Token: $registryToken"
+```
+
+The preceding operation is invalid because the destination is public.
+
+Sensitivity propagates through expressions, pipeline stages, collections, templates and output transformations.
+
+## 24.3. Sensitive results
+
+```gdx
+exec ["generate-token"] as generated:
+    sensitive: ["stdout"]
+
+    output: trim(result.stdout)
+```
+
+The derived output remains sensitive.
+
+An entire operation may be marked sensitive.
+
+```gdx
+exec ["generate-credentials"] as credentials:
+    sensitive: true
+
+    output: json.decode[DatabaseCredentials](result.stdout)
+```
+
+## 24.4. Protected sinks
+
+```gdx
+exec ["registry-cli", "login", "--password-stdin"]:
+    stdin: registryToken
+```
+
+Extensions identify arguments that support sensitive values.
+
+Process command-line arguments and public diagnostic messages reject sensitive data by default.
+
+## 24.5. Lifecycle
+
+Secret providers may implement lazy resolution, expiration, rotation, caching, renewal and audit events.
+
+Required bindings must exist before invocation.
+
+Retrieval failures cannot silently produce ordinary missing values.
+
+## 24.6. Redaction
+
+Sensitive values must remain protected in logs, errors, stack traces, debugger variables, execution history, dry-run output, configuration diffs and reports.
+
+Public serialization of sensitive data is prohibited.
+
+---
+
+# 25. Sessions and resource management
+
+## 25.1. Required sessions
+
+```gdx
+session target: ssh
+session registry: http
+```
+
+```gdx
+target.exec ["uname", "-a"]
+
+registry.get "/releases"
+```
+
+A session exposes operations defined by its registered session type.
+
+## 25.2. Managed sessions
+
+```gdx
+sessions:
+    remote: ssh
+        host: server
+        user: "deploy"
+        identity: deployKey
+
+    api: http
+        baseUrl: "https://api.example.com"
+        bearer: apiToken
+```
+
+Managed sessions belong to their declaring execution scope.
+
+Sessions are acquired lazily unless their provider requires eager initialization.
+
+## 25.3. Resource sharing
+
+```gdx
+prepare:
+    using:
+        target: remote
+
+deploy release:
+    using:
+        target: remote
+
+verify:
+    using:
+        target: remote
+```
+
+All three invocations use the same logical session.
+
+A borrowed session cannot be closed by the borrowing scenario.
+
+The borrower does not receive the original credentials.
+
+Passing a session grants access to the operations exposed by that session.
+
+## 25.4. Resource forwarding
+
+Resources are transferred through `using`.
+
+```gdx
+deploy:
+    forward params only [release]
+
+    using:
+        target: remote
+        token: registryToken
+```
+
+Data forwarding never implicitly transfers resources.
+
+## 25.5. Ownership
+
+| Ownership | Created by | Released by |
+|---|---|---|
+| Managed | Declaring scope | Declaring scope |
+| Borrowed | External caller or parent | Original owner |
+| Shared | Registered resource manager | Resource manager |
+
+A session cannot escape its owner's lifetime.
+
+Sessions cannot be serialized or returned through ordinary data outputs.
+
+## 25.6. Lifetime
+
+A managed session remains available until:
+
+- Its owner has finished scheduling work.
+- Dependent operations have completed or been cancelled.
+- Applicable handlers have executed.
+- Cleanup has completed.
+
+A group declaring sessions under `each` creates separate session instances for every iteration.
+
+## 25.7. Concurrent use
+
+Session providers declare their concurrency capabilities.
+
+The execution engine must respect provider limits independently of group concurrency limits.
+
+---
+
+# 26. Connection recovery and operation safety
+
+## 26.1. Reconnection
+
+```gdx
+sessions:
+    remote: ssh
+        host: server
+        user: "deploy"
+        identity: deployKey
+
+        reconnect:
+            attempts: 5
+            delay: 2s
+            backoff: "exponential"
+            maxDelay: 30s
+```
+
+A logical session may survive replacement of its underlying connection.
+
+Reconnection must preserve remote identity verification, authorization requirements and configuration.
+
+Concurrent operations waiting for the same disconnected session share one recovery procedure.
+
+## 26.2. Session states
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Connecting
+    Connecting --> Ready
+    Connecting --> Failed
+    Ready --> Disconnected
+    Disconnected --> Reconnecting
+    Reconnecting --> Ready
+    Reconnecting --> Failed
+    Ready --> Closed
+    Failed --> Closed
+    Disconnected --> Closed
+```
+
+## 26.3. Operation recovery
+
+Connection recovery and operation repetition are evaluated independently.
+
+| Strategy | Behavior after an unknown outcome |
+|---|---|
+| `"fail"` | Stop and report uncertainty |
+| `"retry"` | Permit repetition within the operation's retry budget |
+| `"reconcile"` | Inspect actual state and determine remaining work |
+
+```gdx
+target.exec ["appctl", "health"]:
+    policy:
+        attempts: 3
+        recovery: "retry"
+```
+
+```gdx
+target.exec ["appctl", "deploy", release]:
+    policy:
+        attempts: 3
+        recovery: "fail"
+```
+
+```gdx
+target.file path:
+    state: "absent"
+
+    policy:
+        recovery: "reconcile"
+```
+
+The last example requires a file provider supporting reconciliation.
+
+## 26.4. Recovery decision table
+
+| Situation | Required behavior |
+|---|---|
+| Connection lost between operations | Restore before next use |
+| Operation definitely not dispatched | Restore and attempt execution within budget |
+| Successful completion confirmed | Preserve success |
+| Failure confirmed | Apply ordinary retry policy |
+| Dispatch possible, result unknown | Apply recovery strategy |
+| Credentials expired | Refresh if supported |
+| Remote identity verification failed | Reject connection |
+| Recovery unsupported | Report unavailable recovery |
+
+An unknown outcome cannot be represented as a successful operation.
+
+---
+
+# 27. Handlers and error handling
+
+## 27.1. Handlers
+
+```gdx
+handler reloadNginx:
+    exec ["nginx", "-t"]
+    exec ["systemctl", "reload", "nginx"]
+
+writefile "/etc/nginx/nginx.conf":
+    content: mainConfig
+    notify: reloadNginx
+
+writefile "/etc/nginx/conf.d/app.conf":
+    content: appConfig
+    notify: reloadNginx
+```
+
+A handler is scheduled when its notifying operation succeeds and definitely changes managed state.
+
+Notifications are deduplicated within the owning scope.
+
+The deduplication identity includes the handler declaration and owning invocation or iteration.
+
+## 27.2. Handler ordering
+
+Handlers execute in first-notification order.
+
+For concurrent work, ordering is determined by logical input order and source order.
+
+Handler dependency cycles are rejected.
+
+Handlers cannot retain resources beyond their declared lifetime.
+
+## 27.3. Failure handling
+
+```gdx
+exec ["deploy", release] as deployment:
+    policy:
+        attempts: 3
+
+    on failure:
+        message "Deployment failed"
+
+        exec ["rollback"]:
+            when: result.outcome == "completed"
+
+    always:
+        exec ["cleanup"]
+```
+
+`on failure` executes after applicable retries and recovery have been exhausted.
+
+`result` refers to the failed operation or group.
+
+Successful recovery actions do not erase the original error.
+
+## 27.4. Lifecycle
+
+```mermaid
+flowchart TD
+    Start["Evaluate condition"] --> Applicable{"Applicable?"}
+    Applicable -->|No| Skip["Publish skipped result"]
+    Applicable -->|Yes| Bind["Bind and validate inputs"]
+    Bind --> Acquire["Acquire resources"]
+    Acquire --> Execute["Execute operation"]
+    Execute --> Result{"Outcome"}
+    Result -->|Failed or unknown| Recover{"Retry permitted?"}
+    Recover -->|Yes| Acquire
+    Recover -->|No| Failure["Run failure handler"]
+    Result -->|Completed| Transform["Transform outputs"]
+    Transform --> Valid{"Valid outputs?"}
+    Valid -->|No| Failure
+    Valid -->|Yes| Notify["Schedule notifications"]
+    Notify --> Cleanup["Run cleanup"]
+    Failure --> Cleanup
+    Cleanup --> Publish["Publish result"]
+```
+
+Binding and acquisition failures enter the failure path without executing the operation.
+
+Eligible conversion failures may enter the recovery decision before final failure handling.
+
+## 27.5. Cancellation
+
+Cancellation stops scheduling new ordinary operations, propagates to active operations and permits bounded cleanup where possible.
+
+Previously observed errors remain available.
+
+A skipped operation does not execute cleanup hooks.
+
+---
+
+# 28. Execution contexts and debugging
+
+## 28.1. Lexical scopes
+
+The following constructs establish scopes:
+
+- Scenario invocation.
+- Group.
+- Iteration.
+- Slot implementation.
+- Trait application.
+- Template rendering.
+- Handler execution.
+- Collection projection.
+- Sequential value bindings.
+
+Nested lexical blocks may access enclosing bindings.
+
+An invoked module has an independent invocation scope.
+
+Duplicate names and shadowing of visible bindings are prohibited within the same value namespace.
+
+Record field names and argument labels do not establish lexical variables.
+
+## 28.2. Binding availability
+
+| Binding | Availability |
+|---|---|
+| Parameters | Entire invocation |
+| `args` | Entire invocation |
+| `params` | Entire invocation |
+| Computed values | Following operations in the declaring scope |
+| Step results | Following operations in the same execution sequence |
+| Iteration variables | Current iteration |
+| `result` | Post-execution expressions and hooks |
+| Slot arguments | Corresponding implementation |
+| Resources | Declaring scope and explicitly authorized borrowers |
+
+## 28.3. Logical execution frames
+
+| Frame | Represents |
+|---|---|
+| Scenario | Root or invoked scenario |
+| Invocation | Module or include call site |
+| Embed | Customized scenario invocation |
+| Group | Logical operation group |
+| Iteration | One collection element |
+| Slot | Extension point |
+| Fill | Supplied implementation |
+| Handler | Deferred operation |
+| Command | Executing operation |
+| Template | Template evaluation |
+
+Each frame retains:
+
+- Its identity.
+- Its caller.
+- Its lexical scope.
+- Its declaration location.
+- Its invocation location.
+- Its available bindings.
+- Its iteration identity.
+- Its current attempt.
+
+Lexical visibility and execution ancestry are independent.
+
+Compiler optimizations must preserve logical execution boundaries.
+
+## 28.4. Command-style module debugging
+
+Given:
+
+```gdx
+retention directory:
+    each: directory in directories
+
+    using:
+        h: remote
+```
+
+An error inside the retention module may produce:
+
+```text
+error[GDX5204] Failed to remove file
+
+  Path: /opt/releases/app-001
+  Operation: ssh.file
+
+  at h.file                     retention.gdx:14
+  at iteration [2]              retention.gdx:15
+     entry.name = "app-001"
+
+  at retention                  main.gdx:8
+  at iteration [1]              main.gdx:9
+     directory = "/opt/releases"
+
+  at scenario entry             main.gdx:1
+```
+
+The debugger must preserve the original invocation spelling, including command-style module calls.
+
+## 28.5. Pipeline debugging
+
+Each pipeline stage retains its own source range and inferred input and output types.
+
+The debugger may display intermediate values.
+
+```text
+old
+
+  files.output          list[FileInfo]    12 items
+  sortBy("name")        list[FileInfo]    12 items
+  reverse               list[FileInfo]    12 items
+  drop(keep)            list[FileInfo]     7 items
+```
+
+An implementation may evaluate a pipeline as one optimized expression while retaining equivalent diagnostic information.
+
+## 28.6. Provenance
+
+```text
+keep = 5
+
+Type
+  int
+
+Origin
+  Parameter default
+
+Declared at
+  retention.gdx:2
+
+Caller
+  main.gdx:8
+
+Reason
+  Argument was omitted.
+```
+
+Provenance should also cover forwarding, defaults, trait configuration, conversion and template transformation.
+
+## 28.7. Debugger features
+
+A conforming debugger should support:
+
+- Source breakpoints.
+- Conditional breakpoints.
+- Step into, over and out.
+- Stack inspection.
+- Variable inspection.
+- Pipeline inspection.
+- Pure expression evaluation.
+- Parallel branch inspection.
+- Session state inspection.
+- Retry and recovery inspection.
+
+Debugger evaluation must not introduce external effects.
+
+The Debug Adapter Protocol is the recommended editor integration interface.
+
+---
+
+# 29. Validation and compilation
+
+## 29.1. Semantic pipeline
+
+```mermaid
+flowchart TD
+    GDX["GDX source"] --> Parse["GDX parser"]
+    YAML["Strict YAML"] --> Load["YAML loader"]
+
+    Parse --> Model["Common source model"]
+    Load --> Model
+
+    Model --> Resolve["Resolve modules and extensions"]
+    Resolve --> Types["Resolve types and contracts"]
+    Types --> Bind["Resolve invocation targets"]
+    Bind --> Compose["Resolve traits and slots"]
+    Compose --> Check["Check expressions and effects"]
+    Check --> Normalize["Normalize shorthand constructs"]
+    Normalize --> IR["Typed execution plan"]
+
+    IR --> Interpreter["Interpreter"]
+    IR --> Compiler["Compiler"]
+    IR --> Analyze["Analysis tools"]
+```
+
+## 29.2. Normalization
+
+The following surface constructs are normalized before execution.
+
+| Source construct | Semantic representation |
+|---|---|
+| Primary argument | Explicit named binding |
+| Direct module call | Typed scenario invocation |
+| Pipeline | Nested pure function applications |
+| Repeated command | Repeated operation scope |
+| Repeated include | Repeated invocation scope |
+| `outputs` | Record-valued output |
+| Section | Text collection projection |
+| Applied trait | Resolved operation configuration |
+| `fill ... with` | Slot-bound scenario invocation |
+
+Normalization must retain source positions and original construct identities.
+
+## 29.3. Static validation
+
+The checker must detect every error that can be established without external execution.
+
+This includes:
+
+- Invalid syntax.
+- Duplicate declarations.
+- Unknown identifiers.
+- Unknown commands and functions.
+- Unknown module aliases.
+- Malformed module invocations.
+- Multiple primary parameters.
+- Duplicate argument bindings.
+- Missing required arguments.
+- Unknown argument names.
+- Unknown policies.
+- Incompatible pipeline stages.
+- Invalid optional-value access.
+- Invalid forwarding.
+- Incompatible resource bindings.
+- Unknown handlers.
+- Unsatisfied slots.
+- Invalid template expressions.
+- Trait conflicts.
+- Dependency cycles.
+- Illegal resource escape.
+- Unsafe disclosure of protected values.
+- Invalid concurrent result references.
+
+Static checking covers all branches.
+
+Validation does not execute external commands or retrieve dynamic secret values.
+
+## 29.4. Diagnostics
+
+Example:
+
+```text
+error[GDX2204] Duplicate argument binding
+
+  main.gdx:12:5
+    dir: "/tmp/releases"
+
+  The primary parameter "dir" was already supplied
+  at main.gdx:11:11.
+
+  Declared at
+    retention.gdx:1
+    primary param dir: string
+```
+
+Pipeline diagnostic:
+
+```text
+error[GDX2302] Incompatible pipeline stage
+
+  retention.gdx:10:12
+    |> lines
+
+  Expected string
+  Received list[FileInfo]
+
+  Previous stage
+    files.output
+```
+
+External-data diagnostic:
+
+```text
+error[GDX6103] Invalid external data
+
+  inventory.gdx:12:13
+
+  Path
+    /data/servers/2/port
+
+  Expected int
+  Found string
+
+  Declared at
+    types.gdx:5
+```
+
+## 29.5. Compilation
+
+Compilation operates on the validated execution plan.
+
+A compiled artifact may contain:
+
+- Executable scenario operations.
+- Resolved invocation contracts.
+- Compiled pure expressions and pipelines.
+- Applied trait configurations.
+- Bound slot implementations.
+- Compiled templates.
+- Static resources.
+- Source-location metadata.
+
+Compilation must preserve argument binding, ordering, presence semantics, error behavior, resource ownership, output types, cancellation and logical frames.
+
+External secret values remain external.
+
+## 29.6. Planning and dry-run
+
+A dry run may:
+
+- Evaluate inputs.
+- Inspect permitted external state.
+- Calculate intended changes.
+- Produce structured diffs.
+- Predict affected handlers.
+- Identify operations whose effects cannot be predicted.
+
+An unavailable runtime value during planning is represented internally as an unknown planned value.
+
+This state is distinct from missing and null.
+
+---
+
+# 30. Extensibility
+
+Extensibility is a first-class architectural requirement.
+
+The core grammar is independent of automation domains.
+
+## 30.1. Extension categories
+
+| Extension | Purpose |
+|---|---|
+| Command | Perform an operation |
+| Session command | Perform an operation through a session |
+| Pure function | Calculate a value |
+| Data type | Define a value contract |
+| Decoder | Convert external representations into typed values |
+| Encoder | Serialize typed values |
+| Session provider | Manage external connections |
+| Secret provider | Resolve protected dependencies |
+| Resource resolver | Load static assets |
+| Module resolver | Resolve scenario modules |
+| Policy | Provide additional execution semantics |
+| Compiler target | Produce executable artifacts |
+| Debug adapter | Integrate development tools |
+
+## 30.2. Extension declarations
+
+```gdx
+extension "godexer/ssh" as ssh
+extension "godexer/http" as http
+extension "company/inventory" as inventory
+```
+
+An extension declaration binds an available extension to a namespace.
+
+```gdx
+inventory.servers "production" as servers
+```
+
+The execution environment may provide a statically configured prelude containing commonly available extensions.
+
+Every prelude binding participates in ordinary name resolution and validation.
+
+Extension declarations must never cause untrusted executable code to be downloaded and executed merely because a file was opened or validated.
+
+## 30.3. Project manifest
+
+A project may declare extension dependencies in `godexer.yaml`.
+
+```yaml
+language: 2
+
+extensions:
+  godexer/ssh: "^1.2"
+  godexer/http: "^2.0"
+  company/inventory: "^1.4"
+```
+
+A lock file records resolved versions and artifact identities.
+
+```yaml
+extensions:
+  godexer/ssh:
+    version: 1.2.3
+
+  godexer/http:
+    version: 2.1.0
+
+  company/inventory:
+    version: 1.4.2
+```
+
+Extension discovery, installation and execution authorization are separate operations.
+
+## 30.4. Command contracts
+
+An extension publishes a machine-readable description of its operations.
+
+Illustrative manifest:
+
+```yaml
+name: ssh
+version: 1.0.0
+language: 2
+
+commands:
+  exec:
+    receiver: ssh
+    primary: cmd
+
+    arguments:
+      cmd:
+        type: list[string]
+        required: true
+
+      env:
+        type: map[string]
+
+      workdir:
+        type: string
+
+      readOnly:
+        type: bool
+        default: false
+
+      okCodes:
+        type: list[int]
+        default: [0]
+
+    result:
+      stdout:
+        type: string
+        optional: true
+
+      stderr:
+        type: string
+        optional: true
+
+      exitCode:
+        type: int?
+        optional: true
+
+    capabilities:
+      cancellation: true
+      planning: conditional
+      reconciliation: false
+```
+
+This contract permits the following operation.
+
+```gdx
+session h: ssh
+
+h.exec ["ls", "-1", dir] as ls:
+    readOnly: true
+```
+
+`receiver` identifies the required session type.
+
+The operation's primary argument, named fields and result fields are checked without executing it.
+
+## 30.5. File operation extension
+
+```yaml
+commands:
+  file:
+    receiver: ssh
+    primary: path
+
+    arguments:
+      path:
+        type: string
+        required: true
+
+      state:
+        type: string
+        required: true
+        enum:
+          - present
+          - absent
+          - directory
+
+      permissions:
+        type: int
+
+    capabilities:
+      inspection: true
+      planning: true
+      application: true
+      reconciliation: true
+      diff: true
+```
+
+The language can now express:
+
+```gdx
+h.file "/opt/application":
+    state: "directory"
+    permissions: 0o755
+```
+
+```gdx
+h.file "/tmp/obsolete":
+    state: "absent"
+```
+
+No parser modification is required.
+
+## 30.6. Pure function contracts
+
+```yaml
+functions:
+  lines:
+    arguments:
+      - name: text
+        type: string
+
+    returns: list[string]
+    pure: true
+    deterministic: true
+
+  drop:
+    typeParameters:
+      - name: T
+
+    arguments:
+      - name: items
+        type: list[T]
+
+      - name: count
+        type: int
+        minimum: 0
+
+    returns: list[T]
+    pure: true
+    deterministic: true
+
+  sort:
+    typeParameters:
+      - name: T
+        constraint: ordered
+
+    arguments:
+      - name: items
+        type: list[T]
+
+    returns: list[T]
+    pure: true
+    deterministic: true
+```
+
+A registered pure function is automatically available in pipeline syntax.
+
+No separate pipeline registration is necessary.
+
+## 30.7. Session provider contracts
+
+```yaml
+sessions:
+  ssh:
+    arguments:
+      host:
+        type: string
+        required: true
+
+      port:
+        type: int
+        default: 22
+
+      user:
+        type: string
+        required: true
+
+      identity:
+        type: secret[ssh.identity]
+        required: true
+
+    capabilities:
+      reconnect: true
+      concurrentOperations: true
+      credentialRefresh: true
+```
+
+A provider defines how session operations are acquired, executed, recovered and released.
+
+The implementation mechanism remains outside the language specification.
+
+## 30.8. Command capabilities
+
+| Capability | Responsibility |
+|---|---|
+| Validation | Check domain-specific constraints |
+| Inspection | Observe current external state |
+| Planning | Describe intended changes |
+| Application | Perform the operation |
+| Verification | Check resulting state |
+| Reconciliation | Recover after an uncertain outcome |
+| Cancellation | Stop or interrupt an operation |
+| Diff generation | Describe changes |
+| Compilation | Support a compilation target |
+
+Capability support must be explicit.
+
+Unsupported policies are rejected during validation.
+
+## 30.9. Extension limits
+
+Extensions cannot:
+
+- Introduce new grammar productions.
+- Modify lexical scoping.
+- Inject undeclared variables.
+- Override presence semantics.
+- Bypass resource requirements.
+- Redefine existing operators globally.
+- Introduce implicit external effects through pure expression functions.
+
+Custom policy names should be namespaced.
+
+## 30.10. GDX-defined extensions
+
+A reusable GDX module may provide a higher-level declarative operation by composing existing commands.
+
+```gdx
+import "./retention.gdx" as retention
+
+retention directory:
+    keep: 5
+
+    using:
+        h: remote
+```
+
+Consumers use the same invocation syntax for registered operations and GDX-defined operations.
+
+Implementation ownership and execution boundaries remain visible through contract inspection and debugging.
+
+---
+
+# 31. Standard library
+
+## 31.1. Proposed function set
+
+| Category | Functions |
+|---|---|
+| Presence | `default` |
+| Strings | `trim`, `lower`, `upper`, `split`, `join`, `lines`, `replace`, `startsWith`, `endsWith`, `contains` |
+| Collections | `len`, `at`, `first`, `last`, `flatten`, `unique`, `reverse`, `take`, `drop` |
+| Maps | `keys`, `values`, `merge`, `pick`, `omit`, `emptyMap` |
+| Ordering | `sort`, `sortBy` |
+| Numeric | `min`, `max`, `floor`, `ceil`, `round` |
+| Conversion | `parse[T]`, `convert[T]`, `bind[T]` |
+| Serialization | `json`, `yaml` |
+| Decoding | `json.decode[T]`, `yaml.decode[T]` |
+| Templates | `render` |
+| Escaping | `quote.gdx`, `escape.html`, `escape.xml`, `escape.url` |
+| Versions | `version.lt`, `version.le`, `version.eq`, `version.ge`, `version.gt` |
+
+## 31.2. Collection function contracts
+
+The functions required by the retention example have the following signatures.
+
+```text
+trim(text: string) -> string
+
+lines(text: string) -> list[string]
+
+reverse[T](items: list[T]) -> list[T]
+
+sort[T: ordered](items: list[T]) -> list[T]
+
+sortBy[T: record](
+    items: list[T],
+    field: string
+) -> list[T]
+
+take[T](
+    items: list[T],
+    count: int
+) -> list[T]
+
+drop[T](
+    items: list[T],
+    count: int
+) -> list[T]
+```
+
+### `trim`
+
+Removes leading and trailing whitespace.
+
+### `lines`
+
+Splits a string into lines, recognizing LF and CRLF.
+
+A terminal line separator does not produce an additional empty element.
+
+An empty string produces an empty list.
+
+Internal empty lines are preserved.
+
+### `reverse`
+
+Returns a new list in reverse order.
+
+### `sort`
+
+Returns a newly sorted list in ascending order.
+
+String comparison uses Unicode code-point order.
+
+Sorting is stable.
+
+### `sortBy`
+
+Returns a newly sorted list based on a declared ordered field.
+
+When a field name is statically known, the compiler validates that the field exists and is orderable.
+
+Nullable and optional keys require an explicit ordering strategy or prior normalization.
+
+### `take` and `drop`
+
+| Expression | Result |
+|---|---|
+| `take([1, 2, 3], 0)` | `[]` |
+| `take([1, 2, 3], 2)` | `[1, 2]` |
+| `take([1, 2, 3], 5)` | `[1, 2, 3]` |
+| `drop([1, 2, 3], 0)` | `[1, 2, 3]` |
+| `drop([1, 2, 3], 2)` | `[3]` |
+| `drop([1, 2, 3], 5)` | `[]` |
+| `drop([1, 2, 3], -1)` | Error |
+
+All collection-transforming functions preserve their input collections.
+
+## 31.3. Core operations
+
+| Operation | Primary argument | Purpose |
+|---|---|---|
+| `message` | `string` | Emit a public message |
+| `sleep` | `duration` | Wait with cancellation support |
+| `exec` | `list[string]` | Execute a local process |
+| `readfile` | `string` | Read a runtime file |
+| `writefile` | `string` | Manage file contents |
+| `fs.stat` | `string` | Inspect filesystem state |
+| `fs.list` | `string` | Return structured directory entries |
+| `password` | `string` | Obtain protected interactive input |
+
+SSH, HTTP, inventory, package management, databases and cloud integrations are supplied through extensions.
+
+---
+
+# 32. YAML representation
+
+GDX and strict YAML are alternative source representations of the same semantic language.
+
+## 32.1. Retention scenario
+
+```yaml
+version: 2
+
+params:
+  dir:
+    type: string
+    primary: true
+
+  keep:
+    type: int
+    default: 5
+
+requiredSessions:
+  h:
+    type: ssh
+
+commands:
+  - type: h.list
+    id: files
+    args:
+      path: ${{ dir }}
+      kind: file
+
+  - values:
+      old: >-
+        ${{ files.output
+            |> sortBy("name")
+            |> reverse
+            |> drop(keep) }}
+
+  - type: h.file
+    each:
+      as: entry
+      in: ${{ old }}
+    args:
+      path: ${{ entry.path }}
+      state: absent
+```
+
+## 32.2. Module invocation
+
+```yaml
+version: 2
+
+imports:
+  retention: ./retention.gdx
+
+requiredSessions:
+  remote:
+    type: ssh
+
+commands:
+  - type: retention
+    args:
+      dir: /opt/application/releases
+      keep: 5
+
+    using:
+      h: remote
+```
+
+The canonical YAML representation expands positional arguments to named arguments.
+
+Both command-style module invocation and explicit inclusion are resolved through the same invocation contract.
+
+## 32.3. YAML expression rules
+
+A complete expression preserves its type.
+
+```yaml
+servers: ${{ hosts }}
+port: ${{ port }}
+enabled: ${{ enabled }}
+```
+
+An interpolated string produces a string.
+
+```yaml
+url: "https://${{ host }}:${{ port }}"
+```
+
+Condition fields accept expression source directly.
+
+```yaml
+when: enabled and not maintenance
+```
+
+Literal content is available through `!literal`.
+
+```yaml
+content: !literal |
+  message "${{ preserved }}"
+```
+
+## 32.4. Representation rules
+
+| GDX | YAML |
+|---|---|
+| `primary param name: T` | `params.name.primary: true` |
+| `param name: T` | `params.name.type` |
+| Parameter default | `params.name.default` |
+| `secret name: T` | `secrets.name.type` |
+| `session name: T` | `requiredSessions.name.type` |
+| Initial `values` | `values` or first sequence entry |
+| Sequential `values` | `values` entry in `commands` |
+| Managed `sessions` | `sessions` |
+| Command | `type`, `id`, `args` |
+| `when` | `when` |
+| `each` | `each.as`, `each.in`, optional `each.key` |
+| `group` | `group`, `steps` |
+| `include` | `include`, `args`, `forward`, `using` |
+| `embed` | `embed`, `args`, `fills` |
+| `slot` | `slot`, `args`, `returns`, `default` |
+| `trait` | Entry in `traits` |
+| `use` | Entry in the ordered `use` list |
+| `template` | Entry in `templates` |
+| `handler` | Entry in `handlers` |
+| `on failure` | `onFailure` |
+| `always` | `always` |
+| `output` | `output` |
+| `outputs` | `outputs` |
+| `extension` | Entry in `extensions` |
+
+## 32.5. YAML validation
+
+The YAML frontend requires:
+
+- Explicit `version: 2`.
+- YAML 1.2 scalar interpretation.
+- Duplicate-key rejection.
+- Unknown-field rejection.
+- Explicit nulls.
+- Ordered sequences for executable steps.
+- The same presence, binding and type semantics as GDX.
+
+YAML-native merge keys are excluded.
+
+---
+
+# 33. Complete native grammar
+
+The following grammar defines the native `.gdx` source syntax.
+
+It uses EBNF notation with explicit contextual token classes.
+
+| Notation | Meaning |
+|---|---|
+| `A B` | Sequence |
+| `A \| B` | Alternative |
+| `A?` | Optional |
+| `A*` | Zero or more |
+| `A+` | One or more |
+| `(A)` | Grouping |
+| `"text"` | Literal token |
+| `NL` | Logical newline |
+| `IN` | Indentation increase |
+| `OUT` | Indentation decrease |
+| `EOF` | End of file |
+
+The grammar describes syntactic structure. Semantic checking determines whether a syntactically valid construct is permitted by its resolved contract.
+
+## 33.1. Document structure
+
+```ebnf
+File
+    = Link* Decl* Item* Output? EOF
+
+Link
+    = ("import" | "extension")
+      Path "as" ID NL
+
+Path
+    = STR | RAW
+
+QName
+    = ID ("." ID)*
+
+Decl
+    = Input
+    | Params
+    | Need
+    | Record
+    | Resources
+    | Sessions
+    | Defaults
+    | Handler
+    | Trait
+    | Template
+    | TestDecl
+
+Item
+    = Values
+    | Step
+
+Step
+    = Invoke
+    | Include
+    | Group
+    | Slot
+
+Suite
+    = NL IN Item+ OUT
+```
+
+## 33.2. Parameters and types
+
+```ebnf
+Input
+    = "primary"? Param
+
+Param
+    = "param" ID ":" Type Init? NL
+
+Params
+    = "params" ":" NL IN ParamEntry+ OUT
+
+ParamEntry
+    = "embed" QName NL
+    | "primary"? ID ":" Type Init? NL
+
+Init
+    = "=" Expr
+
+Need
+    = ("secret" | "session") ID ":" Type NL
+
+Record
+    = "type" ID Formals? ":" Members
+
+Formals
+    = "[" Names "]"
+
+Names
+    = ID ("," ID)* ","?
+
+Members
+    = NL IN Member+ OUT
+
+Member
+    = "embed" Type NL
+    | ID "?"? ":" Type Init? NL
+
+Type
+    = TID ("." ID)* TypeArgs? "?"?
+
+TypeArgs
+    = "[" Type ("," Type)* ","? "]"
+```
+
+## 33.3. Values and resources
+
+```ebnf
+Values
+    = "values" ":" Fields
+
+Resources
+    = "resources" ":" NL IN Asset+ OUT
+
+Asset
+    = ID ":" ("text" | "bytes") Path NL
+
+Sessions
+    = "sessions" ":" NL IN SessionDef+ OUT
+
+SessionDef
+    = ID ":" QName Fields
+
+Defaults
+    = "defaults" ("for" QName)? ":" Fields
+
+Handler
+    = "handler" ID ":" Suite
+```
+
+## 33.4. Traits
+
+```ebnf
+Trait
+    = "trait" ID
+      ("for" QName ("," QName)*)?
+      ":" NL IN TraitPart+ OUT
+
+TraitPart
+    = Param
+    | Use
+    | Defaults
+    | TraitKey ":" Value
+
+Use
+    = "use" QName
+      (":" Fields | NL)
+```
+
+## 33.5. Templates
+
+```ebnf
+Template
+    = "template" ID ("returns" Type)?
+      ":" NL IN TemplatePart* Body OUT
+
+TemplatePart
+    = Param
+    | Values
+    | Section
+
+Body
+    = "source" ":" Path NL
+    | ("text" | "data") ":" Value
+
+Section
+    = "section" ID ":" NL IN
+      (Each | Guard | Separator)*
+      "text" ":" Value
+      OUT
+
+Separator
+    = "separator" ":" Expr NL
+
+TestDecl
+    = "test" Path ":" NL IN
+      "template" ":" QName NL
+      "input" ":" Value
+      "expect" ":" Value
+      OUT
+```
+
+## 33.6. Command and module invocation
+
+```ebnf
+Invoke
+    = Head Expr? Alias? Tail
+
+Head
+    = ROOT ("." ID)*
+
+Alias
+    = "as" ID
+
+Tail
+    = NL
+    | ":" NL IN Part+ OUT
+
+Part
+    = Each
+    | Limit
+    | Guard
+    | Use
+    | Forward
+    | Using
+    | Fill
+    | Hook
+    | Policy
+    | Notify
+    | ArgsBlock
+    | Output
+    | ArgKey ":" Value
+
+ArgsBlock
+    = "args" ":" Fields
+
+Guard
+    = "when" ":" Expr NL
+
+Each
+    = "each" ":" ID
+      ("," ID)?
+      "in" Expr NL
+
+Limit
+    = ("concurrency" | "maxFailures")
+      ":" Expr NL
+
+Policy
+    = "policy" ":" Fields
+
+Notify
+    = "notify" ":"
+      (ID | "[" Names "]")
+      NL
+
+Hook
+    = ("on" "failure" | "always")
+      ":" Suite
+
+Output
+    = "output" ":" (Type "=")? Value
+    | "outputs" ":" Fields
+```
+
+## 33.7. Groups
+
+```ebnf
+Group
+    = "group" Path Alias?
+      ":" NL IN GroupPart+ OUT
+
+GroupPart
+    = Each
+    | Limit
+    | Guard
+    | Use
+    | Defaults
+    | Values
+    | Sessions
+    | Handler
+    | Hook
+    | Output
+    | "steps" ":" Suite
+```
+
+## 33.8. Includes and embedding
+
+```ebnf
+Include
+    = ("include" | "embed")
+      Ref Alias? Tail
+
+Ref
+    = ID
+    | Path
+
+Forward
+    = "forward" QName
+      (("only" | "except")
+      "[" Names "]")?
+      NL
+
+Using
+    = "using" ":" Fields
+
+Fill
+    = "fill" ID
+      ("with" Ref Tail
+      | Alias? ":" Impl)
+
+Impl
+    = NL IN
+      (Item+ Output? | Output)
+      OUT
+
+Slot
+    = "slot" ID Alias?
+      (NL | ":" NL IN SlotPart+ OUT)
+
+SlotPart
+    = Guard
+    | Using
+    | ArgsBlock
+    | "returns" ":" Members
+    | "default" ":" Impl
+    | "optional" ":" "true" NL
+    | SlotKey ":" Value
+```
+
+## 33.9. Values and collection construction
+
+```ebnf
+Fields
+    = NL IN Field+ OUT
+
+Field
+    = Key ":" Value
+
+Key
+    = ID
+    | STR
+    | RAW
+
+Value
+    = BLOCK
+    | Collect
+    | Construct
+    | Fields
+    | Elements
+    | Expr NL
+
+Collect
+    = "collect" NL IN CollectPart+ OUT
+
+CollectPart
+    = Each
+    | Guard
+    | "key" ":" Expr NL
+    | "item" ":" Value
+
+Construct
+    = Type NL IN (Forward | Field)+ OUT
+
+Elements
+    = NL IN (DASH Value)+ OUT
+```
+
+## 33.10. Expressions and pipelines
+
+```ebnf
+Expr
+    = Conditional ("|>" PipeCall)*
+
+PipeCall
+    = QName TypeArgs? CallArgs?
+
+Conditional
+    = Coalesce
+      ("if" Coalesce "else" Conditional)?
+
+Coalesce
+    = Or ("??" Coalesce)?
+
+Or
+    = And ("or" And)*
+
+And
+    = Not ("and" Not)*
+
+Not
+    = "not" Not
+    | Test
+
+Test
+    = Sum (
+        Compare Sum
+        | "is" ("missing" | "present" | "null" | Type)
+        | "has" "value"
+      )?
+
+Compare
+    = "=="
+    | "!="
+    | "<="
+    | ">="
+    | "<"
+    | ">"
+    | "in"
+    | "not" "in"
+
+Sum
+    = Product (("+" | "-") Product)*
+
+Product
+    = Unary (("*" | "/" | "%") Unary)*
+
+Unary
+    = "-" Unary
+    | Postfix
+
+Postfix
+    = Atom ("." ID | "[" Expr "]")*
+
+Atom
+    = Literal
+    | Call
+    | VAR
+    | "(" Expr ")"
+    | "[" ExprList? "]"
+
+Literal
+    = NUM
+    | DUR
+    | STR
+    | RAW
+    | "true"
+    | "false"
+    | "null"
+
+Call
+    = FName TypeArgs? CallArgs
+
+FName
+    = VAR ("." ID)*
+
+CallArgs
+    = "(" Args? ")"
+
+Args
+    = Arg ("," Arg)* ","?
+
+Arg
+    = (ID ":")? Expr
+
+ExprList
+    = Expr ("," Expr)* ","?
+```
+
+## 33.11. Lexical grammar
+
+```ebnf
+ID
+    = Letter (Letter | Digit)*
+
+Letter
+    = "a"…"z"
+    | "A"…"Z"
+    | "_"
+
+Digit
+    = "0"…"9"
+
+OctDigit
+    = "0"…"7"
+
+HexDigit
+    = Digit
+    | "a"…"f"
+    | "A"…"F"
+
+Integer
+    = Digit+
+
+Decimal
+    = Integer ("." Integer)?
+
+NUM
+    = "0o" OctDigit+
+    | Decimal
+
+DUR
+    = (Decimal DurationUnit)+
+
+DurationUnit
+    = "ns"
+    | "us"
+    | "ms"
+    | "s"
+    | "m"
+    | "h"
+
+STR
+    = DQuote StringPart* DQuote
+
+StringPart
+    = Escape
+    | Interpolation
+    | StringCharacter
+
+RAW
+    = SQuote RawPart* SQuote
+
+RawPart
+    = SQuote SQuote
+    | RawCharacter
+
+Escape
+    = Backslash (
+        Backslash
+        | DQuote
+        | "n"
+        | "r"
+        | "t"
+        | "u" HexDigit HexDigit HexDigit HexDigit
+      )
+
+Interpolation
+    = "$$"
+    | "$" ID
+    | "$(" Expr ")"
+
+FragmentInsertion
+    = "$[" Expr "]"
+
+BlockMarker
+    = ("f|" | "f>" | "|" | ">")
+      ("+" | "-")?
+
+Comment
+    = "#" NonNewline*
+
+DQuote
+    = U+0022
+
+SQuote
+    = U+0027
+
+Backslash
+    = U+005C
+
+Space
+    = U+0020
+
+Newline
+    = CR LF | LF
+
+CR
+    = U+000D
+
+LF
+    = U+000A
+```
+
+## 33.12. Contextual token classes
+
+The following classes are subsets of `ID`. Exclusions apply in the indicated grammar position.
+
+### `ROOT`
+
+An invocation root excludes structural statement introducers.
+
+```text
+import
+extension
+primary
+param
+params
+secret
+session
+type
+values
+resources
+sessions
+defaults
+handler
+trait
+template
+test
+group
+include
+embed
+slot
+output
+outputs
+```
+
+### `VAR`
+
+An expression root excludes literal and operator keywords.
+
+```text
+true
+false
+null
+as
+not
+and
+or
+if
+else
+is
+has
+in
+missing
+present
+```
+
+### `TID`
+
+A type root excludes:
+
+```text
+collect
+missing
+present
+null
+```
+
+`null` is represented through nullable types rather than as an ordinary declared type.
+
+### `ArgKey`
+
+An ordinary operation property excludes structural property names.
+
+```text
+each
+concurrency
+maxFailures
+when
+using
+always
+policy
+notify
+args
+output
+outputs
+```
+
+### `TraitKey`
+
+An ordinary trait property excludes:
+
+```text
+defaults
+```
+
+### `SlotKey`
+
+An ordinary slot argument excludes:
+
+```text
+when
+using
+args
+returns
+default
+optional
+```
+
+These restrictions are contextual. The same words may appear as ordinary record keys or explicitly named arguments inside `args`.
+
+## 33.13. Scanner-generated tokens
+
+| Token | Definition |
+|---|---|
+| `NL` | Logical newline |
+| `IN` | Structural indentation increase |
+| `OUT` | Structural indentation decrease |
+| `DASH` | Sequence marker at an element boundary |
+| `BLOCK` | Complete multiline scalar, including its introducing newline |
+| `EOF` | End of source |
+| `NonNewline` | Unicode scalar excluding CR and LF |
+| `StringCharacter` | Non-newline scalar excluding `"`, `\` and `$` |
+| `RawCharacter` | Non-newline scalar excluding `'` |
+
+## 33.14. Lexical processing requirements
+
+The scanner must:
+
+1. Recognize multi-character operators before their prefixes.
+2. Recognize durations before ordinary numeric tokens.
+3. Reject numeric literals followed by unrecognized identifier characters.
+4. Treat signs as unary operators.
+5. Recognize block markers only in value position at the end of a logical line.
+6. Consume block content as one `BLOCK` token.
+7. Ignore structural newlines inside balanced parentheses and brackets.
+8. Join indented pipeline continuation lines before emitting `NL`.
+9. Require whitespace between an invocation head and its primary argument.
+10. Emit an implicit final logical newline when required.
+11. Emit remaining dedents before `EOF`.
+12. Parse nested interpolation using the ordinary expression scanner.
+13. Recognize fragment insertion only in interpolated multiline text.
+14. Recognize sequence markers only at element boundaries followed by whitespace or the end of the line.
+15. Normalize compact mapping elements in block lists into equivalent nested mapping token sequences.
+
+For example:
+
+```gdx
+values:
+    users:
+        - name: "Alice"
+          enabled: true
+```
+
+is structurally equivalent to:
+
+```gdx
+values:
+    users:
+        -
+            name: "Alice"
+            enabled: true
+```
+
+## 33.15. Semantic cardinality constraints
+
+| Construct | Constraint |
+|---|---|
+| Module | Imports and extension declarations precede declarations |
+| Scenario | At most one primary parameter |
+| Scenario | At most one final output declaration |
+| Parameter | Optional invocation parameters require defaults |
+| Record field | Optional marker and default cannot coexist |
+| Invocation | At most one primary argument |
+| Invocation | At most one guard, policy and output declaration |
+| Invocation | Every input is bound at most once explicitly |
+| Group | Exactly one `steps` block |
+| Repeated operation | Exactly one `each` |
+| Collection | Exactly one `each` and one `item` |
+| Binding | At most one `forward` |
+| Include | No explicit fills |
+| Embed | At least one explicit fill |
+| Slot | At most one default implementation |
+| Slot | Optional and default implementations are mutually exclusive |
+| Trait | Compatible targets and nonconflicting configuration |
+| Template | Exactly one result body |
+| Section | Exactly one text declaration |
+| Handler | Unique name within its declaration scope |
+| Hook | At most one hook of each kind per owner |
+
+A syntactically recognized structural property cannot silently fall back to an ordinary command argument after validation fails.
+
+---
+
+# 34. Grammar ambiguity review
+
+The revised grammar was checked with a temporary chart-based parser that retains alternative parses. This allows ambiguity detection independently of ordered parser rule selection.
+
+The following ambiguities were identified and resolved.
+
+## 34.1. Module invocation versus registered command
+
+```gdx
+retention directory
+```
+
+Both use the same `Invoke` production.
+
+The symbol resolver determines whether the target is an imported scenario, registered command or session operation.
+
+Conflicting declarations are rejected before execution.
+
+**Resolution:** one syntactic representation with static target resolution.
+
+## 34.2. Invocation versus function call
+
+```gdx
+retention(dir)
+```
+
+```gdx
+retention (dir)
+```
+
+The first is invalid in statement position.
+
+The second is a command invocation with a parenthesized primary argument.
+
+Inside expressions, function-call syntax resolves exclusively to pure functions.
+
+**Resolution:** distinct expression and statement contexts with a mandatory argument separator.
+
+## 34.3. Primary argument versus result alias
+
+```gdx
+retention as cleanup
+```
+
+Without a restriction, `as` could be consumed as an expression identifier.
+
+The `VAR` token class excludes `as`.
+
+**Resolution:** the invocation has no primary argument and binds its result to `cleanup`.
+
+## 34.4. Repetition versus ordinary membership expression
+
+```gdx
+h.file entry.path:
+    each: entry in old
+    state: "absent"
+```
+
+The expression `entry in old` is independently valid as a membership test.
+
+Without contextual restrictions, the parser could recognize `each` as an ordinary argument containing that expression.
+
+The revised `ArgKey` excludes `each`.
+
+**Resolution:** `each` in an operation body always introduces iteration.
+
+A command-specific argument named `each` remains available through `args`.
+
+## 34.5. Sequential values versus command invocation
+
+```gdx
+values:
+    old: files.output
+```
+
+Without contextual restrictions, `values` could represent a command name.
+
+The `ROOT` token class excludes `values`.
+
+**Resolution:** `values` in statement position always introduces immutable bindings.
+
+## 34.6. Output declaration versus command invocation
+
+```gdx
+outputs:
+    version: release
+```
+
+The invocation grammar excludes both `output` and `outputs` as statement roots.
+
+**Resolution:** an output declaration terminates the containing scenario or implementation sequence.
+
+## 34.7. Collection projection versus typed construction
+
+```gdx
+values:
+    active: collect
+        each: server in servers
+        item: server.host
+```
+
+Without a restriction, `collect` could be recognized as a user-defined record type followed by a record constructor.
+
+The `TID` token class excludes `collect`.
+
+**Resolution:** `collect` in this position exclusively denotes a collection projection.
+
+## 34.8. Presence predicates versus type tests
+
+```gdx
+value is null
+```
+
+Without contextual type restrictions, the right-hand side could be parsed as a type named `null`.
+
+The `TID` token class excludes `missing`, `present` and `null`.
+
+**Resolution:** presence predicates and type tests have distinct syntax.
+
+## 34.9. Generic calls versus indexing
+
+```gdx
+values:
+    item: data[index]
+    users: json.decode[list[User]](body)
+```
+
+A generic function call requires a complete type argument list followed by function arguments.
+
+An indexing expression does not permit invocation of the resulting runtime value.
+
+```gdx
+values:
+    result: data[index](argument)    # Invalid
+```
+
+Pipeline stages permit omitted empty call parentheses because the pipeline already supplies the first argument.
+
+```gdx
+values:
+    users: body |> json.decode[list[User]]
+```
+
+## 34.10. Pipeline continuation versus literal block
+
+```gdx
+values:
+    items: output
+        |> trim
+        |> lines
+```
+
+```gdx
+values:
+    text: |
+        |> trim
+        |> lines
+```
+
+The first is a pipeline.
+
+The second is a literal containing two lines of text.
+
+A block marker must occupy the remainder of a value's introducing line, apart from whitespace and an optional comment.
+
+**Resolution:** the block scanner takes ownership of literal content before continuation processing.
+
+## 34.11. Trait defaults versus trait properties
+
+```gdx
+trait production for group:
+    defaults:
+        timeout: 30s
+```
+
+The `TraitKey` token class excludes `defaults`.
+
+**Resolution:** a defaults block cannot simultaneously represent an ordinary trait field.
+
+## 34.12. Optional slot versus ordinary slot input
+
+```gdx
+slot cleanup:
+    optional: true
+```
+
+The `SlotKey` token class excludes `optional`.
+
+**Resolution:** the optional marker is recognized exclusively as a structural slot property.
+
+---
+
+# 35. Resolved design decisions and removed redundancy
+
+## 35.1. Unified mechanisms
+
+| Previously considered constructs | Consolidated design |
+|---|---|
+| `let` and `values` | Sequential immutable `values` blocks |
+| Imperative `if` statements | `when` on operations and groups |
+| Imperative `for` statements | Declarative `each` |
+| Separate `parallel` statement | Concurrency limits |
+| `try/catch/finally` | `on failure` and `always` |
+| `step name = command` | `command as name` |
+| Separate command and module invocation models | Unified operation invocation |
+| Separate mapping language | Typed data templates |
+| Separate `source` and `fetch` statements | Typed scenario outputs |
+| `repeatable` and recovery policies | Single `recovery` policy |
+| Separate pipeline function registry | Ordinary pure function registry |
+| Automatic result variables | Structured operation results |
+| Dynamic template evaluation | Shared expression language |
+
+## 35.2. Retained syntactic sugar
+
+| Convenient syntax | Underlying mechanism |
+|---|---|
+| Primary argument | Explicit named binding |
+| Direct module call | Scenario invocation |
+| Pipeline | Nested pure function application |
+| Repeated command | Repeated execution scope |
+| Repeated module call | Repeated invocation scope |
+| `param` | Parameter contract entry |
+| Direct parameter identifier | `params.name` |
+| `outputs` | Record-valued output |
+| `$name` | Simple expression interpolation |
+| `section` | Text collection projection |
+| `embed` | Scenario invocation with supplied implementations |
+| `fill ... with` | Slot-bound scenario invocation |
+| `group.items` | Repeated group output collection |
+
+## 35.3. Important semantic decisions
+
+- Primary parameters are explicitly designated and never inferred from declaration order.
+- Imported module invocation and command invocation share a common grammar.
+- `values` may appear between operations.
+- Pipeline stages are restricted to pure functions.
+- Repetition binds iteration variables before evaluating the operation header.
+- Optional record attributes may remain missing.
+- Optional invocation parameters require defaults.
+- `args` preserves original presence.
+- `params` contains resolved values.
+- Resource forwarding is always explicit.
+- Traits contribute configuration without introducing hidden executable steps.
+- Session recovery is independent of operation repetition.
+- Unknown operation outcomes remain distinguishable from confirmed failures.
+- Logical execution frames survive compile-time expansion.
+
+---
+
+# 36. Compatibility and implementation roadmap
+
+## 36.1. Version 1 compatibility
+
+Existing unversioned YAML scenarios continue to use version 1 behavior.
+
+Version 2 is selected by:
+
+- The `.gdx` source format.
+- An explicit `version: 2` YAML declaration.
+
+Version 1 expressions must never be silently reinterpreted as version 2 expressions.
+
+Migration tooling may translate supported constructs and report cases requiring manual review.
+
+## 36.2. Recommended implementation order
+
+| Phase | Deliverables |
+|---|---|
+| 1 | Lexer, source locations, parser, formatter and diagnostics |
+| 2 | Types, expressions, presence, defaults and pipelines |
+| 3 | Command contracts, extension registry and invocation binding |
+| 4 | Sequential execution, immutable values and structured results |
+| 5 | Module imports, direct invocation and primary parameters |
+| 6 | External data conversion and generated invocation types |
+| 7 | Repetition, groups, concurrency and cancellation |
+| 8 | Secret providers, sessions and recovery |
+| 9 | Traits, defaults, embedding and slots |
+| 10 | Typed templates, static resources and template tests |
+| 11 | Handlers, planning, reconciliation and structured diffs |
+| 12 | Strict YAML frontend and cross-representation conformance |
+| 13 | Interactive debugging and editor integrations |
+| 14 | Ahead-of-time compilation and artifact packaging |
+
+Logical execution boundaries, source mapping and extension contracts must be represented from the earliest implementation phases.
+
+---
+
+# 37. Conformance requirements
+
+A conforming implementation must provide automated tests for at least the following cases.
+
+| Category | Expected behavior |
+|---|---|
+| Unknown identifier | Compilation error |
+| Unknown command property | Compilation error |
+| Invalid nested operation | Compilation error |
+| Required parameter omitted | Invocation error before effects |
+| Explicit null | Preserved through compatible bindings |
+| Missing optional field | Preserved through compatible bindings |
+| False, zero and empty string | Preserved as actual values |
+| `forward args` | Caller defaults excluded |
+| `forward params` | Caller defaults included |
+| Duplicate primary parameter | Compilation error |
+| Positional and named duplicate | Compilation error |
+| Primary parameter default | Applied when omitted |
+| Module without entry point | Invocation rejected |
+| Ambiguous invocation target | Compilation error |
+| Command-style module invocation | Equivalent to explicit inclusion |
+| Pipeline input mismatch | Compilation error |
+| Negative `drop` count | Validation or evaluation error |
+| Empty retention input | No removal operations |
+| Retention count exceeding input size | No removal operations |
+| Retention count equal to zero | All selected entries become candidates |
+| Conflicting traits | Compilation error |
+| Missing required slot | Compilation error |
+| Nested raw GDX | Preservation of textual content |
+| Template generation | No repeated interpolation |
+| Invalid external data | Typed diagnostic with data path |
+| Failed output transformation | No partial publication |
+| Skipped command | No argument evaluation or resource acquisition |
+| Repeated command | Same semantics as equivalent repeated group |
+| Concurrent collection | Deterministic output ordering |
+| Session borrowing | No premature resource release |
+| Connection loss before dispatch | Safe restoration |
+| Connection loss after dispatch | Unknown outcome preserved |
+| Sensitive values | Protected throughout diagnostics |
+| Handler deduplication | Once per owning scope |
+| Cancellation | No detached local operations |
+| Compiled execution | Equivalent observable semantics |
+| YAML representation | Equivalent semantic execution plan |
+| Debugging | Reconstructable logical call stack |
+
+---
+
+# 38. Specification review status
+
+The following checks were performed during preparation of Draft 2.
+
+| Check | Result |
+|---|---:|
+| Handwritten positive syntax samples | 64 accepted |
+| Generated invocation and expression combinations | 540 accepted |
+| Negative syntax samples | 48 rejected |
+| Multiple parses among accepted samples | 0 detected |
+| Primary argument binding and retention behavior checks | 16 passed |
+
+The ambiguity review used an independent temporary grammar recognizer capable of retaining multiple parses.
+
+Relaxing individual contextual token restrictions reproduced ambiguities involving `each`, `values`, `outputs`, `collect`, `is null`, trait defaults and optional slots. Restoring those restrictions eliminated the competing parses in the tested cases.
+
+These checks increase confidence in the grammar. They do not constitute a formal proof of global unambiguity or conformance of a production implementation.
+
+The remaining specification work includes:
+
+- A reference lexer covering all Unicode and interpolation edge cases.
+- Complete machine-readable extension and YAML schemas.
+- Exhaustive type-checking tests.
+- Cross-backend execution equivalence.
+- Resource recovery and cancellation tests.
+- Filesystem race handling for destructive operations.
+- Versioned extension compatibility rules.
+
+The proposed module invocation syntax, primary parameter rules, pipeline operator and contextual keyword restrictions are consolidated design decisions for Draft 2.
+
+---
+
+## Final architectural principle
+
+GDX has a small set of fundamental semantic mechanisms.
+
+- **Values** describe data.
+- **Expressions** transform data.
+- **Operations** interact with external systems.
+- **Contracts** define inputs, outputs and resource requirements.
+- **Scopes** define visibility and ownership.
+- **Composition** combines reusable behavior.
+- **Policies** define execution and recovery.
+- **Extensions** introduce domain-specific capabilities.
+
+Everything else should build upon these mechanisms.
+
+A file retention operation can begin as a seven-line scenario, evolve into a reusable GDX module and eventually become a native extension supporting inspection, planning, reconciliation and structured diffs.
+
+Its callers can retain the same public syntax throughout that evolution, provided the operation contract remains compatible.
+
+```gdx
+retention "/opt/application/releases":
+    keep: 5
+
+    using:
+        h: remote
+```
+
+**That is the intended extensibility model of GDX.**
+
+---
+
+# Appendix A. File retention
+
+### `retention.gdx`
+
+```gdx
+primary param dir: string
+param keep: int = 5
+
+session h: ssh
+
+h.list dir as files:
+    kind: "file"
+
+values:
+    old: files.output
+        |> sortBy("name")
+        |> reverse
+        |> drop(keep)
+
+h.file entry.path:
+    each: entry in old
+    state: "absent"
+```
+
+### `main.gdx`
+
+```gdx
+import "./retention.gdx" as retention
+
+session remote: ssh
+
+retention "/opt/application/releases":
+    keep: 5
+
+    using:
+        h: remote
+```
+
+### Applying the same module to multiple directories
+
+```gdx
+import "./retention.gdx" as retention
+
+param directories: list[string]
+session remote: ssh
+
+retention dir:
+    each: dir in directories
+    concurrency: 3
+    keep: 5
+
+    using:
+        h: remote
+```
+
+### Direct translation of the original scenario
+
+The original scenario can also be expressed without introducing a specialized file-listing operation.
+
+```gdx
+primary param dir: string
+param keep: int = 5
+
+session h: ssh
+
+h.exec ["ls", "-1", dir] as ls:
+    readOnly: true
+
+values:
+    old: ls.stdout
+        |> trim
+        |> lines
+        |> sort
+        |> reverse
+        |> drop(keep)
+
+h.file "$dir/$name":
+    each: name in old
+    state: "absent"
+```
+
+I would recommend the first implementation. It preserves filenames as structured data and avoids parsing command output containing arbitrary whitespace or embedded line breaks.
+
+The retention rule preserves the `keep` lexicographically greatest filenames, matching the ordering intended by the original expression. The first implementation deliberately restricts deletion to regular files. Retention by modification time requires `sortBy("modified")`.
+
+The file provider should define its hidden-file and symbolic-link behavior explicitly. For this example, `h.list` is assumed to exclude hidden entries, list immediate children and return regular files without following symbolic links.
