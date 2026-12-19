@@ -180,9 +180,9 @@ func (p *progress) report(ev engine.Event) {
 		return
 	case engine.Closed:
 		if ev.Err != nil {
-			p.printf(internallogger.WarnLevel, "the session %s on %s could not be closed: %v", ev.Session, ev.Machine, ev.Err)
+			p.printf(internallogger.WarnLevel, "the session %s (%s) could not be closed: %v", ev.Session, ev.Machine, ev.Err)
 		} else {
-			p.printf(internallogger.DebugLevel, "closed the session %s on %s", ev.Session, ev.Machine)
+			p.printf(internallogger.DebugLevel, "closed the session %s (%s)", ev.Session, ev.Machine)
 		}
 		return
 	}

@@ -10,9 +10,11 @@ import (
 	"maps"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -255,6 +257,43 @@ func TestSSH_Canceled(t *testing.T) {
 	c.Assert(out.Stdout, qt.Equals, "a\n")
 	c.Assert(time.Since(start) < 5*time.Second, qt.IsTrue)
 	c.Assert(m.Alive(), qt.IsTrue)
+}
+
+// A canceled program ends on the machine, also when the session is closed
+// at once after the cancellation, as the engine does at the end of a run.
+func TestSSH_CanceledProgramEnds(t *testing.T) {
+	c := qt.New(t)
+	server := sshtest.Start(t, sshtest.Options{Password: "open"})
+	m := open(t, host.Settings{Type: "ssh", Values: login(server)})
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for !exists(pidFile) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	_, err := m.Exec(ctx, host.Process{Args: []string{"sh", "-c", `echo $$ > "$0.tmp" && mv "$0.tmp" "$0" && exec sleep 30`, pidFile}})
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(m.Close(), qt.IsNil)
+
+	data, err := os.ReadFile(pidFile)
+	c.Assert(err, qt.IsNil)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	c.Assert(err, qt.IsNil)
+	deadline := time.Now().Add(5 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			c.Fatalf("the program %d still runs", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // A server that allows one command at a time makes the others wait.

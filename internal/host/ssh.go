@@ -285,7 +285,15 @@ func (m *remote) exec(ctx context.Context, args []string, input string) (Exit, e
 			err = &ssh.ExitMissingError{}
 		}
 	case <-ctx.Done():
-		go c.stop() // the machine can be slow, and nobody waits for it
+		// The request to end the program is sent before the operation is
+		// given up: a session that is closed right after it would drop it.
+		// The program itself is not awaited (sessions.md, section 5.1).
+		stopped := make(chan struct{})
+		go func() { c.stop(); close(stopped) }()
+		select {
+		case <-stopped:
+		case <-time.After(stopGrace): // the machine does not read
+		}
 		return Exit{Stdout: c.stdout.text(), Stderr: c.stderr.text()}, context.Cause(ctx)
 	}
 	out := Exit{Stdout: c.stdout.text(), Stderr: c.stderr.text()}
@@ -318,7 +326,6 @@ func (m *remote) start(c *command, line, input string) error {
 	}
 	defer m.release()
 	defer func() { _ = s.Close() }()
-	c.started <- s
 	in, err := s.StdinPipe()
 	if err != nil {
 		return err
@@ -327,6 +334,7 @@ func (m *remote) start(c *command, line, input string) error {
 	if err := s.Start(line); err != nil {
 		return err
 	}
+	c.started <- s // a signal before the start would reach no program
 	go func() {
 		_, _ = io.WriteString(in, input) // the program can end without reading it
 		_ = in.Close()
@@ -334,7 +342,8 @@ func (m *remote) start(c *command, line, input string) error {
 	return s.Wait()
 }
 
-// stop asks the machine to end the program, and gives it up.
+// stop asks the machine to end the program, and gives it up. It returns when
+// the request is sent, or when the program has ended or did not start.
 func (c *command) stop() {
 	select {
 	case s := <-c.started:
