@@ -17,7 +17,7 @@ func Notation(v any, t types.Type) any {
 	switch v := v.(type) {
 	case missing:
 		return map[string]any{"$missing": true}
-	case redacted:
+	case redacted, notKept: // a record holds neither (command-line.md, "History")
 		return map[string]any{"$redacted": true}
 	case unknownValue:
 		return map[string]any{"$unknown": true}

@@ -496,7 +496,7 @@ func (c *checker) selection(x *syntax.Select) ir.Expr {
 		return c.invalid(x)
 	}
 	out := &ir.Select{Node: c.node(x, types.Of(types.Any)), X: v, Name: name}
-	out.At = x.At
+	out.At, out.NameAt = x.At, x.Name.Range.Start
 	return c.field(out, x.Name.Range)
 }
 

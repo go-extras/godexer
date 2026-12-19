@@ -3,6 +3,7 @@ package engine_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -20,6 +21,7 @@ import (
 	"github.com/go-extras/godexer/internal/conformance"
 	"github.com/go-extras/godexer/internal/engine"
 	"github.com/go-extras/godexer/internal/eval"
+	"github.com/go-extras/godexer/internal/history"
 	"github.com/go-extras/godexer/internal/host"
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
@@ -35,47 +37,37 @@ func TestConformance_Run(t *testing.T) {
 
 func runCase(t *testing.T, c *conformance.RunCase) {
 	p := load(t, c.Program)
-	env, err := eval.Bind(p, record(t, c.Args))
-	if err != nil {
-		t.Fatal(err)
+	opened := make(map[string]int)
+	r := &runner{t: t, c: c, p: p, args: c.Args, world: c.World, cancelAt: c.CancelAt, opened: opened}
+	if c.Earlier != nil {
+		earlier := earlierRun(t, c, p, c.Earlier, opened)
+		var err error
+		r.resume, err = resumption(t, c, p, &earlier, c.Args, c.Unknown)
+		r.earlier = &earlier
+		if c.Status == "refused" {
+			if err == nil {
+				t.Fatal("the record was accepted, want it refused")
+			}
+			if len(c.Calls) > 0 {
+				t.Fatal("a case with a refused record performs nothing")
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	if c.CancelAt != nil {
-		time.AfterFunc(duration(t, c.CancelAt), cancel)
-	}
-	if err := eval.Secrets(p, env, record(t, c.Secrets)); err != nil {
-		t.Fatal(err)
-	}
-	w := &world{t: t, left: c.World, machines: c.Machines, opened: make(map[string]int), dry: c.DryRun}
-	e := &engine.Engine{Host: &machine{world: w, name: "local"}, Report: w.report, Open: w.open, Sessions: make(map[string]host.Machine)}
-	for name, on := range c.Sessions {
-		e.Sessions[name] = &machine{world: w, name: on}
-	}
-	var got any
-	if c.DryRun {
-		got, _, err = e.DryRun(ctx, p, env)
-	} else {
-		got, err = e.Run(ctx, p, env)
-	}
+	got, w, _, err := r.run()
 
 	w.compare(c.Calls)
 	for _, a := range w.left {
 		t.Errorf("the operation %s %v did not run", a.Operation, a.Args)
 	}
 	if c.Error != nil {
-		failure, ok := errors.AsType[*eval.Error](err)
-		if !ok || c.Status != "failed" {
+		if c.Status != "failed" {
 			t.Fatalf("got %v and the error %v, want %s", got, err, c.Error.Code)
 		}
-		c.Error.Expect(t, failure.Diagnostic)
-		var frames []string
-		for _, f := range failure.Frames {
-			frames = append(frames, f.String())
-		}
-		if !slices.Equal(frames, c.Error.Frames) {
-			t.Errorf("got the frames %v, want %v", frames, c.Error.Frames)
-		}
+		expectError(t, err, c.Error)
 		return
 	}
 	if err != nil || c.Status != "success" {
@@ -86,6 +78,143 @@ func runCase(t *testing.T, c *conformance.RunCase) {
 	}
 	if want := optional(t, c.Output, p); !reflect.DeepEqual(got, want) {
 		t.Errorf("got the output %v, want %v", got, want)
+	}
+}
+
+// runner makes one run of the scenario of a case.
+type runner struct {
+	t        *testing.T
+	c        *conformance.RunCase
+	p        *ir.Program
+	args     map[string]any
+	world    []*conformance.Answer
+	cancelAt any
+	opened   map[string]int
+	// resume continues the record earlier.
+	resume  *engine.Resume
+	earlier *history.Record
+}
+
+// run makes the run and returns its output, the scripted world, the record
+// of the run and its error.
+func (r *runner) run() (any, *world, history.Record, error) {
+	t, c, p := r.t, r.c, r.p
+	given := record(t, r.args)
+	env, err := eval.Bind(p, given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if r.cancelAt != nil {
+		time.AfterFunc(duration(t, r.cancelAt), cancel)
+	}
+	if err := eval.Secrets(p, env, record(t, c.Secrets)); err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t: t, left: r.world, machines: c.Machines, opened: r.opened, dry: c.DryRun}
+	e := &engine.Engine{Host: &machine{world: w, name: "local"}, Open: w.open, Sessions: make(map[string]host.Machine)}
+	for name, on := range c.Sessions {
+		e.Sessions[name] = &machine{world: w, name: on}
+	}
+	rec := history.Start(conformance.Entry, "user", "box", nil)
+	rec.Describe(digest(c.Program), given, e.Machines(p))
+	if r.earlier != nil {
+		rec.Continue(r.earlier)
+	}
+	e.Report = func(ev engine.Event) { w.report(ev); rec.Report(ev) }
+	e.Resume = r.resume
+	var got any
+	if c.DryRun {
+		got, _, err = e.DryRun(ctx, p, env)
+	} else {
+		got, err = e.Run(ctx, p, env)
+	}
+	return got, w, roundTrip(t, rec.Finish(err)), err
+}
+
+// earlierRun makes the earlier run of a resumed run and returns its record.
+func earlierRun(t *testing.T, c *conformance.RunCase, p *ir.Program, e *conformance.Earlier, opened map[string]int) history.Record {
+	t.Helper()
+	r := &runner{t: t, c: c, p: p, args: c.Args, world: e.World, cancelAt: e.CancelAt, opened: opened}
+	if e.Args != nil {
+		r.args = e.Args
+	}
+	if e.Earlier != nil {
+		before := earlierRun(t, c, p, e.Earlier, opened)
+		var err error
+		if r.resume, err = resumption(t, c, p, &before, r.args, e.Unknown); err != nil {
+			t.Fatal(err)
+		}
+		r.earlier = &before
+	}
+	_, w, rec, err := r.run()
+	for _, a := range w.left {
+		t.Errorf("the operation %s %v of the earlier run did not run", a.Operation, a.Args)
+	}
+	if rec.Status != history.Failed {
+		t.Fatalf("the earlier run has the status %s, want failed", rec.Status)
+	}
+	if e.Error != nil {
+		expectError(t, err, e.Error)
+	}
+	return rec
+}
+
+// resumption tests a record and makes a run that continues it.
+func resumption(t *testing.T, c *conformance.RunCase, p *ir.Program, rec *history.Record, args map[string]any, decision string) (*engine.Resume, error) {
+	t.Helper()
+	e := &engine.Engine{Host: host.Local{}, Sessions: make(map[string]host.Machine)}
+	for name, on := range c.Sessions {
+		e.Sessions[name] = &machine{name: on}
+	}
+	if err := history.Check(rec, digest(c.Program), record(t, args), e.Machines(p)); err != nil {
+		return nil, err
+	}
+	earlier, err := history.Earlier(rec, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &engine.Resume{Earlier: earlier, Decision: decision}, nil
+}
+
+// digest returns the digests of the files of a case.
+func digest(p conformance.Program) history.Program {
+	files := p.Files
+	if files == nil {
+		files = map[string]string{conformance.Entry: p.Source}
+	}
+	return history.Digest(conformance.Entry, files)
+}
+
+// roundTrip writes a record as JSON and reads it again, as a tool does.
+func roundTrip(t *testing.T, rec history.Record) history.Record {
+	t.Helper()
+	data, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out history.Record
+	if err := history.Decode(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// expectError compares the error of a run with the one that a case requires.
+func expectError(t *testing.T, err error, want *conformance.Error) {
+	t.Helper()
+	failure, ok := errors.AsType[*eval.Error](err)
+	if !ok {
+		t.Fatalf("got the error %v, want %s", err, want.Code)
+	}
+	want.Expect(t, failure.Diagnostic)
+	var frames []string
+	for _, f := range failure.Frames {
+		frames = append(frames, f.String())
+	}
+	if !slices.Equal(frames, want.Frames) {
+		t.Errorf("got the frames %v, want %v", frames, want.Frames)
 	}
 }
 

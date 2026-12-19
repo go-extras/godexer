@@ -49,6 +49,16 @@ type execution struct {
 	// leftOut says that a dry run leaves the operation out, because one of
 	// its policies is unknown.
 	leftOut bool
+	// inner is the scope of the steps inside the execution and of its
+	// hooks.
+	inner scope
+	// In a resumed run: the entry of the record for the execution, if it
+	// is an operation; guarded says that the guard is not evaluated again,
+	// and restart that a group or a module invocation starts again
+	// (resume.md, sections 4 and 5.2).
+	prior   *Entry
+	guarded bool
+	restart bool
 }
 
 // execute runs a step, for every element of its collection if it has one.
@@ -63,7 +73,19 @@ func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, 
 	ev.Operation, ev.Span, ev.Depth = x.Name, x.Span, depthOf(ctx)
 	b.describe(ev)
 	s := &execution{run: r, Execution: x, body: b, env: env, event: ev, result: newResult(), began: began}
-	applies, err := s.guard()
+	sc := scopeOf(ctx)
+	ev.In = sc.in
+	s.inner = scope{in: append(slices.Clip(sc.in), Location{Span: x.Span, Index: ev.Index, Key: ev.Key}), fresh: sc.fresh}
+	if r.Resume != nil {
+		if d, over := s.fromRecord(ctx, sc); over {
+			return d
+		}
+		s.inner.fresh = s.inner.fresh || s.restart
+	}
+	applies, err := true, error(nil)
+	if !s.guarded {
+		applies, err = s.guard()
+	}
 	if r.dry && errors.Is(err, eval.ErrUnknown) {
 		return s.unknown()
 	}
@@ -75,13 +97,15 @@ func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, 
 		return done{result: s.result, err: err}
 	}
 	s.started = time.Now()
-	tolerated, err := s.work(ctx)
+	tolerated, err := s.work(within(ctx, s.inner))
 	if s.result.state == stateUnknown {
 		return s.unknown()
 	}
 	if err != nil {
 		s.result.fail(err)
 	}
+	ev.Tolerated, ev.Repeatable = tolerated && err != nil, s.repeatable()
+	ev.Anew = ev.Anew || s.isOperation()
 	sum := s.result.effects()
 	switch {
 	case err != nil:
@@ -169,7 +193,7 @@ func (s *execution) work(around context.Context) (tolerated bool, err error) {
 	if s.dry && err != nil && passes(around, s.command(), err) {
 		return false, s.pass(err)
 	}
-	if around.Err() != nil && isInterruption(err) {
+	if around.Err() != nil && isInterruption(err) || never(err) {
 		return false, err
 	}
 	return policy[bool](s, "allowFail"), err
@@ -231,11 +255,14 @@ func limited(x ir.Expr, env *eval.Env, check func(any) error) (any, error) {
 func (s *execution) tries(ctx context.Context) error {
 	start := time.Now()
 	var earlier effects // of the tries before the last one
+	if s.prior != nil { // the earlier run counts like a try (resume.md, section 4)
+		earlier.add(takenResult(s.prior).effects())
+	}
 	defer func() {
 		if s.result.state != statePlanned || s.event.Machine != "" {
 			s.result.duration = time.Since(start)
 		}
-		if s.result.attempts > 1 {
+		if s.result.attempts > 1 || s.prior != nil {
 			earlier.add(s.result.effects())
 			s.result.changed = earlier.aggregate()
 		}
@@ -348,8 +375,11 @@ func (s *execution) conclude(env *eval.Env) error {
 	env.Set(s.Result, s.result.value())
 	var err error
 	s.result.output, err = eval.Eval(s.Output, env)
-	if errors.Is(err, eval.ErrUnknown) {
+	switch {
+	case errors.Is(err, eval.ErrUnknown):
 		s.result.output, err = rt.Unknown, nil
+	case eval.NotKept(err): // resume.md, section 7.2
+		s.result.output, err = rt.NotKept, nil
 	}
 	s.decoding = err != nil
 	return err
@@ -457,6 +487,8 @@ func (s *execution) again(ctx context.Context, err error) bool {
 // category returns the kind of a failure, or "" if it is never tried again.
 func (s *execution) category(err error) string {
 	switch {
+	case never(err):
+		return ""
 	case s.decoding:
 		return "decode"
 	case slices.Contains(final, codeOf(err)):
@@ -486,13 +518,17 @@ func codeOf(err error) string {
 func (s *execution) hooks(ctx context.Context) (effects, error) {
 	var sum effects
 	var first error
+	sc := s.inner
+	if s.isOperation() && !s.event.Taken && !s.event.Done {
+		sc.fresh = true // the hooks of a performed operation (resume.md, section 5.1)
+	}
 	hook := func(name string, steps []ir.Step) {
 		if len(steps) == 0 {
 			return
 		}
 		env := eval.NewEnv(s.env)
 		env.Set(s.Final, s.result.value())
-		inner := s.enterFrame(deeper(forHooks(ctx)), &Frame{Kind: FrameHook, Name: name, Span: s.Span, Index: -1, Caller: s.env})
+		inner := s.enterFrame(within(deeper(forHooks(ctx)), sc), &Frame{Kind: FrameHook, Name: name, Span: s.Span, Index: -1, Caller: s.env})
 		more, err := s.sequence(inner, steps, env)
 		lost := sum.lost
 		sum.add(more)
@@ -572,9 +608,13 @@ func (o *operation) prepareModule(env *eval.Env) (map[string]any, error) {
 			continue
 		}
 		var err error
-		if given[i], err = eval.Eval(b.Value, env); errors.Is(err, eval.ErrUnknown) {
+		given[i], err = eval.Eval(b.Value, env)
+		switch {
+		case errors.Is(err, eval.ErrUnknown):
 			given[i] = rt.Unknown
-		} else if err != nil {
+		case eval.NotKept(err):
+			given[i] = rt.NotKept
+		case err != nil:
 			return o.args, err
 		}
 	}
@@ -584,6 +624,9 @@ func (o *operation) prepareModule(env *eval.Env) (map[string]any, error) {
 	}
 	if o.dry {
 		o.inner.AllowUnknown()
+	}
+	if o.Resume != nil {
+		o.inner.AllowNotKept()
 	}
 	for i, b := range o.op.Using {
 		o.inner.Set(b.Need, given[i])
@@ -615,9 +658,10 @@ func (o *operation) skips(ctx context.Context) (bool, error) {
 }
 
 // evaluate computes the arguments. In a dry run an argument can be unknown
-// on its own (dry-run.md, section 3.3).
+// on its own (dry-run.md, section 3.3). In a resumed run an argument of a
+// module can be not kept (resume.md, section 7.2).
 func (o *operation) evaluate(env *eval.Env) error {
-	if !o.dry {
+	if !o.dry && (o.Resume == nil || o.op.Module == nil) {
 		v, err := eval.Eval(o.op.Args, env)
 		o.args, _ = v.(map[string]any)
 		return err
@@ -628,6 +672,8 @@ func (o *operation) evaluate(env *eval.Env) error {
 		switch {
 		case errors.Is(err, eval.ErrUnknown):
 			o.args[f.Name], o.unknown = rt.Unknown, true
+		case eval.NotKept(err):
+			o.args[f.Name] = rt.NotKept
 		case err != nil:
 			return err
 		case v != rt.Missing:
@@ -662,6 +708,9 @@ func (o *operation) acquire(ctx context.Context) error {
 	if known, ok := errors.AsType[*host.Error](err); ok {
 		return failure(o.op.Span, known.Code, known.Error())
 	}
+	if eval.NotKept(err) {
+		return err
+	}
 	return o.stopped(ctx, err)
 }
 
@@ -677,7 +726,7 @@ func (o *operation) within(err error) error {
 
 func (o *operation) perform(ctx context.Context, _ *eval.Env, res *result) error {
 	if o.op.Module != nil { // gdx.md, section 13.14
-		sum, out, err := o.program(deeper(ctx), o.op.Module, o.inner)
+		sum, out, err := o.program(deeper(ctx), o.op.Module, o.inner, false)
 		res.output = out
 		res.of(sum, err)
 		if err != nil {
@@ -777,7 +826,7 @@ func (g *group) perform(ctx context.Context, env *eval.Env, res *result) error {
 		err = g.handlers(ctx, g.group.Handlers, inner, &sum)
 	}
 	if err == nil {
-		res.output, err = sum.output(g.group.Output, inner)
+		res.output, err = sum.output(g.group.Output, inner, true)
 	}
 	res.of(sum, err)
 	return err

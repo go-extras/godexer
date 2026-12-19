@@ -81,6 +81,7 @@ func (s *Stream) step(out map[string]any, ev engine.Event) {
 	set("attempt", ev.Attempt, ev.Attempt > 0)
 	set("handler", ev.Handler, ev.Handler != "")
 	set("state", ev.State, ev.State != "")
+	set("taken", true, ev.Taken)
 	set("wait", rt.Format(ev.Wait), ev.Kind == engine.Waiting)
 	set("args", notation(ev.Args), ev.Kind == engine.Started && len(ev.Args) > 0)
 	set("result", notation(ev.Result), ev.Result != nil)

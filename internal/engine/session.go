@@ -33,6 +33,10 @@ type session struct {
 	// unknown says that a setting is unknown in a dry run. The session is
 	// never opened.
 	unknown bool
+	// notKept is the error of a setting that reads a value that a resumed
+	// run did not keep. An operation that needs the session fails with it
+	// (resume.md, section 7.2).
+	notKept error
 }
 
 // opening is an attempt to open a session, which several operations can
@@ -77,6 +81,10 @@ func (r *run) session(item *ir.Session, env *eval.Env) (*session, error) {
 	values, err := eval.Eval(item.Settings, env)
 	if errors.Is(err, eval.ErrUnknown) {
 		out.unknown = true
+		return out, nil
+	}
+	if eval.NotKept(err) {
+		out.notKept = err
 		return out, nil
 	}
 	if err != nil {
@@ -135,6 +143,9 @@ func (s *session) ready() bool {
 func (s *session) acquire(ctx context.Context, ev *Event) (host.Machine, error) {
 	if s.fixed != nil {
 		return s.fixed, nil
+	}
+	if s.notKept != nil {
+		return nil, s.notKept
 	}
 	for {
 		m, o, mine := s.current()

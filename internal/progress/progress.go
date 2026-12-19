@@ -55,7 +55,7 @@ type step struct {
 
 // counts are the numbers of operations that ended, by their status.
 type counts struct {
-	ok, changed, done, skipped, failed, planned, unknown int
+	ok, changed, done, taken, skipped, failed, planned, unknown int
 }
 
 // Report shows an event. Steps can report at the same time.
@@ -149,7 +149,7 @@ func (p *Progress) finished(ev engine.Event) {
 		p.linef(internallogger.ErrorLevel, ev.Depth, "- %s ... %s", p.name(ev), p.detail(ev, status))
 	}
 	for _, stream := range []string{"stdout", "stderr"} {
-		if text, _ := ev.Result[stream].(string); text != "" {
+		if text, _ := ev.Result[stream].(string); text != "" && !ev.Taken {
 			p.linef(level, ev.Depth+1, "%s of %s:", stream, ev.Operation)
 			for l := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
 				p.linef(level, ev.Depth+1, "| %s", l)
@@ -161,6 +161,9 @@ func (p *Progress) finished(ev engine.Event) {
 // statusOf names the status of a step that ended: ok, changed, done (changed
 // is not known), skipped, failed, or the state of a dry run.
 func statusOf(ev engine.Event) string {
+	if ev.Taken { // a resumed run: the result is that of the earlier run
+		return "taken"
+	}
 	if ev.State != "" {
 		return ev.State
 	}
@@ -190,6 +193,9 @@ func (p *Progress) detail(ev engine.Event, status string) string {
 		out += fmt.Sprintf(", try %d", ev.Attempt)
 	}
 	d, _ := ev.Result["duration"].(time.Duration)
+	if ev.Taken {
+		d = 0
+	}
 	if d = d.Round(time.Millisecond); d >= time.Second || d > 0 && p.level.Allows(internallogger.DebugLevel) {
 		out += ", " + d.String()
 	}
@@ -204,6 +210,8 @@ func (c *counts) add(status string) {
 		c.changed++
 	case "done":
 		c.done++
+	case "taken":
+		c.taken++
 	case "skipped":
 		c.skipped++
 	case "failed":
@@ -221,12 +229,12 @@ func (p *Progress) Finish(error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	c := p.count
-	total := c.ok + c.changed + c.done + c.skipped + c.failed + c.planned + c.unknown
+	total := c.ok + c.changed + c.done + c.taken + c.skipped + c.failed + c.planned + c.unknown
 	parts := []string{plural(total, "operation")}
 	for _, n := range []struct {
 		n    int
 		name string
-	}{{c.changed, "changed"}, {c.ok, "ok"}, {c.done, "done"}, {c.skipped, "skipped"}, {c.planned, "planned"}, {c.unknown, "unknown"}, {c.failed, "failed"}} {
+	}{{c.changed, "changed"}, {c.ok, "ok"}, {c.done, "done"}, {c.taken, "taken"}, {c.skipped, "skipped"}, {c.planned, "planned"}, {c.unknown, "unknown"}, {c.failed, "failed"}} {
 		if n.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n.n, n.name))
 		}

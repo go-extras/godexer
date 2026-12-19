@@ -20,13 +20,15 @@ type Env struct {
 	vars   map[*ir.Var]any
 	// unknowns says that values can be rt.Unknown, in a dry run.
 	unknowns bool
+	// notKept says that values can be rt.NotKept, in a resumed run.
+	notKept bool
 }
 
 // NewEnv returns an Env inside parent, which can be nil.
 func NewEnv(parent *Env) *Env {
 	e := &Env{parent: parent, vars: make(map[*ir.Var]any)}
 	if parent != nil {
-		e.unknowns = parent.unknowns
+		e.unknowns, e.notKept = parent.unknowns, parent.notKept
 	}
 	return e
 }
@@ -38,6 +40,18 @@ func (e *Env) AllowUnknown() { e.unknowns = true }
 
 // Unknowns reports whether values of e can be rt.Unknown.
 func (e *Env) Unknowns() bool { return e != nil && e.unknowns }
+
+// AllowNotKept lets the values of e and of the Envs that are made inside it
+// be rt.NotKept (resume.md, section 7.2). An expression that reads such a
+// value fails with diag.ValueNotKept.
+func (e *Env) AllowNotKept() { e.notKept = true }
+
+// NotKept reports whether err says that an expression read a value that a
+// resumed run did not keep.
+func NotKept(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	return ok && e.Code == diag.ValueNotKept
+}
 
 // ErrUnknown is the error of an expression that reads a value that is
 // unknown in a dry run.
@@ -86,8 +100,11 @@ func (e *Env) Visible() []*ir.Var {
 // has no value. An error is a *diag.Diagnostic.
 func Eval(x ir.Expr, env *Env) (any, error) {
 	evaluate := eval
-	if env.Unknowns() {
+	switch {
+	case env.Unknowns():
 		evaluate = evalDry
+	case env != nil && env.notKept:
+		evaluate = evalResumed
 	}
 	v, err := evaluate(x, env)
 	if fault, ok := errors.AsType[*rt.Fault](err); ok {
@@ -208,6 +225,64 @@ func evalDry(x ir.Expr, env *Env) (any, error) {
 		return v, err
 	}
 	return eval(x, env)
+}
+
+// evalResumed evaluates an expression in a resumed run. A value that is read
+// in full must be kept (resume.md, section 7.2).
+func evalResumed(x ir.Expr, env *Env) (any, error) {
+	switch x.(type) {
+	case *ir.Ref, *ir.Select, *ir.Index:
+		v, err := kept(x, env)
+		if err == nil && rt.HasNotKept(v) {
+			return nil, notKeptAt(x)
+		}
+		return v, err
+	}
+	return eval(x, env)
+}
+
+// kept evaluates a selection in a resumed run. It reads only what is
+// selected.
+func kept(x ir.Expr, env *Env) (any, error) {
+	switch x := x.(type) {
+	case *ir.Ref:
+		return env.Get(x.Var), nil
+	case *ir.Select, *ir.Index:
+	default:
+		return Eval(x, env)
+	}
+	parts := ir.Children(x)
+	v, err := kept(parts[0], env)
+	if err != nil {
+		return nil, err
+	}
+	if v == rt.NotKept {
+		return nil, notKeptAt(parts[0])
+	}
+	values := []any{v}
+	if len(parts) > 1 {
+		i, err := Eval(parts[1], env)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, i)
+	}
+	return apply(x, values)
+}
+
+// notKeptAt is the error of a selection that leads to a value that is not
+// kept: at the name of the field, the opening bracket, or the name.
+func notKeptAt(x ir.Expr) error {
+	at := x.Base().Span
+	at.Start = x.Base().At
+	if s, ok := x.(*ir.Select); ok && s.NameAt.Line > 0 {
+		at.Start = s.NameAt
+	}
+	at.End = at.Start
+	return &Error{Diagnostic: diag.Diagnostic{
+		Span: at, Code: diag.ValueNotKept,
+		Message: "the record of the earlier run does not hold this value, so a resumed run cannot read it",
+	}}
 }
 
 // selected evaluates a selection in a dry run. It reads only what is

@@ -110,6 +110,7 @@ const (
 	NoMatchingCase         = "GDX4010"
 	InvalidComputedPattern = "GDX4011"
 	LimitExceeded          = "GDX4012"
+	ValueNotKept           = "GDX4013"
 )
 
 // Codes for the execution of operations.
@@ -147,6 +148,11 @@ const (
 	AuthenticationFailed = "GDX5303"
 	ConnectionLost       = "GDX5304"
 	ElevationFailed      = "GDX5305"
+)
+
+// Codes for resumed runs.
+const (
+	UnknownOutcome = "GDX5401"
 )
 
 // Codes for external data.
