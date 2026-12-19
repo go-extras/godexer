@@ -195,7 +195,7 @@ An engine never shows the value of an expression that is not public. In events, 
 | Where | Rule |
 |---|---|
 | The arguments of an operation in an event | A value that is not public is redacted. A list or a block that is written in place is redacted part by part; the keys of a map stay |
-| A command line | It is the list of its words. A word with an insertion that is not public is redacted as a whole word |
+| A command line | It is the list of its words. A word with an insertion that is not public is redacted as a whole word. If the line also inserts a list, the number of its words is known only during the run, and an engine may redact the whole list instead |
 | A script | Its text is shown: it holds no value. A variable whose insertion is not public is redacted, like every such entry of `env`. If the `env` of the invocation is redacted as a whole, so is the `env` with the variables |
 | The pieces of the output of a process | None are reported for a stream whose result field is sensitive |
 | The message of an error | It never contains the value of an expression that is not public. An evaluation error that would quote such a value quotes nothing |

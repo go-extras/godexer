@@ -183,7 +183,7 @@ The plan holds the `exec`, and an engine performs nothing else. The events and t
 | A command of the script was not found | `GDX5101`. The shell ends with the code 127 |
 | The shell itself was not found | `GDX5102` |
 
-In a dry run (gdx.md, section 29.6) a command line and `sh` count as the `exec` that they are.
+In a dry run ([dry-run.md](dry-run.md)) a command line and `sh` count as the `exec` that they are.
 
 ---
 
