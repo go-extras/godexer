@@ -367,6 +367,16 @@ cases:
 
       output: configFile
     output: /opt/app/config/app.yaml
+  - name: defaults in the order of their declaration
+    args: {s: x, b: y}
+    source: |
+      param s: string
+      param a: int = parse[int](s + b)
+      param b: string = c
+      param c: string = "$(parse[float](s))"
+
+      output: ["$a", b, c]
+    error: {code: GDX4006, at: "2:16"}
   - name: values in any order
     source: |
       values:

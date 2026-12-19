@@ -313,6 +313,18 @@ cases:
 
       output: render(double, "x")
     error: {code: GDX4006, at: "4:14"}
+  - name: defaults of a template in the order of their declaration
+    source: |
+      template t:
+          param s: string
+          param a: int = parse[int](s + b)
+          param b: string = c
+          param c: string = "$(parse[float](s))"
+
+          text: "$a $b $c"
+
+      output: render(t, s: "x", b: "y")
+    error: {code: GDX4006, at: "3:20"}
   - name: error in an argument of a template
     source: |
       template greeting:
