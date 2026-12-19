@@ -1,0 +1,308 @@
+# Sensitive values, secrets and sessions (secrets.md and sessions.md)
+cases:
+  - name: secret in a message
+    source: |
+      secret token: string
+
+      message "Token: $token"
+    error: {code: GDX2401, at: "3:9"}
+  - name: secret in a process argument
+    source: |
+      secret token: string
+
+      exec ["tool", "--token", token]
+    error: {code: GDX2401, at: "3:26"}
+  - name: secret in a process argument with expose
+    source: |
+      secret token: string
+
+      exec ["tool", "--token", expose(token)]
+
+      exec ["tool", expose("--token=$token")]
+
+      exec ["tool", "--token=$(expose(token))"]
+    ok: true
+  - name: marked and sensitive parts together
+    source: |
+      secret token: string
+
+      secret other: string
+
+      exec ["tool", "$(expose(token))$other"]
+    error: {code: GDX2401, at: "5:15"}
+  - name: protected sinks
+    source: |
+      secret token: string
+
+      exec ["tool"]:
+          stdin: token
+
+          env:
+              TOKEN: token
+
+      writefile "/etc/tool.conf":
+          content: "token=$token\n"
+    ok: true
+  - name: level of a name
+    source: |
+      secret token: string
+
+      values:
+          line: "token=$token"
+
+      message line
+    error: {code: GDX2401, at: "6:9"}
+  - name: length of a secret
+    source: |
+      secret token: string
+
+      message "$(len(token))"
+    error: {code: GDX2401, at: "3:9"}
+  - name: secret in a description
+    source: |
+      secret token: string
+
+      exec ["a"]:
+          description: "Using $token"
+    error: {code: GDX2401, at: "4:18"}
+  - name: secret in a guard
+    source: |
+      secret token: string
+
+      message "A token is given":
+          when: token != ""
+    ok: true
+  - name: marked field of a result
+    source: |
+      exec ["gen"] as g:
+          sensitive: ["stdout"]
+
+      message g.stderr
+
+      message g.stdout
+    error: {code: GDX2401, at: "6:9"}
+  - name: output from a marked field
+    source: |
+      exec ["gen"] as g:
+          sensitive: true
+          output: trim(result.stdout)
+
+      message g.output
+    error: {code: GDX2401, at: "5:9"}
+  - name: result of an operation is public
+    source: |
+      secret token: string
+
+      exec ["tool"] as r:
+          stdin: token
+
+      message r.stdout
+    ok: true
+  - name: secret as an argument of a module
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        secret token: string
+
+        lib:
+            name: token
+      lib.gdx: |
+        param name: string
+
+        message name
+    error: {code: GDX2401, at: "6:11"}
+  - name: secret of a module that is not bound
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib
+      lib.gdx: |
+        secret token: string
+
+        exec ["tool"]:
+            stdin: token
+    error: {code: GDX2206, at: "3:1"}
+  - name: secret of a list type
+    source: |
+      secret tokens: list[string]
+
+      message "x"
+    error: {code: GDX2301, at: "1:16"}
+  - name: session over ssh
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.exec ["uname"]
+
+      remote.writefile "/etc/motd":
+          content: "hi\n"
+    ok: true
+  - name: setting that ssh does not have
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+              hots: "x"
+
+      remote.exec ["uname"]
+    error: {code: GDX2202, at: "8:9"}
+  - name: required setting not given
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              identity: key
+
+      remote.exec ["uname"]
+    error: {code: GDX2203, at: "4:5"}
+  - name: ssh without a way to log in
+    source: |
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+
+      remote.exec ["uname"]
+    error: {code: GDX2203, at: "2:5"}
+  - name: port outside its limits
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+              port: 70000
+
+      remote.exec ["uname"]
+    error: {code: GDX4005, at: "8:15"}
+  - name: secret as the name of the machine
+    source: |
+      secret token: string
+
+      sessions:
+          remote: ssh
+              host: token
+              user: "deploy"
+              password: token
+
+      remote.exec ["uname"]
+    error: {code: GDX2401, at: "5:15"}
+  - name: operation that host does not have
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.reboot "now"
+    error: {code: GDX2004, at: "9:8"}
+  - name: session as a value
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      message remote
+    error: {code: GDX2402, at: "9:9"}
+  - name: session of a type that the module does not accept
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        sessions:
+            here: local
+
+        lib:
+            using:
+                target: here
+      lib.gdx: |
+        session target: ssh
+
+        target.exec ["deploy"]
+    error: {code: GDX2301, at: "8:17"}
+  - name: session for an interface
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        secret key: ssh.identity
+
+        sessions:
+            remote: ssh
+                host: "web01"
+                user: "deploy"
+                identity: key
+
+        sessions:
+            here: local
+
+            admin: sudo
+                via: remote
+
+        lib:
+            using:
+                target: here
+
+        lib:
+            using:
+                target: admin
+      lib.gdx: |
+        session target: host
+
+        target.exec ["deploy"]
+    ok: true
+  - name: required session that is not bound
+    files:
+      main.gdx: |
+        import "./lib.gdx" as lib
+
+        lib
+      lib.gdx: |
+        session target: host
+
+        target.exec ["deploy"]
+    error: {code: GDX2206, at: "3:1"}
+  - name: session through a session that is declared later
+    source: |
+      sessions:
+          admin: sudo
+              via: here
+
+          here: local
+
+      admin.exec ["id"]
+    error: {code: GDX2009, at: "3:14"}
+  - name: session used outside its group
+    source: |
+      group "g":
+          sessions:
+              here: local
+
+          steps:
+              here.exec ["a"]
+
+      here.exec ["b"]
+    error: {code: GDX2009, at: "8:1"}

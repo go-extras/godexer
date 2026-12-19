@@ -10,8 +10,9 @@ import (
 )
 
 // Check tests the value of an argument against the limits of the contract
-// and the rules of operations.md, section 2.
-func (c *Command) Check(a *CommandArg, v any) error {
+// and the rules of operations.md, section 2. It does not look at the fields
+// of a record, which have limits of their own.
+func (a *CommandArg) Check(v any) error {
 	if v == nil || v == rt.Missing {
 		return nil
 	}
@@ -31,16 +32,14 @@ func (c *Command) Check(a *CommandArg, v any) error {
 			return fmt.Errorf("a list of %d or more elements is needed", a.MinItems)
 		}
 	}
-	if rule := rules[c.Name+" "+a.Name]; rule != nil {
-		return rule(v)
-	}
-	if a.Name == "path" && c.Interface == "host" {
-		return checkPath(v)
+	if a.rule != nil {
+		return a.rule(v)
 	}
 	return nil
 }
 
-// rules has the limits that a contract cannot state.
+// rules has the limits that a contract cannot state, by the names of the
+// operation and the argument.
 var rules = map[string]func(v any) error{
 	"exec cmd": func(v any) error {
 		list, _ := v.([]any)

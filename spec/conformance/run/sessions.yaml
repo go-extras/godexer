@@ -1,0 +1,480 @@
+# Sensitive values, secrets and sessions (secrets.md and sessions.md)
+cases:
+  - name: secret reaches the machine and is not reported
+    source: |
+      secret token: string
+
+      exec ["tool", "login", "--token", expose(token)]:
+          stdin: token
+
+          env:
+              TOKEN: token
+    secrets: {token: "s3cr3t"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool", "login", "--token", "s3cr3t"], stdin: "s3cr3t", env: {"$map": {TOKEN: "s3cr3t"}}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool", "login", "--token", {"$redacted": true}], stdin: {"$redacted": true}, env: {"$map": {TOKEN: {"$redacted": true}}}}
+  - name: name that is redacted as a whole
+    source: |
+      secret token: string
+
+      values:
+          command: ["tool", "--token", expose(token)]
+
+      exec command
+    secrets: {token: "s3cr3t"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["tool", "--token", "s3cr3t"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: {"$redacted": true}}
+  - name: sensitive output
+    source: |
+      exec ["gen"] as g:
+          sensitive: ["stdout"]
+          output: trim(result.stdout)
+
+      output: g.output
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["gen"]}
+        result: {exitCode: 0, stdout: "abc\n", stderr: ""}
+    status: success
+    output: {"$redacted": true}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["gen"]}
+  - name: sensitive content of a file
+    source: |
+      secret token: string
+
+      writefile "/etc/tool.conf" as conf:
+          content: "token=$token\n"
+
+      output: conf.changed
+    secrets: {token: "s3cr3t"}
+    world:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/tool.conf", content: "token=s3cr3t\n"}
+        result: {changed: true}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/tool.conf", content: {"$redacted": true}}
+  - name: secret of a module
+    files:
+      main.gdx: |
+        import "./login.gdx" as login
+
+        secret token: string
+
+        login:
+            using:
+                token: "Bearer $token"
+      login.gdx: |
+        secret token: string
+
+        exec ["registry", "login"]:
+            stdin: token
+    secrets: {token: "s3cr3t"}
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["registry", "login"], stdin: "Bearer s3cr3t"}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - module: login.gdx
+        args: {}
+      - machine: local
+        operation: exec
+        args: {cmd: ["registry", "login"], stdin: {"$redacted": true}}
+        file: login.gdx
+  - name: session is opened at its first use and closed at the end
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      message "before"
+
+      remote.exec ["uname"]
+
+      remote.exec ["id"]
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world:
+      - machine: web01
+        operation: exec
+        args: {cmd: ["uname"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: web01
+        operation: exec
+        args: {cmd: ["id"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - operation: message
+        args: {text: "before"}
+      - open: web01
+      - machine: web01
+        operation: exec
+        args: {cmd: ["uname"]}
+      - machine: web01
+        operation: exec
+        args: {cmd: ["id"]}
+      - close: web01
+  - name: session that is not used is not opened
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      message "nothing to do"
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world: []
+    status: success
+    calls:
+      - operation: message
+        args: {text: "nothing to do"}
+  - name: sudo through ssh
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      sessions:
+          admin: sudo
+              via: remote
+
+      admin.exec ["id"]
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}, "web01-root": {type: "sudo", via: "web01", settings: {user: "root"}}}
+    world:
+      - machine: web01-root
+        operation: exec
+        args: {cmd: ["id"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - open: web01
+      - open: web01-root
+      - machine: web01-root
+        operation: exec
+        args: {cmd: ["id"]}
+      - close: web01-root
+      - close: web01
+  - name: machine that answers at the second try
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.exec ["uname"]:
+          policy:
+              attempts: 2
+              delay: 5s
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}, open: [{failure: {code: "GDX5301"}}, {}]}}
+    world:
+      - machine: web01
+        operation: exec
+        args: {cmd: ["uname"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - open: web01
+      - wait: {"$duration": "5s"}
+      - open: web01
+      - machine: web01
+        operation: exec
+        args: {cmd: ["uname"]}
+      - close: web01
+  - name: tries of the session to open a connection
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+              reconnect:
+                  attempts: 3
+                  delay: 2s
+
+      remote.exec ["uname"]
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}, open: [{failure: {code: "GDX5301"}}, {failure: {code: "GDX5301"}}, {}]}}
+    world:
+      - machine: web01
+        operation: exec
+        args: {cmd: ["uname"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - open: web01
+      - wait: {"$duration": "2s"}
+      - open: web01
+      - wait: {"$duration": "2s"}
+      - open: web01
+      - machine: web01
+        operation: exec
+        args: {cmd: ["uname"]}
+      - close: web01
+  - name: rejected key is not tried again
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.exec ["uname"]:
+          policy:
+              attempts: 3
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}, open: [{failure: {code: "GDX5302"}}]}}
+    world: []
+    status: failed
+    error: {code: GDX5302, at: "9:1"}
+    calls:
+      - open: web01
+  - name: connection lost while a process runs
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.exec ["migrate"] as m:
+          policy:
+              allowFail: true
+
+      outputs:
+          status: m.status
+          outcome: m.outcome
+          code: m.error.code if m.failed else ""
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world:
+      - machine: web01
+        operation: exec
+        args: {cmd: ["migrate"]}
+        failure: {code: "GDX5304"}
+    status: success
+    output: {status: "failed", outcome: "unknown", code: "GDX5304"}
+    calls:
+      - open: web01
+      - machine: web01
+        operation: exec
+        args: {cmd: ["migrate"]}
+  - name: lost connection and recovery by retry
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.exec ["status"] as s:
+          readOnly: true
+
+          policy:
+              attempts: 2
+              recovery: "retry"
+
+      output: s.succeeded
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world:
+      - machine: web01
+        operation: exec
+        args: {cmd: ["status"]}
+        failure: {code: "GDX5304"}
+      - machine: web01
+        operation: exec
+        args: {cmd: ["status"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: true
+    calls:
+      - open: web01
+      - machine: web01
+        operation: exec
+        args: {cmd: ["status"]}
+      - open: web01
+      - machine: web01
+        operation: exec
+        args: {cmd: ["status"]}
+      - close: web01
+  - name: lost connection and reconcile
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.writefile "/etc/motd" as w:
+          content: "hi\n"
+
+          policy:
+              attempts: 2
+              recovery: "reconcile"
+
+      output: w.changed
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world:
+      - machine: web01
+        operation: writefile
+        args: {path: "/etc/motd"}
+        failure: {code: "GDX5304"}
+      - machine: web01
+        operation: writefile
+        args: {path: "/etc/motd"}
+        result: {changed: false}
+    status: success
+    output: null
+    calls:
+      - open: web01
+      - machine: web01
+        operation: writefile
+        args: {path: "/etc/motd"}
+      - open: web01
+      - machine: web01
+        operation: writefile
+        args: {path: "/etc/motd"}
+      - close: web01
+  - name: machine that cannot be reached, among several
+    files:
+      main.gdx: |
+        import "./deploy.gdx" as deploy
+
+        param servers: list[string]
+
+        secret key: ssh.identity
+
+        group "Servers" as rollout:
+            each: server in servers
+
+            sessions:
+                remote: ssh
+                    host: server
+                    user: "deploy"
+                    identity: key
+
+            steps:
+                deploy as done:
+                    using:
+                        target: remote
+
+                    policy:
+                        allowFail: true
+
+            outputs:
+                server: server
+                status: done.status
+                code: done.error.code if done.failed else ""
+
+        output: rollout.items
+      deploy.gdx: |
+        session target: host
+
+        target.exec ["deploy"]
+    args: {servers: ["a", "b"]}
+    secrets: {key: "PRIVATE KEY"}
+    machines: {a: {type: "ssh", settings: {host: "a"}}, b: {type: "ssh", settings: {host: "b"}, open: [{failure: {code: "GDX5301"}}]}}
+    world:
+      - machine: a
+        operation: exec
+        args: {cmd: ["deploy"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: [{server: "a", status: "success", code: ""}, {server: "b", status: "failed", code: "GDX5301"}]
+    calls:
+      - module: deploy.gdx
+        args: {}
+      - open: a
+      - machine: a
+        operation: exec
+        args: {cmd: ["deploy"]}
+        file: deploy.gdx
+      - close: a
+      - module: deploy.gdx
+        args: {}
+      - open: b
+  - name: canceled run closes its sessions
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.exec ["backup"]
+
+      message "after"
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world:
+      - machine: web01
+        operation: exec
+        args: {cmd: ["backup"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+        duration: {"$duration": "10s"}
+    cancelAt: {"$duration": "3s"}
+    status: failed
+    error: {code: GDX5004, at: "9:1"}
+    calls:
+      - open: web01
+      - machine: web01
+        operation: exec
+        args: {cmd: ["backup"]}
+      - close: web01

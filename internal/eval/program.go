@@ -1,6 +1,9 @@
 package eval
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
 )
@@ -14,6 +17,27 @@ func Bind(p *ir.Program, args map[string]any) (*Env, error) {
 	}
 	given, _ := supplied.(map[string]any)
 	return Params(p, given)
+}
+
+// Secrets gives the secrets of a scenario their values. The values have the
+// types of the secrets: a string or bytes.
+func Secrets(p *ir.Program, env *Env, values map[string]any) error {
+	var missing []string
+	for _, n := range p.Needs {
+		if n.Session != "" {
+			continue
+		}
+		v, ok := values[n.Var.Name]
+		if !ok || !rt.Is(v, n.Var.Type) {
+			missing = append(missing, n.Var.Name)
+			continue
+		}
+		env.Set(n.Var, v)
+	}
+	if missing != nil {
+		return fmt.Errorf("no value for the secrets %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // Params computes the defaults of the parameters that are not given. The

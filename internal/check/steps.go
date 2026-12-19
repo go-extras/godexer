@@ -51,7 +51,9 @@ func (c *checker) checkSteps(steps []step, order stepOrder) []ir.Step {
 		batch = nil
 	}
 	for _, s := range steps {
-		if _, isBlock := s.(*block); isBlock || order == sequential {
+		_, isBlock := s.(*block)
+		_, isSessions := s.(*sessions)
+		if isBlock || isSessions || order == sequential {
 			publish()
 		}
 		out = append(out, s.check(c))
@@ -184,8 +186,9 @@ func (c *checker) execution(x *syntax.Common, out *ir.Execution, fn func()) {
 	out.MaxFailures = c.limit(x.MaxFailures)
 	c.within(nil, func() {
 		if x.Each != nil {
-			out.Each.Key = c.variable(x.Each.Key, key)
-			out.Each.Value = c.variable(x.Each.Value, value)
+			level := ir.LevelOf(out.Each.In)
+			out.Each.Key = c.variable(x.Each.Key, key, level)
+			out.Each.Value = c.variable(x.Each.Value, value, level)
 		}
 		var known facts
 		if x.When != nil {
@@ -201,7 +204,7 @@ func (c *checker) limit(x syntax.Expr) ir.Expr {
 	if x == nil {
 		return nil
 	}
-	v := c.property(x, intType)
+	v := c.public(x, intType)
 	c.constantLimit(v, contract.AtLeastOne)
 	return v
 }
@@ -242,11 +245,11 @@ func elementTypes(in ir.Expr, ok bool) (key, value types.Type) { //nolint:revive
 }
 
 // variable declares a name of "each". id can be nil.
-func (c *checker) variable(id *syntax.Ident, t types.Type) *ir.Var {
+func (c *checker) variable(id *syntax.Ident, t types.Type, level ir.Level) *ir.Var {
 	if id == nil {
 		return nil
 	}
-	v := &ir.Var{Name: id.Name, Type: t, Span: c.span(id.Range)}
+	v := &ir.Var{Name: id.Name, Type: t, Level: level, Span: c.span(id.Range)}
 	c.declare(&binding{name: id, v: v})
 	return v
 }
@@ -271,6 +274,9 @@ func (c *checker) policies(x *syntax.Invoke, cmd *contract.Command, out *ir.Op, 
 		v := c.value(f.Value, &p.Type)
 		if !c.assign(v, p.Type) {
 			continue
+		}
+		if !conditions {
+			c.sink(v, publicSink)
 		}
 		c.constantLimit(v, p.Check)
 		if word, _ := constant(v); p.Name == "recovery" && word == "reconcile" && cmd != nil && !cmd.Reconciles {
@@ -298,7 +304,7 @@ func (c *checker) hooks(x *syntax.Common, out *ir.Execution, t types.Type) {
 	if x.OnFailure == nil && x.Always == nil {
 		return
 	}
-	out.Final = &ir.Var{Name: "result", Type: t, Span: out.Span, Result: true}
+	out.Final = &ir.Var{Name: "result", Type: t, Span: out.Span, Result: true, Sensitive: out.Sensitive}
 	check := func(steps []syntax.Step) (checked []ir.Step) {
 		c.within(nil, func() {
 			c.scope.names["result"] = &binding{v: out.Final}
@@ -312,12 +318,18 @@ func (c *checker) hooks(x *syntax.Common, out *ir.Execution, t types.Type) {
 // published gives the name of a step the type of its result. one is the type
 // of the result of one execution.
 func (n *name) published(out *ir.Execution, one types.Type) {
+	hidden := out.Sensitive
 	if out.Each != nil {
-		_, out.Items = one.Field("output")
+		if _, out.Items = one.Field("output"); slices.Contains(hidden, "output") {
+			hidden = append(slices.Clone(hidden), "items")
+		}
 		out.Var = n.bind(repeatedType(one), false)
-		return
+	} else {
+		out.Var = n.bind(one, out.When == nil && !toleratesFailure(out.Policies))
 	}
-	out.Var = n.bind(one, out.When == nil && !toleratesFailure(out.Policies))
+	if out.Var != nil {
+		out.Var.Sensitive = hidden
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -337,20 +349,20 @@ func (g *group) check(c *checker) ir.Step {
 	}
 	var one types.Type
 	c.execution(&x.Common, &out.Execution, func() {
-		out.Description = c.property(x.Name, stringType)
+		out.Description = c.public(x.Name, stringType)
 		order := sequential
 		if n, known := constant(out.Concurrency); x.Each == nil && x.Concurrency != nil && (!known || n != int64(1)) {
 			order, out.Parallel = parallel, true
 		}
 		c.within(nil, func() {
-			steps := make([]syntax.Step, 0, len(x.Values)+len(x.Steps))
-			for _, v := range x.Values {
-				steps = append(steps, v)
-			}
-			out.Steps = c.checkSteps(c.declareSteps(append(steps, x.Steps...)), order)
+			head := c.declareHead(x)
+			steps := c.declareSteps(x.Steps)
+			out.Head = c.checkSteps(head, sequential)
+			out.Steps = c.checkSteps(steps, order)
 			if x.Output != nil {
 				out.Output = c.output(x.Output)
 			}
+			out.Sensitive = sensitiveOutput(out.Output)
 		})
 		one = resultType("the group", typeOfOutput(out.Output), nil)
 		c.hooks(&x.Common, &out.Execution, one)
@@ -362,7 +374,6 @@ func (g *group) check(c *checker) ir.Step {
 func (c *checker) supportedGroup(x *syntax.Group) bool {
 	return c.supported(x, []unsupportedPart{
 		{x.Defaults != nil, "defaults are"},
-		{x.Sessions != nil, "sessions are"},
 		{x.Handlers != nil, "handlers are"},
 		{x.Uses != nil, "traits are"},
 	})
@@ -439,8 +450,11 @@ func (s *choice) check(c *checker) ir.Step {
 	}
 	everywhere := len(values) == len(x.Cases)
 	out.Var = s.bind(resultType("match", output, nil), everywhere)
-	if out.Var != nil && !everywhere {
-		out.Var.Result = false // a success does not say that there is an output
+	if out.Var != nil {
+		out.Var.Sensitive = sensitiveOutput(values...)
+		if !everywhere {
+			out.Var.Result = false // a success does not say that there is an output
+		}
 	}
 	return out
 }
@@ -504,6 +518,11 @@ func boundInside(steps []syntax.Step) map[string]bool {
 			for _, v := range s.Values {
 				for _, f := range v.Fields {
 					out[f.Key] = true
+				}
+			}
+			for _, block := range s.Sessions {
+				for _, item := range block.Items {
+					add(item.Name)
 				}
 			}
 		case *syntax.MatchStep:

@@ -74,6 +74,8 @@ func (c *checker) file(f *syntax.File) {
 	for _, d := range declared {
 		c.resolveDecl(d)
 	}
+	needs := c.declareNeeds(f)
+	head := c.declareSessions(f)
 	steps := c.declareSteps(f.Steps)
 	for _, fn := range c.defaults {
 		fn()
@@ -85,6 +87,10 @@ func (c *checker) file(f *syntax.File) {
 		c.checkTemplate(t)
 	}
 	c.checkTests(f)
+	for _, b := range needs {
+		b.later = false
+	}
+	p.Head = c.checkSteps(head, sequential)
 	p.Steps = c.checkSteps(steps, sequential)
 	if f.Output != nil {
 		p.Output = c.output(f.Output)
@@ -141,15 +147,8 @@ func (c *checker) unsupported(f *syntax.File) {
 	}
 	for _, d := range f.Decls {
 		switch d := d.(type) {
-		case *syntax.Param, *syntax.Params, *syntax.TypeDecl, *syntax.Template, *syntax.Resources, *syntax.Test:
-		case *syntax.Need:
-			report(d, "secrets and sessions are")
-			c.foreign[d.Name.Name] = true
-		case *syntax.Sessions:
-			report(d, "sessions are")
-			for _, s := range d.Items {
-				c.foreign[s.Name.Name] = true
-			}
+		case *syntax.Param, *syntax.Params, *syntax.TypeDecl, *syntax.Template, *syntax.Resources, *syntax.Test,
+			*syntax.Need, *syntax.Sessions:
 		default:
 			report(d, "this declaration is")
 		}
@@ -331,7 +330,7 @@ func (c *checker) declareBlock(fields []*syntax.Field) *block {
 		b.resolve = func() {
 			x := c.value(f.Value, nil)
 			if c.finish(x) {
-				b.v.Type, b.v.Maybe = x.Base().Type, x.Base().Maybe
+				b.v.Type, b.v.Maybe, b.v.Level = x.Base().Type, x.Base().Maybe, ir.LevelOf(x)
 			}
 			bl.let.Vars = append(bl.let.Vars, b.v)
 			bl.let.Values = append(bl.let.Values, x)

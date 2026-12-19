@@ -19,6 +19,15 @@ import (
 // Local is the machine that runs the program.
 type Local struct{}
 
+// Name implements Machine.
+func (Local) Name() string { return "local" }
+
+// Alive implements Machine.
+func (Local) Alive() bool { return true }
+
+// Close implements Machine.
+func (Local) Close() error { return nil }
+
 // ReadFile implements Host.
 func (Local) ReadFile(ctx context.Context, path string) (string, error) {
 	var data []byte
@@ -50,7 +59,7 @@ func (Local) WriteFile(_ context.Context, f File) (bool, error) {
 	if err != nil {
 		return false, fileError(err)
 	}
-	mode := fileMode(0o644)
+	mode := fileMode(f.newMode())
 	old, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -59,11 +68,8 @@ func (Local) WriteFile(_ context.Context, f File) (bool, error) {
 		return false, fileError(err)
 	case !old.Mode().IsRegular():
 		return false, &Error{Code: diag.WrongFileKind, Msg: path + " is not a regular file"}
-	default:
+	case f.Permissions == nil:
 		mode = old.Mode() & permissionBits
-	}
-	if f.Permissions != nil {
-		mode = fileMode(*f.Permissions)
 	}
 	same := false
 	if old != nil {

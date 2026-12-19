@@ -128,6 +128,15 @@ const (
 	NotText          = "GDX5205"
 )
 
+// Codes for sessions.
+const (
+	HostUnreachable      = "GDX5301"
+	HostKeyRejected      = "GDX5302"
+	AuthenticationFailed = "GDX5303"
+	ConnectionLost       = "GDX5304"
+	ElevationFailed      = "GDX5305"
+)
+
 // Codes for external data.
 const (
 	MalformedDocument    = "GDX6101"

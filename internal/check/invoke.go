@@ -34,7 +34,7 @@ func (op *operation) check(c *checker) ir.Step {
 	var one types.Type // invalid if the target is unknown
 	c.execution(&x.Common, &out.Execution, func() {
 		if x.Description != nil {
-			out.Description = c.property(x.Description, stringType)
+			out.Description = c.public(x.Description, stringType)
 		}
 		c.policies(x, cmd, out, false)
 		if cmd == nil {
@@ -46,6 +46,8 @@ func (op *operation) check(c *checker) ir.Step {
 			}
 		} else {
 			out.Args = c.arguments(x, cmd)
+			out.Mask = ir.MaskOf(out.Args)
+			c.using(x, out)
 			one = c.result(x, cmd, out)
 		}
 		c.hooks(&x.Common, &out.Execution, one)
@@ -76,6 +78,11 @@ func nameOf(x *syntax.Invoke) string {
 // there is none (gdx.md, section 13.10).
 func (c *checker) target(x *syntax.Invoke, op *ir.Op) *contract.Command {
 	m := c.self.at(c.project, x.Path)
+	if x.Path == nil && x.Form == syntax.Direct {
+		if b := c.scope.find(x.Name.Parts[0]); b != nil && b.session != nil {
+			return c.operationOf(b, x.Name, op)
+		}
+	}
 	switch {
 	case x.Path != nil:
 		if m == nil {
@@ -93,7 +100,7 @@ func (c *checker) target(x *syntax.Invoke, op *ir.Op) *contract.Command {
 		c.reportf(diag.UnknownCommand, x.Name.Range, "unknown module %q", op.Name)
 		return nil
 	default:
-		return c.registered(x.Name)
+		return c.registered(x.Name, 0, contract.Commands())
 	}
 	if slices.ContainsFunc(c.project.diags, func(d diag.Diagnostic) bool { return d.Span.File == m.name }) {
 		return nil // a module with an error has no contract
@@ -119,33 +126,43 @@ func moduleContract(name string, p *ir.Program) *contract.Command {
 	}
 	if p.Output != nil {
 		out.Output = &p.Output.Base().Type
+		out.Sensitive = sensitiveOutput(p.Output)
 	}
 	return out
 }
 
-// registered returns the contract of a registered operation. If there is
-// none, the error is at the first part of the name with which it is no
-// longer the beginning of a known name (gdx.md, section 12.9).
-func (c *checker) registered(name *syntax.QName) *contract.Command {
-	if cmd := contract.Commands()[name.String()]; cmd != nil {
+// registered returns the contract of a registered operation, which the name
+// has from the part first on. If there is none, the error is at the first
+// part of the name with which it is no longer the beginning of a known name
+// (gdx.md, section 12.9).
+func (c *checker) registered(name *syntax.QName, first int, commands map[string]*contract.Command) *contract.Command {
+	parts := name.Parts[first:]
+	if cmd := commands[strings.Join(parts, ".")]; cmd != nil {
 		if slices.Contains(notImplemented, cmd.Name) {
 			c.reportf(diag.NotSupported, name.Range, "the operation %s is not supported yet", cmd.Name)
 		}
 		return cmd
 	}
-	known := slices.Sorted(maps.Keys(contract.Commands()))
+	if first == 0 && c.inner[parts[0]] && len(parts) > 1 {
+		c.reportf(diag.NotVisible, name.Range, "%q belongs to the inside of another step", parts[0])
+		return nil
+	}
+	known := slices.Sorted(maps.Keys(commands))
 	at := 0
-	for i := range name.Parts {
-		prefix := strings.Join(name.Parts[:i+1], ".") + "."
+	for i := range parts {
+		prefix := strings.Join(parts[:i+1], ".") + "."
 		if !slices.ContainsFunc(known, func(k string) bool { return strings.HasPrefix(k+".", prefix) }) {
 			break
 		}
-		if at = i + 1; at == len(name.Parts) {
+		if at = i + 1; at == len(parts) {
 			at = 0 // only the beginning of a name
 		}
 	}
-	known = append(known, slices.Collect(maps.Keys(c.modules))...)
-	c.reportf(diag.UnknownCommand, partOf(name, at), "unknown operation %q%s", name, suggest(name.String(), known))
+	if first == 0 {
+		known = append(known, slices.Collect(maps.Keys(c.modules))...)
+	}
+	text := strings.Join(parts, ".")
+	c.reportf(diag.UnknownCommand, partOf(name, first+at), "unknown operation %q%s", text, suggest(text, known))
 	return nil
 }
 
@@ -178,27 +195,45 @@ func (c *checker) arguments(x *syntax.Invoke, cmd *contract.Command) *ir.Record 
 		Node: x, typ: t, forward: x.Forward, fields: fields, at: headOf(x), unknown: diag.UnknownArgument,
 	})
 	c.finish(args)
-	c.argumentLimits(args, cmd)
+	for _, f := range args.Fields {
+		c.argument(f, cmd.Arg(f.Name))
+	}
 	return args
 }
 
-// argumentLimits checks the constant arguments against their limits. An
-// argument with an error of its own is skipped.
-func (c *checker) argumentLimits(args *ir.Record, cmd *contract.Command) {
-	for _, f := range args.Fields {
-		c.constantLimit(f.Value, func(v any) error {
-			if err := cmd.Check(cmd.Arg(f.Name), v); err != nil {
-				return fmt.Errorf("%s: %w", f.Name, err)
-			}
-			return nil
-		})
+// argument checks whether an argument or a setting accepts the level of its
+// value, and a constant value against the limits. A value with an error of
+// its own is skipped.
+func (c *checker) argument(f *ir.Field, a *contract.CommandArg) {
+	c.sink(f.Value, a.Sink)
+	c.limitsOf(f, a)
+}
+
+func (c *checker) limitsOf(f *ir.Field, a *contract.CommandArg) {
+	if rec, ok := f.Value.(*ir.Record); ok && a.Fields != nil {
+		for _, part := range rec.Fields {
+			i := slices.IndexFunc(a.Fields, func(b *contract.CommandArg) bool { return b.Name == part.Name })
+			c.limitsOf(part, a.Fields[i])
+		}
+		return
 	}
+	c.constantLimit(f.Value, func(v any) error {
+		if err := a.Check(v); err != nil {
+			return fmt.Errorf("%s: %w", f.Name, err)
+		}
+		return nil
+	})
 }
 
 // result checks the conditions and the output of an operation, which read
 // its result, and returns the type of the result that it publishes.
 func (c *checker) result(x *syntax.Invoke, cmd *contract.Command, op *ir.Op) types.Type {
 	op.Result = &ir.Var{Name: "result", Type: resultType(cmd.Name, cmd.Output, cmd.Result), Span: op.Span, Result: true}
+	hidden, all := c.sensitive(x)
+	op.Result.Sensitive = slices.Concat(cmd.Sensitive, hidden)
+	if all {
+		op.Result.Sensitive = fieldsOfContract(cmd)
+	}
 	c.within(succeeded(op.Result), func() {
 		c.scope.names["result"] = &binding{v: op.Result}
 		c.policies(x, cmd, op, true)
@@ -206,10 +241,19 @@ func (c *checker) result(x *syntax.Invoke, cmd *contract.Command, op *ir.Op) typ
 			op.Output = c.output(x.Output)
 		}
 	})
-	if op.Output == nil {
-		return op.Result.Type
+	published := op.Result.Type
+	op.Sensitive = op.Result.Sensitive
+	if op.Output != nil {
+		published = resultType(cmd.Name, typeOfOutput(op.Output), cmd.Result)
+		// The level of the output is its own, and not that of the output
+		// that it replaces.
+		op.Sensitive = slices.DeleteFunc(slices.Clone(op.Sensitive), func(name string) bool { return name == "output" })
+		if all || slices.Contains(hidden, "output") || ir.LevelOf(op.Output) != ir.Public {
+			op.Sensitive = append(op.Sensitive, "output")
+		}
 	}
-	return resultType(cmd.Name, typeOfOutput(op.Output), cmd.Result)
+	c.sensitiveNames(x, published, op.Result.Type)
+	return published
 }
 
 // supportedInvocation reports the parts of an invocation that are not
@@ -217,9 +261,7 @@ func (c *checker) result(x *syntax.Invoke, cmd *contract.Command, op *ir.Op) typ
 func (c *checker) supportedInvocation(x *syntax.Invoke) bool {
 	return c.supported(x, []unsupportedPart{
 		{x.Form == syntax.EmbedFill, "slots are"},
-		{x.Sensitive != nil, "sensitive results are"},
 		{x.Uses != nil, "traits are"},
 		{x.Notify != nil, "handlers are"},
-		{x.Using != nil, "secrets and sessions are"},
 	})
 }

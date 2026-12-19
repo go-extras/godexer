@@ -260,8 +260,9 @@ func (c *checker) collect(x *syntax.Collect, want *types.Type) ir.Expr {
 	c.scope = newScope(outer)
 	defer func() { c.scope = outer }()
 	key, value := elementTypes(out.In, ok)
-	out.Index = c.variable(x.Each.Key, key)
-	out.Value = c.variable(x.Each.Value, value)
+	level := ir.LevelOf(out.In)
+	out.Index = c.variable(x.Each.Key, key, level)
+	out.Value = c.variable(x.Each.Value, value, level)
 	var known facts
 	if x.When != nil {
 		out.When = c.expr(x.When)
@@ -273,7 +274,7 @@ func (c *checker) collect(x *syntax.Collect, want *types.Type) ir.Expr {
 		if x.Key != nil {
 			kind = types.Map
 			out.Key = c.expr(x.Key)
-			ok = c.fit(out.Key, stringType) && ok
+			ok = c.fit(out.Key, stringType) && c.sink(out.Key, publicSink) && ok
 		}
 		out.Item = c.value(x.Item, elemOf(want, kind))
 	})

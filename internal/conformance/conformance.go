@@ -131,13 +131,29 @@ type EvaluateCase struct {
 type RunCase struct {
 	Program `yaml:",inline"`
 	Args    map[string]any `yaml:"args"`
-	World   []*Answer      `yaml:"world"`
+	// Secrets has the values of the secrets, and Sessions the names of the
+	// machines for the required sessions.
+	Secrets  map[string]any      `yaml:"secrets"`
+	Sessions map[string]string   `yaml:"sessions"`
+	Machines map[string]*Machine `yaml:"machines"`
+	World    []*Answer           `yaml:"world"`
 	// CancelAt is the time at which the run is canceled, or nil.
 	CancelAt any     `yaml:"cancelAt"`
 	Status   string  `yaml:"status"`
 	Output   any     `yaml:"output"`
 	Error    *Error  `yaml:"error"`
 	Calls    []*Call `yaml:"calls"`
+}
+
+// Machine is a scripted machine (spec/sessions.md, section 9).
+type Machine struct {
+	Type     string         `yaml:"type"`
+	Settings map[string]any `yaml:"settings"`
+	Via      string         `yaml:"via"`
+	// Open has an entry for each try to open a session.
+	Open []struct {
+		Failure *Error `yaml:"failure"`
+	} `yaml:"open"`
 }
 
 // Call is an operation that a run performs.
@@ -149,8 +165,11 @@ type Call struct {
 	Args        map[string]any `yaml:"args"`
 	Description *string        `yaml:"description"`
 	// Wait is a wait between two tries. Interleaved has sequences that run
-	// at the same time. Each is the only key of its entry.
+	// at the same time. Open and Close have the name of a machine whose
+	// session is opened or closed. Each is the only key of its entry.
 	Wait        any       `yaml:"wait"`
+	Open        string    `yaml:"open"`
+	Close       string    `yaml:"close"`
 	Interleaved [][]*Call `yaml:"interleaved"`
 }
 

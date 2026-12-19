@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/check"
 	"github.com/go-extras/godexer/internal/conformance"
 	"github.com/go-extras/godexer/internal/engine"
@@ -39,8 +41,14 @@ func runCase(t *testing.T, c *conformance.RunCase) {
 	if c.CancelAt != nil {
 		time.AfterFunc(duration(t, c.CancelAt), cancel)
 	}
-	w := &world{t: t, left: c.World}
-	e := &engine.Engine{Host: w, Report: w.report}
+	if err := eval.Secrets(p, env, record(t, c.Secrets)); err != nil {
+		t.Fatal(err)
+	}
+	w := &world{t: t, left: c.World, machines: c.Machines, opened: make(map[string]int)}
+	e := &engine.Engine{Host: &machine{world: w, name: "local"}, Report: w.report, Open: w.open, Sessions: make(map[string]host.Machine)}
+	for name, on := range c.Sessions {
+		e.Sessions[name] = &machine{world: w, name: on}
+	}
 	got, err := e.Run(ctx, p, env)
 
 	w.compare(c.Calls)
@@ -64,6 +72,9 @@ func runCase(t *testing.T, c *conformance.RunCase) {
 	}
 	if err != nil || c.Status != "success" {
 		t.Fatalf("got the error %v, want the status %s", err, c.Status)
+	}
+	if p.Output != nil {
+		got = eval.Redact(got, ir.MaskOf(p.Output))
 	}
 	if want := optional(t, c.Output, p); !reflect.DeepEqual(got, want) {
 		t.Errorf("got the output %v, want %v", got, want)
@@ -95,6 +106,9 @@ func optional(t *testing.T, v any, p *ir.Program) any {
 	if p.Output == nil {
 		return rt.Missing
 	}
+	if want := value(t, v); ir.LevelOf(p.Output) != ir.Public {
+		return want
+	}
 	out, err := rt.Bind(value(t, v), p.Output.Base().Type, "")
 	if err != nil {
 		t.Fatal(err)
@@ -120,31 +134,41 @@ func record(t *testing.T, m map[string]any) map[string]any {
 	return out
 }
 
-// world is a scripted machine.
+// world has the scripted machines of a case.
 type world struct {
-	t  *testing.T
-	mu sync.Mutex
+	t        *testing.T
+	machines map[string]*conformance.Machine
+	mu       sync.Mutex
 	// left has the entries of the script that were not used.
-	left  []*conformance.Answer
-	calls []*started
+	left   []*conformance.Answer
+	opened map[string]int // how often a session of a machine was opened
+	calls  []*conformance.Call
 }
 
-// started is an entry of the log: an operation that started, or a wait.
-type started struct {
-	engine.Event
-	answered bool
-}
-
+// report writes the events into the log, in the form of the cases.
 func (w *world) report(ev engine.Event) {
-	if ev.Kind == engine.Finished || ev.Group {
+	if ev.Group {
 		return
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.calls = append(w.calls, &started{Event: ev})
+	switch ev.Kind {
+	case engine.Waiting:
+		w.log(&conformance.Call{Wait: ev.Wait})
+	case engine.Started:
+		c := &conformance.Call{Machine: ev.Machine, Args: ev.Args, File: ev.Span.File, Description: &ev.Description}
+		if c.Module = ev.Module; c.Module == "" {
+			c.Operation = ev.Operation
+		}
+		w.log(c)
+	}
 }
 
-// compare checks the operations that started.
+func (w *world) log(c *conformance.Call) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls = append(w.calls, c)
+}
+
+// compare checks the log.
 func (w *world) compare(want []*conformance.Call) {
 	w.t.Helper()
 	got := w.calls
@@ -154,28 +178,26 @@ func (w *world) compare(want []*conformance.Call) {
 			continue
 		}
 		if len(got) == 0 {
-			w.t.Errorf("%s did not run", describe(c))
+			w.t.Errorf("%s did not happen", describe(c))
 			continue
 		}
-		if problem := w.differs(got[0], c); problem != "" {
-			w.t.Error(problem)
+		if !w.fits(got[0], c) {
+			w.t.Errorf("got %s, want %s", describe(got[0]), describe(c))
 		}
 		got = got[1:]
 	}
-	for _, ev := range got {
-		w.t.Errorf("unexpected operation %s %v", ev.Operation, ev.Args)
+	for _, c := range got {
+		w.t.Errorf("unexpected: %s", describe(c))
 	}
 }
 
 // interleaved takes the entries of sequences that ran at the same time from
 // the start of the log.
-func (w *world) interleaved(got []*started, sequences [][]*conformance.Call) []*started {
+func (w *world) interleaved(got []*conformance.Call, sequences [][]*conformance.Call) []*conformance.Call {
 	w.t.Helper()
 	sequences = slices.Clone(sequences)
 	for len(got) > 0 {
-		i := slices.IndexFunc(sequences, func(s []*conformance.Call) bool {
-			return len(s) > 0 && w.differs(got[0], s[0]) == ""
-		})
+		i := slices.IndexFunc(sequences, func(s []*conformance.Call) bool { return len(s) > 0 && w.fits(got[0], s[0]) })
 		if i < 0 {
 			break
 		}
@@ -184,101 +206,146 @@ func (w *world) interleaved(got []*started, sequences [][]*conformance.Call) []*
 	}
 	for _, s := range sequences {
 		for _, c := range s {
-			w.t.Errorf("%s did not run in its sequence", describe(c))
+			w.t.Errorf("%s did not happen in its sequence", describe(c))
 		}
 	}
 	return got
 }
 
 func describe(c *conformance.Call) string {
-	if c.Wait != nil {
+	switch {
+	case c.Wait != nil:
 		return fmt.Sprintf("the wait %v", c.Wait)
+	case c.Open != "":
+		return "open " + c.Open
+	case c.Close != "":
+		return "close " + c.Close
 	}
-	return fmt.Sprintf("the operation %s %v", c.Operation+c.Module, c.Args)
+	text := ""
+	if c.Description != nil {
+		text = *c.Description
+	}
+	return fmt.Sprintf("%s %v on %q in %q (%s)", c.Operation+c.Module, c.Args, c.Machine, c.File, text)
 }
 
-// differs tells how an entry of the log differs from the expected one, or
-// returns "".
-func (w *world) differs(got *started, want *conformance.Call) string {
+// fits reports whether an entry of the log is the expected one.
+func (w *world) fits(got, want *conformance.Call) bool {
 	w.t.Helper()
-	if got.Kind == engine.Waiting || want.Wait != nil {
-		if got.Kind != engine.Waiting || want.Wait == nil || got.Wait != duration(w.t, want.Wait) {
-			return fmt.Sprintf("got %s %v with the wait %s, want %s", got.Operation, got.Args, got.Wait, describe(want))
-		}
-		return ""
+	if want.Wait != nil || got.Wait != nil {
+		return want.Wait != nil && got.Wait == duration(w.t, want.Wait)
 	}
-	name := cmp.Or(got.Module, got.Operation)
-	if name != want.Operation+want.Module || !w.hasArgs(got, want.Args) {
-		return fmt.Sprintf("got the operation %s %v, want %s", name, got.Args, describe(want))
+	if want.Machine != "" && want.Machine != got.Machine || want.Description != nil && *want.Description != *got.Description {
+		return false
 	}
-	if file := cmp.Or(want.File, conformance.Entry); got.Span.File != file {
-		return fmt.Sprintf("%s ran in the file %s, want %s", name, got.Span.File, file)
+	if got.Open != want.Open || got.Close != want.Close || got.Operation != want.Operation || got.Module != want.Module {
+		return false
 	}
-	if d := want.Description; d != nil && *d != got.Description {
-		return fmt.Sprintf("got the description %q, want %q", got.Description, *d)
-	}
-	return ""
+	return got.File == "" || got.File == cmp.Or(want.File, conformance.Entry) && includes(got.Args, record(w.t, want.Args))
 }
 
-func (w *world) hasArgs(ev *started, want map[string]any) bool {
-	for name, v := range record(w.t, want) {
-		if !reflect.DeepEqual(ev.Args[name], v) {
+// includes reports whether got has all the values of want.
+func includes(got, want map[string]any) bool {
+	for name, v := range want {
+		if !reflect.DeepEqual(got[name], v) {
 			return false
 		}
 	}
 	return true
 }
 
-// take returns the script entry for an operation that started. primary is
-// the value of its first argument.
-func (w *world) take(operation, name string, primary any) (*conformance.Answer, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	i := slices.IndexFunc(w.calls, func(c *started) bool {
-		return !c.answered && c.Kind == engine.Started && c.Operation == operation && reflect.DeepEqual(c.Args[name], primary)
+// open opens a session to the scripted machine with these settings.
+func (w *world) open(_ context.Context, s host.Settings) (host.Machine, error) {
+	for name, m := range w.machines {
+		via := ""
+		if s.Via != nil {
+			via = s.Via.Name()
+		}
+		if m.Type != s.Type || m.Via != via || !includes(s.Values, record(w.t, m.Settings)) {
+			continue
+		}
+		w.log(&conformance.Call{Open: name})
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		i := w.opened[name]
+		w.opened[name]++
+		if i < len(m.Open) && m.Open[i].Failure != nil {
+			return nil, &host.Error{Code: m.Open[i].Failure.Code, Msg: "the script says so"}
+		}
+		return &machine{world: w, name: name}, nil
+	}
+	w.t.Errorf("no machine has the settings %v", s)
+	return nil, &host.Error{Code: diag.HostUnreachable, Msg: "no machine"}
+}
+
+// machine is a session to a scripted machine.
+type machine struct {
+	*world
+	name string
+	dead bool // the script broke the connection
+}
+
+func (m *machine) Name() string { return m.name }
+
+func (m *machine) Alive() bool { return !m.dead }
+
+func (m *machine) Close() error {
+	if !m.dead {
+		m.log(&conformance.Call{Close: m.name})
+	}
+	return nil
+}
+
+// take returns the script entry for an operation. args has the arguments
+// that reached the machine.
+func (m *machine) take(operation string, args map[string]any) (*conformance.Answer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.IndexFunc(m.left, func(a *conformance.Answer) bool {
+		want := record(m.t, a.Args)
+		maps.DeleteFunc(want, func(name string, _ any) bool { // the engine keeps some arguments to itself
+			_, sent := args[name]
+			return !sent
+		})
+		return a.Machine == m.name && a.Operation == operation && includes(args, want)
 	})
 	if i < 0 {
-		return nil, fmt.Errorf("no event for %s %v", operation, primary)
+		return nil, fmt.Errorf("the script has no answer for %s %v on %s", operation, args, m.name)
 	}
-	ev := w.calls[i]
-	ev.answered = true
-	i = slices.IndexFunc(w.left, func(a *conformance.Answer) bool {
-		return a.Machine == "local" && a.Operation == operation && w.hasArgs(ev, a.Args)
-	})
-	if i < 0 {
-		return nil, fmt.Errorf("the script has no answer for %s %v", operation, ev.Args)
-	}
-	a := w.left[i]
-	w.left = slices.Delete(slices.Clone(w.left), i, i+1)
+	a := m.left[i]
+	m.left = slices.Delete(slices.Clone(m.left), i, i+1)
 	return a, nil
 }
 
 // answer lets the time of an operation pass and returns its script entry.
 // The entry is nil if the operation was ended before.
-func (w *world) answer(ctx context.Context, operation, name string, primary any) (*conformance.Answer, error) {
-	a, err := w.take(operation, name, primary)
+func (m *machine) answer(ctx context.Context, operation string, args map[string]any) (*conformance.Answer, error) {
+	a, err := m.take(operation, args)
 	if err != nil {
 		return nil, err
 	}
 	if a.Duration != nil {
 		select {
-		case <-time.After(duration(w.t, a.Duration)):
+		case <-time.After(duration(m.t, a.Duration)):
 		case <-ctx.Done():
 			return nil, context.Cause(ctx)
 		}
 	}
 	if a.Failure != nil {
+		m.dead = a.Failure.Code == diag.ConnectionLost
 		return a, &host.Error{Code: a.Failure.Code, Msg: cmp.Or(a.Failure.Message, "the script says so")}
 	}
 	return a, nil
 }
 
-func (w *world) Exec(ctx context.Context, p host.Process) (host.Exit, error) {
-	cmd := make([]any, len(p.Args))
+func (m *machine) Exec(ctx context.Context, p host.Process) (host.Exit, error) {
+	cmd, env := make([]any, len(p.Args)), make(map[string]any)
 	for i, arg := range p.Args {
 		cmd[i] = arg
 	}
-	a, err := w.answer(ctx, "exec", "cmd", cmd)
+	for name, v := range p.Env {
+		env[name] = v
+	}
+	a, err := m.answer(ctx, "exec", map[string]any{"cmd": cmd, "env": env, "stdin": p.Stdin, "workdir": p.Dir})
 	if a == nil {
 		return host.Exit{Started: ctx.Err() != nil}, err
 	}
@@ -294,8 +361,8 @@ func (w *world) Exec(ctx context.Context, p host.Process) (host.Exit, error) {
 	return out, err
 }
 
-func (w *world) ReadFile(ctx context.Context, path string) (string, error) {
-	a, err := w.answer(ctx, "readfile", "path", path)
+func (m *machine) ReadFile(ctx context.Context, path string) (string, error) {
+	a, err := m.answer(ctx, "readfile", map[string]any{"path": path})
 	if err != nil {
 		return "", err
 	}
@@ -303,8 +370,12 @@ func (w *world) ReadFile(ctx context.Context, path string) (string, error) {
 	return text, nil
 }
 
-func (w *world) WriteFile(ctx context.Context, f host.File) (bool, error) {
-	a, err := w.answer(ctx, "writefile", "path", f.Path)
+func (m *machine) WriteFile(ctx context.Context, f host.File) (bool, error) {
+	args := map[string]any{"path": f.Path, "content": f.Content, "permissions": nil}
+	if f.Permissions != nil {
+		args["permissions"] = int64(*f.Permissions)
+	}
+	a, err := m.answer(ctx, "writefile", args)
 	if err != nil {
 		return false, err
 	}
@@ -312,33 +383,33 @@ func (w *world) WriteFile(ctx context.Context, f host.File) (bool, error) {
 	return changed, nil
 }
 
-func (w *world) Stat(ctx context.Context, path string) (host.Info, bool, error) {
-	a, err := w.answer(ctx, "fs.stat", "path", path)
+func (m *machine) Stat(ctx context.Context, path string) (host.Info, bool, error) {
+	a, err := m.answer(ctx, "fs.stat", map[string]any{"path": path})
 	if err != nil || a.Result["output"] == nil {
 		return host.Info{}, false, err
 	}
-	return w.info(a.Result["output"]), true, nil
+	return m.info(a.Result["output"]), true, nil
 }
 
-func (w *world) List(ctx context.Context, path string) ([]host.Info, error) {
-	a, err := w.answer(ctx, "fs.list", "path", path)
+func (m *machine) List(ctx context.Context, path string) ([]host.Info, error) {
+	a, err := m.answer(ctx, "fs.list", map[string]any{"path": path})
 	if err != nil {
 		return nil, err
 	}
 	var out []host.Info
 	for _, v := range a.Result["output"].([]any) {
-		out = append(out, w.info(v))
+		out = append(out, m.info(v))
 	}
 	return out, nil
 }
 
-func (w *world) info(v any) host.Info {
-	m := value(w.t, v).(map[string]any)
-	out := host.Info{Permissions: int(m["permissions"].(int64))}
-	out.Name, _ = m["name"].(string)
-	out.Path, _ = m["path"].(string)
-	out.Kind, _ = m["kind"].(string)
-	out.Size, _ = m["size"].(int64)
-	out.Modified, _ = m["modified"].(time.Time)
+func (m *machine) info(v any) host.Info {
+	fields := value(m.t, v).(map[string]any)
+	out := host.Info{Permissions: int(fields["permissions"].(int64))}
+	out.Name, _ = fields["name"].(string)
+	out.Path, _ = fields["path"].(string)
+	out.Kind, _ = fields["kind"].(string)
+	out.Size, _ = fields["size"].(int64)
+	out.Modified, _ = fields["modified"].(time.Time)
 	return out
 }

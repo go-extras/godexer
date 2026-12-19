@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/go-extras/godexer/diag"
+	"github.com/go-extras/godexer/internal/contract"
 	"github.com/go-extras/godexer/internal/types"
 	"github.com/go-extras/godexer/syntax"
 )
@@ -270,6 +271,9 @@ func (c *checker) importedType(t *syntax.Type, args []types.Type) types.Type {
 	}
 	m := c.modules[parts[0]]
 	if m == nil {
+		if scalar, ok := contract.ScalarTypes()[t.Name.String()]; ok && c.arity(t, args, 0) {
+			return scalar
+		}
 		return unknown(0)
 	}
 	want := 0

@@ -184,7 +184,7 @@ var (
 func bindPlain(s string, t types.Type) (any, bool) {
 	null := slices.Contains(yamlNull, s)
 	switch t.Kind {
-	case types.String, types.Duration, types.Datetime, types.Bytes:
+	case types.String, types.Scalar, types.Duration, types.Datetime, types.Bytes:
 		if !null {
 			return bindString(s, t)
 		}

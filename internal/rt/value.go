@@ -28,6 +28,14 @@ type missing struct{}
 // element of a list or a map and never the value of a field.
 var Missing any = missing{}
 
+type redacted struct{}
+
+// String is what a person sees in the place of the value.
+func (redacted) String() string { return "[redacted]" }
+
+// Redacted stands for a sensitive value in an event (secrets.md, section 7).
+var Redacted any = redacted{}
+
 // Fault is an error in an evaluation. The caller adds the position.
 type Fault struct {
 	Code string // a code of spec/diagnostics.yaml
@@ -139,6 +147,8 @@ func Is(v any, t types.Type) bool {
 	switch t.Kind {
 	case types.Any:
 		return v != Missing
+	case types.Scalar:
+		return KindOf(v) == types.String
 	case types.List:
 		list, ok := v.([]any)
 		return ok && !slices.ContainsFunc(list, func(el any) bool { return !Is(el, *t.Elem) })

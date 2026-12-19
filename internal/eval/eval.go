@@ -43,9 +43,41 @@ func Eval(x ir.Expr, env *Env) (any, error) {
 	if fault, ok := errors.AsType[*rt.Fault](err); ok {
 		at := x.Base().Span
 		at.Start = x.Base().At
-		return nil, &Error{Diagnostic: diag.Diagnostic{Span: at, Code: fault.Code, Message: fault.Error()}}
+		msg := fault.Error()
+		if ir.LevelOf(x) != ir.Public { // the text can quote a value
+			msg = Hidden(fault.Code)
+		}
+		return nil, &Error{Diagnostic: diag.Diagnostic{Span: at, Code: fault.Code, Message: msg}}
 	}
 	return v, err
+}
+
+// Hidden is the message of an error about a sensitive value.
+func Hidden(code string) string {
+	return diag.Name(code) + ", for a value that is sensitive and therefore not shown"
+}
+
+// Redact hides the parts of a value that a mask covers.
+func Redact(v any, m *ir.Mask) any {
+	switch {
+	case m == nil:
+		return v
+	case m.Elems != nil:
+		list, _ := v.([]any)
+		out := make([]any, len(list))
+		for i, el := range list {
+			out[i] = Redact(el, m.Elems[i])
+		}
+		return out
+	case m.Fields != nil:
+		fields, _ := v.(map[string]any)
+		out := make(map[string]any, len(fields))
+		for name, el := range fields {
+			out[name] = Redact(el, m.Fields[name])
+		}
+		return out
+	}
+	return rt.Redacted
 }
 
 // Error is an error of an evaluation.

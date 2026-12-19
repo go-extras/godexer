@@ -101,6 +101,10 @@ func (c *checker) ident(x *syntax.Ident) ir.Expr {
 		c.reportf(diag.NotVisible, x.Range, "%q is a module and has no value", x.Name)
 		return c.invalid(x)
 	}
+	if b.session != nil && !b.later {
+		c.reportf(diag.ResourceEscape, x.Range, "%q is a session and cannot be used as a value", x.Name)
+		return c.invalid(x)
+	}
 	return c.ref(x, b)
 }
 

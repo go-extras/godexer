@@ -11,6 +11,7 @@ import (
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/eval"
 	"github.com/go-extras/godexer/internal/host"
+	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
 )
 
@@ -101,7 +102,9 @@ func (r *result) value() map[string]any {
 type call struct {
 	*Engine
 	*result
+	host host.Host // the machine of an operation that needs one
 	args map[string]any
+	mask *ir.Mask // of the arguments
 }
 
 // operations holds the implementations of the contracts in
@@ -145,7 +148,7 @@ func fail(_ context.Context, c *call) error {
 func execute(ctx context.Context, c *call) error {
 	p := host.Process{
 		Args: texts(arg[[]any](c, "cmd")), Env: make(map[string]string),
-		Stdin: arg[string](c, "stdin"), Dir: arg[string](c, "workdir"),
+		Stdin: arg[string](c, "stdin"), Dir: arg[string](c, "workdir"), Private: c.mask.Field("env") != nil,
 	}
 	for name, v := range arg[map[string]any](c, "env") {
 		p.Env[name], _ = v.(string)
@@ -153,25 +156,30 @@ func execute(ctx context.Context, c *call) error {
 	if arg[bool](c, "readOnly") {
 		c.changed = new(false)
 	}
-	exit, err := c.Host.Exec(ctx, p)
+	exit, err := c.host.Exec(ctx, p)
 	c.fields = map[string]any{"exitCode": nil}
 	if exit.Started {
-		c.fields["stdout"], c.fields["stderr"] = exit.Stdout, exit.Stderr
+		c.fields["stdout"], c.fields["stderr"] = host.Decode(exit.Stdout), host.Decode(exit.Stderr)
 	} else {
 		c.outcome, c.changed = notStarted, new(false)
 	}
 	if exit.Code != nil {
 		c.fields["exitCode"] = int64(*exit.Code)
 	}
-	if err != nil {
-		return err
-	}
-	if !slices.Contains(arg[[]any](c, "okCodes"), c.fields["exitCode"]) {
-		return &host.Error{
+	if err == nil && !slices.Contains(arg[[]any](c, "okCodes"), c.fields["exitCode"]) {
+		err = &host.Error{
 			Code: diag.UnacceptedExitCode, Msg: fmt.Sprintf("%s ended with the exit code %d", p.Args[0], *exit.Code),
 		}
 	}
-	return nil
+	if known, ok := errors.AsType[*host.Error](err); ok && hidesProgram(c.mask.Field("cmd")) {
+		return &host.Error{Code: known.Code, Msg: eval.Hidden(known.Code)} // the text can name the program
+	}
+	return err
+}
+
+// hidesProgram reports whether the name of a program is sensitive.
+func hidesProgram(cmd *ir.Mask) bool {
+	return cmd != nil && (len(cmd.Elems) == 0 || cmd.Elems[0] != nil)
 }
 
 func texts(list []any) []string {
@@ -184,24 +192,28 @@ func texts(list []any) []string {
 
 func readFile(ctx context.Context, c *call) error {
 	c.changed = new(false)
-	text, err := c.Host.ReadFile(ctx, arg[string](c, "path"))
+	text, err := c.host.ReadFile(ctx, arg[string](c, "path"))
 	c.output = text
 	return err
 }
 
 func writeFile(ctx context.Context, c *call) error {
-	f := host.File{Path: arg[string](c, "path"), Content: arg[string](c, "content")}
+	f := host.File{
+		Path: arg[string](c, "path"), Content: arg[string](c, "content"), Private: c.mask.Field("content") != nil,
+	}
 	if v, ok := c.args["permissions"].(int64); ok {
 		f.Permissions = new(int(v))
 	}
-	changed, err := c.Host.WriteFile(ctx, f)
-	c.changed = &changed
+	changed, err := c.host.WriteFile(ctx, f)
+	if known, ok := errors.AsType[*host.Error](err); err == nil || ok && known.Code != diag.ConnectionLost {
+		c.changed = &changed
+	}
 	return err
 }
 
 func stat(ctx context.Context, c *call) error {
 	c.changed = new(false)
-	info, found, err := c.Host.Stat(ctx, arg[string](c, "path"))
+	info, found, err := c.host.Stat(ctx, arg[string](c, "path"))
 	c.output = nil
 	if found {
 		c.output = record(info)
@@ -211,7 +223,7 @@ func stat(ctx context.Context, c *call) error {
 
 func list(ctx context.Context, c *call) error {
 	c.changed = new(false)
-	entries, err := c.Host.List(ctx, arg[string](c, "path"))
+	entries, err := c.host.List(ctx, arg[string](c, "path"))
 	kind := arg[string](c, "kind")
 	out := make([]any, 0, len(entries))
 	for _, e := range entries {

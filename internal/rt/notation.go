@@ -17,6 +17,8 @@ func Notation(v any, t types.Type) any {
 	switch v := v.(type) {
 	case missing:
 		return map[string]any{"$missing": true}
+	case redacted:
+		return map[string]any{"$redacted": true}
 	case int64:
 		if v > 1<<53-1 || v < -(1<<53-1) {
 			return one("$int", Format(v))
@@ -100,6 +102,8 @@ func fromNotation(key string, v any) (any, error) {
 		return base64.StdEncoding.DecodeString(str(v))
 	case "$missing":
 		return Missing, nil
+	case "$redacted":
+		return Redacted, nil
 	case "$map":
 		out := make(map[string]any)
 		for k, el := range dict(v) {
