@@ -311,7 +311,7 @@ func TestSSH_Environment(t *testing.T) {
 		code   string
 	}{
 		{"plain", host.Process{Args: []string{"sh", "-c", `printf %s "$A"`}, Env: map[string]string{"A": "it's $x"}}, "it's $x", ""},
-		{"no name of the shell", host.Process{Args: []string{"sh", "-c", "env | grep '^A.B='"}, Env: map[string]string{"A.B": "1"}}, "A.B=1\n", ""},
+		{"no name of the shell", host.Process{Args: []string{"printenv", "A.B"}, Env: map[string]string{"A.B": "1"}}, "1\n", ""},
 		{"no name of the shell, sensitive", host.Process{
 			Args: []string{"true"}, Env: map[string]string{"A.B": "1"}, Private: true,
 		}, "", diag.NoPrivateDelivery},
