@@ -1,6 +1,7 @@
 package syntax_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -281,5 +282,21 @@ func TestDeepNesting(t *testing.T) {
 		if _, diags := syntax.ParseExpr("t", src, diag.Pos{}); len(diags) == 0 {
 			t.Errorf("%.10s: expected an error", src)
 		}
+	}
+}
+
+// BenchmarkPipelineGap shows that empty lines before a stage are scanned once:
+// the time per line must not grow with their number.
+func BenchmarkPipelineGap(b *testing.B) {
+	for _, n := range []int{1000, 100000} {
+		src := "output: x\n" + strings.Repeat("\n", n) + "    |> trim\n"
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			for b.Loop() {
+				if _, diags := syntax.Parse("spec", src); len(diags) > 0 {
+					b.Fatal(diags)
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*n), "ns/line")
+		})
 	}
 }

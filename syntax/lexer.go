@@ -285,10 +285,14 @@ func (lx *lexer) atKey() bool {
 // belong to the layout of the file.
 func (lx *lexer) line(key int) (blank bool) {
 	var open []*token
+	stage := 0 // the start of the next pipeline stage; the gap before it is scanned once
 	for {
 		lx.skipSpace()
 		if n := lx.eol(); n > 0 || lx.atEnd() {
-			if len(open) == 0 && lx.continued(key) {
+			if len(open) == 0 && lx.cur.Offset >= stage {
+				stage = lx.stage(key)
+			}
+			if len(open) == 0 && lx.cur.Offset < stage {
 				lx.advance(n)
 				continue
 			}
@@ -329,19 +333,23 @@ func (lx *lexer) line(key int) (blank bool) {
 	}
 }
 
-// continued reports whether the next line with content is a pipeline stage
-// that belongs to this line: it starts with "|>" to the right of column key.
-func (lx *lexer) continued(key int) bool {
+// stage returns the offset of the next line with content if it is a pipeline
+// stage that belongs to this line: it starts with "|>" to the right of column
+// key. Otherwise it returns 0.
+func (lx *lexer) stage(key int) int {
 	rest := lx.rest()
 	for {
 		i := strings.IndexByte(rest, '\n')
 		if i < 0 {
-			return false
+			return 0
 		}
 		rest = rest[i+1:]
 		text := strings.TrimLeft(rest, " ")
 		if text != "" && !strings.ContainsRune("#\r\n", rune(text[0])) {
-			return strings.HasPrefix(text, "|>") && len(rest)-len(text) > key
+			if strings.HasPrefix(text, "|>") && len(rest)-len(text) > key {
+				return lx.end - len(text)
+			}
+			return 0
 		}
 	}
 }
