@@ -4,6 +4,7 @@ package contract
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -20,6 +21,14 @@ type Function struct {
 	Signature `yaml:",inline"`
 	Rule      string       `yaml:"rule"`
 	Overloads []*Signature `yaml:"overloads"`
+
+	// Pure and Deterministic are true if they are nil.
+	Pure          *bool `yaml:"pure"`
+	Deterministic *bool `yaml:"deterministic"`
+
+	// Impl calls a function of an extension. It is nil for a standard
+	// function.
+	Impl func(args []any) (any, error) `yaml:"-"`
 }
 
 // Signature is one way to call a function.
@@ -82,18 +91,28 @@ var Functions = sync.OnceValue(func() map[string]*Function {
 	if err := yaml.Unmarshal(text, &doc); err != nil {
 		panic(err)
 	}
-	for name, f := range doc.Functions {
-		for _, s := range f.Signatures() {
-			if err := s.resolve(); err != nil {
-				panic(fmt.Sprintf("contract of %s: %v", name, err))
-			}
-		}
+	if err := resolveFunctions(doc.Functions, nil); err != nil {
+		panic(err)
 	}
 	return doc.Functions
 })
 
-func (s *Signature) resolve() error {
-	params := make(map[string]types.Type)
+func resolveFunctions(functions map[string]*Function, named map[string]types.Type) error {
+	for name, f := range functions {
+		for _, s := range f.Signatures() {
+			if err := s.resolve(named); err != nil {
+				return fmt.Errorf("the function %s: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Signature) resolve(named map[string]types.Type) error {
+	params := maps.Clone(named)
+	if params == nil {
+		params = make(map[string]types.Type)
+	}
 	for _, p := range s.Params {
 		params[p.Name] = types.Type{Kind: types.Var, Name: p.Name}
 	}

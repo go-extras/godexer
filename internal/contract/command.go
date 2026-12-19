@@ -1,7 +1,10 @@
 package contract
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"maps"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -98,26 +101,45 @@ type (
 		Capabilities map[string]any     `yaml:"capabilities"`
 	}
 
-	coreText struct {
-		Types ordered[struct {
-			Fields ordered[fieldText] `yaml:"fields"`
-		}] `yaml:"types"`
-		Interfaces map[string]struct {
-			Default  string                 `yaml:"default"`
-			Commands map[string]commandText `yaml:"commands"`
-		} `yaml:"interfaces"`
+	typeText struct {
+		Fields ordered[fieldText] `yaml:"fields"`
+	}
+
+	interfaceText struct {
+		Default  string                 `yaml:"default"`
 		Commands map[string]commandText `yaml:"commands"`
+	}
+
+	libraryText struct {
+		Name       string                   `yaml:"name"`
+		Version    string                   `yaml:"version"`
+		Language   int                      `yaml:"language"`
+		Types      ordered[typeText]        `yaml:"types"`
+		Interfaces map[string]interfaceText `yaml:"interfaces"`
+		Sessions   map[string]any           `yaml:"sessions"`
+		Commands   map[string]commandText   `yaml:"commands"`
+		Functions  map[string]*Function     `yaml:"functions"`
 	}
 )
 
-// library is the content of contracts/core.yaml.
-type library struct {
-	commands map[string]*Command
-	types    map[string]types.Type
+// Library holds the contracts of the standard library or of an extension.
+type Library struct {
+	Name, Version string
+	Commands      map[string]*Command
+	Functions     map[string]*Function
+	Types         map[string]types.Type
 }
 
-var core = sync.OnceValue(func() *library {
-	out, err := readCore()
+var core = sync.OnceValue(func() *Library {
+	text, err := spec.Contracts.ReadFile("contracts/core.yaml")
+	if err != nil {
+		panic(err)
+	}
+	var doc libraryText
+	if err := yaml.Unmarshal(text, &doc); err != nil {
+		panic(err)
+	}
+	out, err := doc.library(nil)
 	if err != nil {
 		panic(fmt.Sprintf("contracts/core.yaml: %v", err)) // part of the program
 	}
@@ -125,40 +147,52 @@ var core = sync.OnceValue(func() *library {
 })
 
 // Commands returns the contracts of the core operations by name.
-func Commands() map[string]*Command { return core().commands }
+func Commands() map[string]*Command { return core().Commands }
 
 // ErrorType is the type of the field "error" of a result.
-func ErrorType() types.Type { return core().types["Error"] }
+func ErrorType() types.Type { return core().Types["Error"] }
 
-func readCore() (*library, error) {
-	text, err := spec.Contracts.ReadFile("contracts/core.yaml")
+// Parse reads the contracts of an extension (gdx.md, section 30). They can
+// use the types of the core contracts.
+func Parse(text []byte) (*Library, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(text))
+	dec.KnownFields(true)
+	var doc libraryText
+	if err := dec.Decode(&doc); err != nil {
+		return nil, err
+	}
+	switch {
+	case doc.Name == "":
+		return nil, errors.New("the contract has no name")
+	case doc.Language != 2:
+		return nil, fmt.Errorf("the contract is for version %d of the language, not 2", doc.Language)
+	case doc.Interfaces != nil, doc.Sessions != nil:
+		return nil, errors.New("sessions and interfaces of extensions are not supported yet")
+	}
+	return doc.library(core().Types)
+}
+
+// library resolves the types in the contracts. known has types that they can
+// use in addition to their own.
+func (doc *libraryText) library(known map[string]types.Type) (*Library, error) {
+	named, err := resolveTypes(doc.Types, known)
 	if err != nil {
 		return nil, err
 	}
-	var doc coreText
-	if err := yaml.Unmarshal(text, &doc); err != nil {
-		return nil, err
+	out := &Library{
+		Name: doc.Name, Version: doc.Version,
+		Commands: make(map[string]*Command), Functions: doc.Functions, Types: make(map[string]types.Type),
 	}
-	named := make(map[string]types.Type)
 	for _, t := range doc.Types {
-		typ := types.Type{Kind: types.Record, Name: t.key}
-		for _, f := range t.value.Fields {
-			field, err := f.value.field(f.key, named)
-			if err != nil {
-				return nil, err
-			}
-			typ.Fields = append(typ.Fields, field)
-		}
-		named[t.key] = typ
+		out.Types[t.key] = named[t.key]
 	}
-	out := make(map[string]*Command)
 	add := func(name, owner string, c commandText) error {
 		cmd, err := c.command(name, named)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return fmt.Errorf("the operation %s: %w", name, err)
 		}
 		cmd.Interface = owner
-		out[name] = cmd
+		out.Commands[name] = cmd
 		return nil
 	}
 	for owner, i := range doc.Interfaces {
@@ -173,7 +207,28 @@ func readCore() (*library, error) {
 			return nil, err
 		}
 	}
-	return &library{commands: out, types: named}, nil
+	return out, resolveFunctions(doc.Functions, named)
+}
+
+// resolveTypes returns the declared types together with the known ones. A
+// type can use those that stand before it.
+func resolveTypes(list ordered[typeText], known map[string]types.Type) (map[string]types.Type, error) {
+	named := maps.Clone(known)
+	if named == nil {
+		named = make(map[string]types.Type)
+	}
+	for _, t := range list {
+		typ := types.Type{Kind: types.Record, Name: t.key}
+		for _, f := range t.value.Fields {
+			field, err := f.value.field(f.key, named)
+			if err != nil {
+				return nil, fmt.Errorf("the type %s: %s: %w", t.key, f.key, err)
+			}
+			typ.Fields = append(typ.Fields, field)
+		}
+		named[t.key] = typ
+	}
+	return named, nil
 }
 
 // constant reads a value in the notation of portability.md, section 16.
@@ -204,7 +259,18 @@ func (f fieldText) argument(name string, t types.Type) (*CommandArg, error) {
 
 func (f fieldText) field(name string, named map[string]types.Type) (types.Field, error) {
 	t, err := contractType(f.Type, named)
-	return types.Field{Name: name, Type: t, Optional: f.Optional}, err
+	if err != nil {
+		return types.Field{}, err
+	}
+	out := types.Field{Name: name, Type: t, Optional: f.Optional}
+	if f.Default != nil {
+		v, err := constant(f.Default, t)
+		if err != nil {
+			return types.Field{}, err
+		}
+		out.Default = &types.Constant{Value: v}
+	}
+	return out, nil
 }
 
 func (c commandText) command(name string, named map[string]types.Type) (*Command, error) {
