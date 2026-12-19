@@ -261,6 +261,7 @@ type (
 		MaxFailures Expr
 		When        Expr
 		Description Expr // text for the progress display; nil if absent
+		Sensitive   Expr // true, false or a list of result fields
 		Uses        []*Use
 		Policy      []*Field
 		Notify      []*Ident

@@ -942,7 +942,7 @@ func (p *parser) tail(s *Invoke, start *token) {
 		first := p.tok
 		clause := !p.peek(1).isOp(":")
 		switch {
-		case p.common(&s.Common, seen, "each", "concurrency", "maxFailures", "when", "description", "use", "policy",
+		case p.common(&s.Common, seen, "each", "concurrency", "maxFailures", "when", "description", "sensitive", "use", "policy",
 			"notify", "using", "on", "always", "args", "output"):
 		case first.isWord("forward") && clause:
 			p.once(seen, "forward", first)
@@ -998,6 +998,8 @@ func (p *parser) common(c *Common, seen map[string]bool, allowed ...string) bool
 		c.When = p.exprProperty(key)
 	case "description":
 		c.Description = p.exprProperty(key)
+	case "sensitive":
+		c.Sensitive = p.exprProperty(key)
 	case "use":
 		c.Uses = append(c.Uses, p.use())
 	case "policy":

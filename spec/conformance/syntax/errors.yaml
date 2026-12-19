@@ -405,3 +405,30 @@ cases:
     source: |
       a as match
     error: {code: GDX1205, at: "1:6"}
+
+  # Sensitive results (gdx.md, section 34.16)
+  - name: sensitive given twice
+    source: |
+      a:
+          sensitive: true
+          sensitive: false
+    error: {code: GDX1201, at: "3:5"}
+  - name: sensitive with a block
+    source: |
+      a:
+          sensitive:
+              b: 1
+    error: {code: GDX1101, at: "2:15"}
+  - name: sensitive with a text block
+    source: |
+      a:
+          sensitive: |
+              x
+    error: {code: GDX1101, at: "2:16"}
+  - name: sensitive on a group
+    source: |
+      group "g":
+          sensitive: true
+          steps:
+              a
+    error: {code: GDX1101, at: "2:5"}

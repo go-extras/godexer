@@ -106,6 +106,24 @@ cases:
 
           fill f with g:
               description: "h"
+  - name: sensitive results
+    source: |
+      exec ["a"] as x:
+          sensitive: true
+
+      exec ["b"] as y:
+          sensitive: ["stdout"]
+
+      include "c.gdx":
+          sensitive: false
+  - name: sensitive as an ordinary argument
+    source: |
+      slot s:
+          sensitive: true
+
+      a:
+          args:
+              sensitive: 1
   - name: description as an argument of a slot
     source: |
       slot a:
