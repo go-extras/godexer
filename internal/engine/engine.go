@@ -3,6 +3,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -80,6 +81,21 @@ type Event struct {
 	// of a closed session.
 	Machine string
 	Err     error // Closed only: why the session could not be closed
+
+	// The fields of a dry run (dry-run.md, section 9.1). State is "planned"
+	// or "unknown" at the end of a step in that state, and "" otherwise.
+	// Handler names a handler in the state unknown. Failure is the failure
+	// of an operation that the dry run let pass.
+	State   string
+	Diff    *Diff
+	Handler string
+	Failure error
+}
+
+// Diff is the old and the new content of a file that a dry run compared.
+type Diff struct {
+	Before *string // nil if a run creates the file
+	After  string
 }
 
 // Run runs a scenario. env has the values of its parameters and its secrets,
@@ -87,14 +103,27 @@ type Event struct {
 // scenario, or rt.Missing if it publishes nothing. An error is an
 // *eval.Error, or says that a required session has no machine.
 func (e *Engine) Run(ctx context.Context, p *ir.Program, env *eval.Env) (any, error) {
-	r := &run{Engine: e}
+	out, _, err := e.run(ctx, p, env, false)
+	return out, err
+}
+
+// DryRun goes through a scenario without changing a machine (dry-run.md). It
+// tells whether work is left: whether a step is planned or unknown. The
+// output can be rt.Unknown or hold it.
+func (e *Engine) DryRun(ctx context.Context, p *ir.Program, env *eval.Env) (out any, left bool, err error) {
+	env.AllowUnknown()
+	return e.run(ctx, p, env, true)
+}
+
+func (e *Engine) run(ctx context.Context, p *ir.Program, env *eval.Env, dry bool) (any, bool, error) {
+	r := &run{Engine: e, dry: dry}
 	if err := r.bindSessions(p, env); err != nil {
-		return rt.Missing, err
+		return rt.Missing, false, err
 	}
 	ctx, stop := e.cleanable(ctx, nil)
 	defer stop()
-	_, out, err := r.program(ctx, p, env)
-	return out, err
+	sum, out, err := r.program(ctx, p, env)
+	return out, sum.left, err
 }
 
 // bindSessions gives the required sessions of the entry scenario their
@@ -119,6 +148,7 @@ func (r *run) bindSessions(p *ir.Program, env *eval.Env) error {
 // run is the execution of an entry file with the modules that it invokes.
 type run struct {
 	*Engine
+	dry       bool // a dry run
 	reporting sync.Mutex
 }
 
@@ -154,6 +184,9 @@ type effects struct {
 	changed bool // an operation changed something
 	unknown bool // it is not known whether an operation changed something
 	lost    bool // the outcome of the operation that failed is not known
+	// In a dry run: a step is planned or unknown, and a step has a changed
+	// that is unknown (dry-run.md, sections 4 and 5.3).
+	left, maybe bool
 }
 
 func (e *effects) add(more effects) {
@@ -161,6 +194,8 @@ func (e *effects) add(more effects) {
 	e.changed = e.changed || more.changed
 	e.unknown = e.unknown || more.unknown
 	e.lost = more.lost
+	e.left = e.left || more.left
+	e.maybe = e.maybe || more.maybe
 }
 
 // output evaluates the output of a sequence that has ended. A failure of it
@@ -170,6 +205,9 @@ func (e *effects) output(x ir.Expr, env *eval.Env) (any, error) {
 		return rt.Missing, nil
 	}
 	out, err := eval.Eval(x, env)
+	if errors.Is(err, eval.ErrUnknown) {
+		return rt.Unknown, nil
+	}
 	if err != nil {
 		e.began, e.lost = true, false
 	}
@@ -196,6 +234,9 @@ type done struct {
 func (r *run) sequence(ctx context.Context, steps []ir.Step, env *eval.Env) (effects, error) {
 	var sum effects
 	for i, s := range steps {
+		if sum.left {
+			ctx = afterLeftOut(ctx)
+		}
 		if ctx.Err() != nil {
 			if next := nextStep(steps[i:]); next != nil {
 				sum.lost = false
@@ -253,7 +294,11 @@ func publish(s ir.Step, d done, env *eval.Env) {
 	case *ir.Choice:
 		v = s.Var
 	}
-	if v != nil && d.result != nil {
+	switch {
+	case v == nil || d.result == nil:
+	case d.result.state == stateUnknown:
+		env.Set(v, rt.Unknown)
+	default:
 		env.Set(v, d.result.value())
 	}
 }
@@ -276,6 +321,9 @@ func (r *run) step(ctx context.Context, s ir.Step, env *eval.Env, began func()) 
 func (r *run) choice(ctx context.Context, s *ir.Choice, env *eval.Env, began func()) done {
 	res := newResult()
 	sum, err := r.branch(ctx, s, env, res, began)
+	if res.state == stateUnknown {
+		return done{result: res, effects: sum}
+	}
 	if err != nil {
 		res.fail(err)
 	}
@@ -285,6 +333,11 @@ func (r *run) choice(ctx context.Context, s *ir.Choice, env *eval.Env, began fun
 
 func (r *run) branch(ctx context.Context, s *ir.Choice, env *eval.Env, res *result, began func()) (effects, error) {
 	x, err := eval.Eval(s.X, env)
+	if errors.Is(err, eval.ErrUnknown) {
+		r.unknownStep(&Event{Operation: "match", Span: s.Span, Index: -1}, res)
+		began()
+		return res.effects(), nil
+	}
 	if err != nil {
 		return effects{}, err
 	}

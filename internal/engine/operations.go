@@ -36,6 +36,15 @@ type result struct {
 	err      *eval.Error    // nil if the operation did not fail
 	fields   map[string]any // those of the contract
 	output   any            // or rt.Missing
+	// In a dry run: the state of the step, "" if it was performed; whether
+	// changed is unknown, with changed nil; the fields of the result that are
+	// unknown; the diff of writefile; and the failure that was let pass
+	// (dry-run.md, sections 4 to 6).
+	state          string
+	changedUnknown bool
+	unknownFields  []string
+	diff           *Diff
+	passed         error
 }
 
 // newResult returns the result of a step that did nothing.
@@ -50,10 +59,25 @@ func (r *result) enter() {
 	*r = result{status: success, outcome: completed, attempts: attempts, output: rt.Missing}
 }
 
+// setChanged sets changed to a value that can be unknown.
+func (r *result) setChanged(v any) {
+	r.changed, r.changedUnknown = nil, v == rt.Unknown
+	if b, ok := v.(bool); ok {
+		r.changed = &b
+	}
+}
+
 // of completes the result of a step that consists of other steps (gdx.md,
 // section 13.14). err is the failure that ended it, or nil.
 func (r *result) of(sum effects, err error) {
 	r.changed = sum.aggregate()
+	r.changedUnknown = sum.maybe && !sum.changed
+	if r.changedUnknown {
+		r.changed = nil
+	}
+	if sum.left {
+		r.state = statePlanned
+	}
 	switch {
 	case err == nil:
 	case sum.lost:
@@ -67,7 +91,9 @@ func (r *result) of(sum effects, err error) {
 func (r *result) effects() effects {
 	return effects{
 		began: r.outcome != notStarted, lost: r.outcome == unknown,
-		changed: r.changed != nil && *r.changed, unknown: r.changed == nil || r.outcome == unknown,
+		changed: r.changed != nil && *r.changed,
+		unknown: r.changed == nil && !r.changedUnknown || r.outcome == unknown,
+		left:    r.state != "", maybe: r.changedUnknown || r.state == stateUnknown,
 	}
 }
 
@@ -86,6 +112,9 @@ func (r *result) value() map[string]any {
 	if r.changed != nil {
 		out["changed"] = *r.changed
 	}
+	if r.changedUnknown {
+		out["changed"] = rt.Unknown
+	}
 	if r.err != nil {
 		out["error"] = map[string]any{
 			"code": r.err.Code, "name": diag.Name(r.err.Code), "message": r.err.Message,
@@ -95,6 +124,9 @@ func (r *result) value() map[string]any {
 	if r.output != rt.Missing {
 		out["output"] = r.output
 	}
+	for _, name := range r.unknownFields {
+		out[name] = rt.Unknown
+	}
 	return out
 }
 
@@ -102,6 +134,7 @@ func (r *result) value() map[string]any {
 type call struct {
 	*Engine
 	*result
+	dry  bool      // the form of a dry run
 	host host.Host // the machine of an operation that needs one
 	args map[string]any
 	mask *ir.Mask // of the arguments
@@ -120,6 +153,9 @@ var operations = map[string]func(context.Context, *call) error{
 	"fs.stat":   stat,
 	"fs.list":   list,
 	"facts":     facts,
+	"directory": directory,
+	"package":   packages,
+	"service":   service,
 }
 
 // Supports reports whether the engine has an implementation of an operation.
@@ -138,6 +174,9 @@ func message(_ context.Context, c *call) error {
 
 func sleep(ctx context.Context, c *call) error {
 	c.changed = new(false)
+	if c.dry { // a dry run does not wait
+		return nil
+	}
 	return c.pause(ctx, arg[time.Duration](c, "duration"))
 }
 
@@ -205,11 +244,64 @@ func writeFile(ctx context.Context, c *call) error {
 	if v, ok := c.args["permissions"].(int64); ok {
 		f.Permissions = new(int(v))
 	}
+	if c.dry {
+		return compareFile(ctx, c, f)
+	}
 	changed, err := c.host.WriteFile(ctx, f)
 	if known, ok := errors.AsType[*host.Error](err); err == nil || ok && known.Code != diag.ConnectionLost {
 		c.changed = &changed
 	}
 	return err
+}
+
+// compareFile is writefile in a dry run (operations.md, section 4.5). It
+// writes nothing.
+func compareFile(ctx context.Context, c *call, f host.File) error {
+	c.changed = new(true)
+	var diff *Diff
+	if !f.Private {
+		diff = &Diff{After: f.Content}
+	}
+	defer func() { c.diff = diff }()
+	info, found, err := c.host.Stat(ctx, f.Path)
+	switch {
+	case err != nil:
+		diff = nil
+		return err
+	case !found:
+		return nil
+	case info.Kind != "file" && info.Kind != "link":
+		diff = nil
+		return &host.Error{Code: diag.WrongFileKind, Msg: f.Path + " is not a file"}
+	}
+	old, err := c.host.ReadFile(ctx, f.Path)
+	switch known, _ := errors.AsType[*host.Error](err); {
+	case err == nil:
+	case known != nil && known.Code == diag.FileNotFound: // a link to nothing
+		return nil
+	case known != nil && known.Code == diag.NotText:
+		diff = nil
+		return nil
+	default:
+		diff = nil
+		return err
+	}
+	if old != f.Content {
+		if diff != nil {
+			diff.Before = &old
+		}
+		return nil
+	}
+	diff = nil
+	switch {
+	case f.Permissions == nil:
+		c.changed = new(false)
+	case info.Kind == "link":
+		c.changed, c.changedUnknown = nil, true
+	default:
+		c.changed = new(int(info.Permissions)&0o7777 != *f.Permissions)
+	}
+	return nil
 }
 
 func stat(ctx context.Context, c *call) error {

@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -77,6 +78,9 @@ func Params(p *ir.Program, given map[string]any) (*Env, error) {
 func Let(l *ir.Let, env *Env) error {
 	for i, v := range l.Vars {
 		value, err := Eval(l.Values[i], env)
+		if errors.Is(err, ErrUnknown) {
+			value, err = rt.Unknown, nil // dry-run.md, section 3.2
+		}
 		if err != nil {
 			return err
 		}

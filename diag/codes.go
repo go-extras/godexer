@@ -109,6 +109,7 @@ const (
 	Canceled          = "GDX5004"
 	ConditionFailed   = "GDX5005"
 	OperationFailed   = "GDX5006"
+	UnsupportedSystem = "GDX5007"
 )
 
 // Codes for processes.

@@ -18,6 +18,7 @@ const (
 	ExitFailed    = 1 // the scenario ran and failed, or was canceled
 	ExitArguments = 2 // the command line or the arguments are not valid
 	ExitScenario  = 3 // the scenario has errors
+	ExitWorkLeft  = 4 // a dry run with --exit-code found work for a run
 )
 
 // IsGDX reports whether a path names a scenario in the GDX language.

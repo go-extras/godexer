@@ -63,6 +63,9 @@ func (p *Progress) Report(ev engine.Event) {
 		return
 	}
 	status, _ := ev.Result["status"].(string)
+	if ev.State != "" { // a dry run: "planned" or "unknown"
+		status = ev.State
+	}
 	changed := "maybe changed"
 	if v, known := ev.Result["changed"].(bool); known {
 		changed = map[bool]string{true: "changed", false: "not changed"}[v]

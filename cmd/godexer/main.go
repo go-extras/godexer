@@ -13,7 +13,9 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if msg := err.Error(); msg != "" {
+			fmt.Fprintln(os.Stderr, msg)
+		}
 		if exitErr, ok := errors.AsType[*shared.ExitError](err); ok {
 			os.Exit(exitErr.Code)
 		}

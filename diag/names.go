@@ -70,6 +70,7 @@ var names = map[string]string{
 	Canceled:                  "Canceled",
 	ConditionFailed:           "ConditionFailed",
 	OperationFailed:           "OperationFailed",
+	UnsupportedSystem:         "UnsupportedSystem",
 	UnacceptedExitCode:        "UnacceptedExitCode",
 	ProgramNotFound:           "ProgramNotFound",
 	StartFailed:               "StartFailed",

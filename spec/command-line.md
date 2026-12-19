@@ -181,7 +181,7 @@ godexer run --history directory scenario.gdx [arguments]
 godexer history directory [id | --last] [--json]
 ```
 
-With `--history`, the executor keeps a record of every run in the directory: who ran which scenario, when, on which machines, with which result, and what changed. A run is recorded when it has started, that is after the arguments and the secrets were accepted. A run that did not start is not recorded.
+With `--history`, the executor keeps a record of every run in the directory: who ran which scenario, when, on which machines, with which result, and what changed. A run is recorded when it has started, that is after the arguments and the secrets were accepted. A run that did not start is not recorded, and neither is a dry run.
 
 The directory is created if it does not exist, readable by its owner only. Each run is a file `<id>.json` that only its owner can read. The id begins with the time of the start in UTC, `YYYYMMDDTHHMMSSZ`, so that the names sort by time. A tool writes the file in one step, so that a reader never sees half of it. If the record cannot be written, the tool says so on standard error, and the exit status stays that of the run.
 

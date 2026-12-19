@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -112,6 +113,12 @@ func (r *run) repeat(ctx context.Context, x *ir.Execution, create func() body, e
 	if err == nil {
 		concurrency, maxFailures, err = limits(x, env)
 	}
+	if r.dry && errors.Is(err, eval.ErrUnknown) {
+		r.unknownStep(&Event{Operation: x.Name, Span: x.Span, Index: -1}, res)
+		notifyMaybe(x, env)
+		began()
+		return done{result: res, effects: res.effects()}
+	}
 	if err != nil {
 		res.fail(err)
 		res.duration = time.Since(start)
@@ -153,7 +160,15 @@ func (r *result) collect(jobs []done) {
 	ran, lost := false, false
 	for _, d := range jobs {
 		one := d.result
-		iterations = append(iterations, one.value())
+		if one.state == stateUnknown { // dry-run.md, section 5.3
+			iterations = append(iterations, rt.Unknown)
+			r.unknownFields = []string{"status", "outcome", "succeeded", "skipped", "attempts"}
+			if _, ok := r.fields["items"]; ok {
+				r.unknownFields = append(r.unknownFields, "items")
+			}
+		} else {
+			iterations = append(iterations, one.value())
+		}
 		if one.status == success && one.output != rt.Missing {
 			items = append(items, one.output)
 		}
@@ -167,6 +182,13 @@ func (r *result) collect(jobs []done) {
 		r.fields["items"] = items
 	}
 	r.changed = sum.aggregate()
+	r.changedUnknown = sum.maybe && !sum.changed
+	if r.changedUnknown {
+		r.changed = nil
+	}
+	if sum.left {
+		r.state = statePlanned
+	}
 	if ran || len(jobs) == 0 {
 		r.status = success
 	}
@@ -203,6 +225,9 @@ func (r *run) batches(ctx context.Context, steps []ir.Step, env *eval.Env, concu
 		for i, d := range jobs {
 			sum.add(d.effects)
 			publish(batch[i], d, env)
+		}
+		if sum.left {
+			ctx = afterLeftOut(ctx)
 		}
 		lost, err := firstFailure(jobs)
 		if err == nil && len(jobs) < n {

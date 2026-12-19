@@ -36,6 +36,8 @@ type Command struct {
 	includeBasePath string
 	projectRoot     string
 	history         string
+	dryRun          bool
+	exitCode        bool
 }
 
 // New creates the run command.
@@ -71,6 +73,8 @@ func New(ctx *shared.Context) *Command {
 		"Base path for include commands (default: directory of the scenario file)")
 	shared.AddProjectRoot(f, &c.projectRoot)
 	f.StringVar(&c.history, "history", "", "Keep a record of the run of a .gdx scenario in this directory")
+	f.BoolVar(&c.dryRun, "dry-run", false, "Change nothing and report what a run of a .gdx scenario would do")
+	f.BoolVar(&c.exitCode, "exit-code", false, "With --dry-run: exit with 4 if a run would do something")
 
 	return c
 }
@@ -99,6 +103,9 @@ func (c *Command) run(cmd *cobra.Command, args []string) error {
 	}
 	if c.history != "" {
 		return shared.NewExitErrorf(shared.ExitArguments, "--history is for .gdx scenarios")
+	}
+	if c.dryRun || c.exitCode {
+		return shared.NewExitErrorf(shared.ExitArguments, "--dry-run and --exit-code are for .gdx scenarios")
 	}
 
 	// Read scenario content and determine base directory for includes.

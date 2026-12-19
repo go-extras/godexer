@@ -33,6 +33,11 @@ type Command struct {
 	// Reconciles says that the operation can be performed again after an
 	// unknown outcome.
 	Reconciles bool
+	// Planning is the capability "planning": "true", "conditional" or "".
+	// Applies is the capability "application". Together they say what a dry
+	// run does with the operation (dry-run.md, section 2).
+	Planning string
+	Applies  bool
 }
 
 // CommandArg is an argument of an operation, or a setting of a session.
@@ -370,6 +375,13 @@ func (f fieldText) field(name string, named map[string]types.Type) (types.Field,
 func (c commandText) command(name string, named map[string]types.Type) (*Command, error) {
 	out := &Command{Name: name, Primary: c.Primary}
 	out.Reconciles, _ = c.Capabilities["reconciliation"].(bool)
+	out.Applies, _ = c.Capabilities["application"].(bool)
+	switch v := c.Capabilities["planning"]; v {
+	case true:
+		out.Planning = "true"
+	case "conditional":
+		out.Planning = "conditional"
+	}
 	for _, a := range c.Arguments {
 		f, err := a.value.field(a.key, named)
 		if err != nil {

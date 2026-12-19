@@ -13,6 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/go-extras/godexer/diag"
 	"github.com/go-extras/godexer/internal/check"
 	"github.com/go-extras/godexer/internal/conformance"
@@ -21,6 +23,7 @@ import (
 	"github.com/go-extras/godexer/internal/host"
 	"github.com/go-extras/godexer/internal/ir"
 	"github.com/go-extras/godexer/internal/rt"
+	"github.com/go-extras/godexer/internal/types"
 )
 
 func TestConformance_Run(t *testing.T) {
@@ -44,12 +47,17 @@ func runCase(t *testing.T, c *conformance.RunCase) {
 	if err := eval.Secrets(p, env, record(t, c.Secrets)); err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, left: c.World, machines: c.Machines, opened: make(map[string]int)}
+	w := &world{t: t, left: c.World, machines: c.Machines, opened: make(map[string]int), dry: c.DryRun}
 	e := &engine.Engine{Host: &machine{world: w, name: "local"}, Report: w.report, Open: w.open, Sessions: make(map[string]host.Machine)}
 	for name, on := range c.Sessions {
 		e.Sessions[name] = &machine{world: w, name: on}
 	}
-	got, err := e.Run(ctx, p, env)
+	var got any
+	if c.DryRun {
+		got, _, err = e.DryRun(ctx, p, env)
+	} else {
+		got, err = e.Run(ctx, p, env)
+	}
 
 	w.compare(c.Calls)
 	for _, a := range w.left {
@@ -73,7 +81,7 @@ func runCase(t *testing.T, c *conformance.RunCase) {
 	if err != nil || c.Status != "success" {
 		t.Fatalf("got the error %v, want the status %s", err, c.Status)
 	}
-	if p.Output != nil {
+	if p.Output != nil && got != rt.Unknown {
 		got = eval.Redact(got, ir.MaskOf(p.Output))
 	}
 	if want := optional(t, c.Output, p); !reflect.DeepEqual(got, want) {
@@ -106,7 +114,7 @@ func optional(t *testing.T, v any, p *ir.Program) any {
 	if p.Output == nil {
 		return rt.Missing
 	}
-	if want := value(t, v); ir.LevelOf(p.Output) != ir.Public {
+	if want := value(t, v); ir.LevelOf(p.Output) != ir.Public || rt.HasUnknown(want) {
 		return want
 	}
 	out, err := rt.Bind(value(t, v), p.Output.Base().Type, "")
@@ -143,6 +151,9 @@ type world struct {
 	left   []*conformance.Answer
 	opened map[string]int // how often a session of a machine was opened
 	calls  []*conformance.Call
+	// dry says that the case is a dry run. Its log has an entry at the end
+	// of each operation (dry-run.md, section 10).
+	dry bool
 }
 
 // report writes the events into the log, in the form of the cases.
@@ -150,15 +161,41 @@ func (w *world) report(ev engine.Event) {
 	if ev.Group {
 		return
 	}
-	switch ev.Kind {
-	case engine.Waiting:
+	switch {
+	case ev.Kind == engine.Waiting:
 		w.log(&conformance.Call{Wait: ev.Wait})
-	case engine.Started:
+	case ev.Kind == engine.Started && (!w.dry || ev.Module != ""),
+		ev.Kind == engine.Finished && w.dry && ev.Module == "" && ev.Result["status"] != "skipped":
 		c := &conformance.Call{Machine: ev.Machine, Args: ev.Args, File: ev.Span.File, Description: &ev.Description}
 		if c.Module = ev.Module; c.Module == "" {
 			c.Operation = ev.Operation
 		}
+		if w.dry {
+			w.dryRun(c, ev)
+		}
 		w.log(c)
+	}
+}
+
+// dryRun adds the fields of a dry run to an entry of the log.
+func (w *world) dryRun(c *conformance.Call, ev engine.Event) {
+	c.State, c.Handler = ev.State, ev.Handler
+	if ev.Handler != "" {
+		c.Operation = ""
+	}
+	if ev.State == "unknown" {
+		c.At = fmt.Sprintf("%d:%d", ev.Span.Start.Line, ev.Span.Start.Col)
+	}
+	if ev.Diff != nil {
+		c.Diff = &conformance.Diff{Before: ev.Diff.Before, After: ev.Diff.After}
+	}
+	if failure, ok := errors.AsType[*eval.Error](ev.Failure); ok {
+		c.Failure = &conformance.Error{Code: failure.Code}
+	}
+	if changed, ok := ev.Result["changed"]; ok {
+		if err := c.Changed.Encode(rt.Notation(changed, types.Type{})); err != nil {
+			w.t.Fatal(err)
+		}
 	}
 }
 
@@ -225,7 +262,16 @@ func describe(c *conformance.Call) string {
 	if c.Description != nil {
 		text = *c.Description
 	}
-	return fmt.Sprintf("%s %v on %q in %q (%s)", c.Operation+c.Module, c.Args, c.Machine, c.File, text)
+	var changed any
+	_ = c.Changed.Decode(&changed)
+	dry := fmt.Sprintf(" state=%q changed=%v at=%q handler=%q", c.State, changed, c.At, c.Handler)
+	if c.Diff != nil {
+		dry += fmt.Sprintf(" diff=%v/%q", c.Diff.Before, c.Diff.After)
+	}
+	if c.Failure != nil {
+		dry += " failure=" + c.Failure.Code
+	}
+	return fmt.Sprintf("%s %v on %q in %q (%s)%s", c.Operation+c.Module, c.Args, c.Machine, c.File, text, dry)
 }
 
 // fits reports whether an entry of the log is the expected one.
@@ -240,7 +286,39 @@ func (w *world) fits(got, want *conformance.Call) bool {
 	if got.Open != want.Open || got.Close != want.Close || got.Operation != want.Operation || got.Module != want.Module {
 		return false
 	}
+	if w.dry && !w.fitsDryRun(got, want) {
+		return false
+	}
 	return got.File == "" || got.File == cmp.Or(want.File, conformance.Entry) && includes(got.Args, record(w.t, want.Args))
+}
+
+// fitsDryRun compares the keys of a dry run (dry-run.md, section 10).
+func (w *world) fitsDryRun(got, want *conformance.Call) bool {
+	if got.Module != "" {
+		return true // the state of a module invocation is not compared
+	}
+	if got.State != want.State || got.Handler != want.Handler || want.At != "" && got.At != want.At {
+		return false
+	}
+	if want.Changed.Kind != 0 && !reflect.DeepEqual(w.node(&got.Changed), w.node(&want.Changed)) {
+		return false
+	}
+	if (got.Failure == nil) != (want.Failure == nil) || got.Failure != nil && got.Failure.Code != want.Failure.Code {
+		return false
+	}
+	return got.Operation != "writefile" || reflect.DeepEqual(got.Diff, want.Diff)
+}
+
+// node reads a value of the notation from a node.
+func (w *world) node(n *yaml.Node) any {
+	var v any
+	if n.Kind == 0 {
+		return rt.Missing
+	}
+	if err := n.Decode(&v); err != nil {
+		w.t.Fatal(err)
+	}
+	return value(w.t, v)
 }
 
 // includes reports whether got has all the values of want.

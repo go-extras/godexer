@@ -116,8 +116,15 @@ func exercise(t *testing.T, p *ir.Program, r *rand.Rand) {
 	for _, n := range p.Needs {
 		e.Sessions[n.Var.Name] = m
 	}
+	run := e.Run
+	if r.IntN(4) == 0 { // a dry run, whose values can be unknown
+		run = func(ctx context.Context, p *ir.Program, env *eval.Env) (any, error) {
+			out, _, err := e.DryRun(ctx, p, env)
+			return out, err
+		}
+	}
 	for _, s := range p.Steps {
-		if _, err := e.Run(ctx, &ir.Program{Needs: p.Needs, Head: p.Head, Steps: []ir.Step{s}, Handlers: p.Handlers}, env); !expected(t, err) {
+		if _, err := run(ctx, &ir.Program{Needs: p.Needs, Head: p.Head, Steps: []ir.Step{s}, Handlers: p.Handlers}, env); !expected(t, err) {
 			if _, isLet := s.(*ir.Let); !isLet && context.Cause(ctx) == nil {
 				for _, v := range declared(s) {
 					sound(t, v.Name, env.Get(v), v.Type)
@@ -238,6 +245,9 @@ func expected(t *testing.T, err error) bool {
 	if err == nil {
 		return true
 	}
+	if errors.Is(err, eval.ErrUnknown) {
+		return false
+	}
 	if e, ok := errors.AsType[*eval.Error](err); !ok || e.Code == "" {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -247,6 +257,9 @@ func expected(t *testing.T, err error) bool {
 func sound(t *testing.T, name string, v any, typ types.Type) {
 	if typ.Has(types.Invalid, types.Never, types.Literal, types.Mixed, types.Var) {
 		t.Errorf("%s has the type %s", name, typ)
+	}
+	if rt.HasUnknown(v) { // in a dry run
+		return
 	}
 	if v == rt.Missing || !rt.Is(v, typ) {
 		t.Errorf("%s is %v, which is no %s", name, v, typ)

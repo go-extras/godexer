@@ -16,19 +16,39 @@ type pending struct {
 	mu   sync.Mutex
 	list []*ir.Handler
 	ran  []*ir.Handler
+	// maybe has the handlers that may run in a dry run, in the order in
+	// which they became possible (dry-run.md, section 7).
+	maybe []*ir.Handler
 }
 
 // notify schedules the handlers of a step that changed something.
 func notify(x *ir.Execution, env *eval.Env) {
+	each(x, env, func(p *pending, h *ir.Handler) {
+		if !slices.Contains(p.list, h) && !slices.Contains(p.ran, h) {
+			p.list = append(p.list, h)
+		}
+	})
+}
+
+// notifyMaybe makes the handlers of a step possible in a dry run: changed
+// of the step is unknown (dry-run.md, section 7).
+func notifyMaybe(x *ir.Execution, env *eval.Env) {
+	each(x, env, func(p *pending, h *ir.Handler) {
+		if !slices.Contains(p.maybe, h) {
+			p.maybe = append(p.maybe, h)
+		}
+	})
+}
+
+// each calls add for every handler that a step notifies.
+func each(x *ir.Execution, env *eval.Env, add func(*pending, *ir.Handler)) {
 	for _, h := range x.Notify {
 		p, _ := env.Get(h.Pending).(*pending)
 		if p == nil {
 			continue
 		}
 		p.mu.Lock()
-		if !slices.Contains(p.list, h) && !slices.Contains(p.ran, h) {
-			p.list = append(p.list, h)
-		}
+		add(p, h)
 		p.mu.Unlock()
 	}
 }
@@ -59,11 +79,21 @@ func (r *run) handlers(ctx context.Context, hs *ir.Handlers, env *eval.Env, sum 
 	}
 	p, _ := env.Get(hs.Pending).(*pending)
 	for h := p.next(); h != nil; h = p.next() {
+		if sum.left {
+			ctx = afterLeftOut(ctx)
+		}
 		more, err := r.sequence(ctx, h.Steps, eval.NewEnv(env))
 		sum.add(more)
 		if err != nil {
 			return err
 		}
+	}
+	for _, h := range p.maybe {
+		if slices.Contains(p.ran, h) {
+			continue
+		}
+		r.report(&Event{Kind: Finished, Operation: "handler", Handler: h.Name, Span: h.Span, Index: -1, State: stateUnknown})
+		sum.left, sum.maybe = true, true
 	}
 	return nil
 }
