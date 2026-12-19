@@ -17,6 +17,9 @@
 # A type is written in the grammar of gdx.md, section 33.2. The name of a type
 # parameter stands for a type. Every function is pure and deterministic.
 #
+# Explicit type parameters come first in "typeParameters". A call writes
+# either the explicit ones or all of them in brackets (gdx.md, section 8.6).
+#
 # Rules:
 #   convert  The pair of the type of the argument and of T must be in the
 #            table of portability.md, section 10.2 (GDX2301).

@@ -13,6 +13,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
 | [contracts/core.yaml](contracts/core.yaml) | Contracts of the core operations and of the interface `host` | Normative in part; the file says where |
 | [diagnostics.yaml](diagnostics.yaml) | Codes of diagnostics and their positions | Normative |
+| [command-line.md](command-line.md) | How a tool turns the parameters of a scenario into options | Normative for tools |
 | [conformance/](conformance/) | Test cases as data | Tests, not law |
 | [roadmap.md](roadmap.md) | What is planned and what is left out, with reasons | Not normative |
 
@@ -101,7 +102,7 @@ The format of a profile is not fixed yet. It is a YAML document with the same na
 | Modules and resources come from | A project directory | Files inside the program, or code generated at build time |
 | The check happens | When the command starts a run, or on request | At build time, or when the program loads the scenario |
 | Extensions that are not built in | Separate processes, named in the project manifest and its lock file | Linked into the program, or GDX modules, or separate processes |
-| Arguments | Files and flags of the command, decoded against the contract of the scenario | Values that the program passes |
+| Arguments | Options and an argument file ([command-line.md](command-line.md)), decoded against the contract of the scenario | Values that the program passes, or its own command line by the same rules |
 | Secrets and sessions | Providers that the command is configured with | Providers that the program supplies |
 | Events | Printed, or written as a stream | Passed to the program |
 | Profile | That of the installed engine | That of the program or of the target |
@@ -182,6 +183,8 @@ The cases of the later stages have these fields. They use `name`, `source` and `
 | `profile` | A profile, for a case about `GDX2104` |
 | `ok` | `true` if the check finds no error; or |
 | `error` | `code`, `at` as `line:column`, and `file` if the error is not in the entry |
+
+`error` is the first diagnostic: by path of the file, then by position, then by code (gdx.md, section 29.7).
 
 **Evaluate**
 

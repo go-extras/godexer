@@ -1,0 +1,94 @@
+# The command line of a scenario
+
+This document is normative for tools. It belongs to [gdx.md](gdx.md), Version 2, Draft 3.
+
+A scenario declares its parameters with a name, a type, an optional default and a documentation comment. That is all a command line needs. A tool that runs a scenario from a command line derives the options from these declarations, so that the executor and a compiled program accept the same arguments and print the same help, with no extra work by the author.
+
+A tool does not have to offer a command line. If it does, it follows these rules.
+
+## Form
+
+```text
+godexer run [options of the tool] scenario.gdx [arguments of the scenario]
+program [arguments of the scenario]
+```
+
+Everything after the path of the scenario belongs to the scenario. A compiled program accepts the same arguments that the executor accepts after the path.
+
+## Options
+
+Every parameter of the entry scenario is an option. Its name is `--` and the name of the parameter exactly as it is declared, with the same upper and lower case. No other spelling is accepted: the parameter `configDir` is `--configDir`.
+
+| Form | Meaning |
+|---|---|
+| `--name=value` | The value |
+| `--name value` | The same. Not for a `bool` parameter |
+| `--name` | `true`, for a `bool` parameter |
+| `--name=true`, `--name=false` | A `bool` value |
+| `--` | Ends the options. What follows is positional |
+
+The primary parameter can also be given as the positional argument. It can be given by its option instead, but not both ways. A scenario without a primary parameter accepts no positional argument.
+
+There are no short options for parameters.
+
+## Values
+
+The text of a value is read with the rules of `parse[T]` (portability.md, section 10.1). No other text forms exist.
+
+| Type of the parameter | On the command line |
+|---|---|
+| `string` | The text as it is |
+| `int`, `float`, `bool`, `duration`, `datetime` | The text that `parse[T]` accepts |
+| `T?` | As for `T`. Null cannot be given as an option |
+| `list[T]` for one of the types above | The option once for every element, in order. As the primary parameter: every positional argument is one element |
+| `map[T]` for one of the types above | The option once for every entry, as `--name key=value`. The text is split at the first `=` |
+| Every other type | Not on the command line. It goes through the argument file |
+
+An empty list, an empty map, null, a record, a nested list and a value of the type `any` are given through the argument file.
+
+An option that is given twice is an error, except for a list or a map.
+
+## Argument file
+
+`--args-file=path` names a file with arguments. It is YAML, or JSON if its name ends in `.json`. The file is decoded against the input contract of the scenario (gdx.md, section 17.5), with the rules of portability.md, sections 12 and 13. An error names the place in the file.
+
+The option can be given once.
+
+An option or a positional argument wins over the file for the same parameter. It replaces the value as a whole: a list or a map from the command line is not merged with the one in the file.
+
+After that, the rules of gdx.md, section 6.6, apply: defaults, required parameters, types. All errors are reported together, and nothing runs.
+
+## Secrets and sessions
+
+A secret is never an option, never a positional argument and never part of the argument file. An argument is visible in the process list and in the history of a shell.
+
+A tool gets secrets from providers (gdx.md, section 24.1): the environment, a file, a prompt on a terminal, a vault. Which provider serves which secret is configuration of the tool.
+
+The sessions that the entry scenario requires are bound by the tool as well. They are not options.
+
+## Names of the tool
+
+`--help` and `-h` belong to the tool. Every other option of the tool itself has a hyphen in its name, as `--args-file` has. The name of a parameter has no hyphen, so no option of the tool can hide a parameter.
+
+A parameter with the name `help` is given through the argument file.
+
+## Help
+
+`--help` prints what the declarations say, and nothing that the author did not write:
+
+- For every parameter: its option, its type, whether it is required, its default as the source writes it, and its documentation comment.
+- The primary parameter, marked as the positional argument.
+- The secrets and the sessions that the scenario requires, with their names and types.
+
+The layout of the help text is the choice of the tool.
+
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | The run succeeded, or help was printed |
+| 1 | The scenario ran and failed, or the run was canceled |
+| 2 | The command line or the arguments are not valid. Nothing ran |
+| 3 | The scenario has errors of syntax or of the check. Nothing ran |
+
+A compiled program was checked when it was built, so it does not end with 3.
