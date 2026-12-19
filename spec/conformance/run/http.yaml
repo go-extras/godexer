@@ -517,12 +517,151 @@ cases:
         operation: http.check
         args: {url: "http://localhost:8080/health"}
 
+  # http.download (network.md, section 7)
+  - name: download with a digest
+    source: |
+      param version: string
+      param digest: string
+
+      http.download "https://releases.example.com/app-$version.tar.gz" as artifact:
+          to: "/opt/app/app-$version.tar.gz"
+          sha256: digest
+          permissions: 0o640
+
+      output: artifact.changed
+    args: {version: "1.2.0", digest: "66FA3700056B3EA50A0EB669BA2AC557B1F8ED83697780C599E1D9E6E0E4F448"}
+    world:
+      - machine: local
+        operation: http.download
+        args:
+          url: "https://releases.example.com/app-1.2.0.tar.gz"
+          to: "/opt/app/app-1.2.0.tar.gz"
+          sha256: "66fa3700056b3ea50a0eb669ba2ac557b1f8ed83697780c599e1d9e6e0e4f448"
+          permissions: 416
+          redirects: 10
+        result: {changed: true}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app-1.2.0.tar.gz", to: "/opt/app/app-1.2.0.tar.gz"}
+  - name: download of a file that is current changes nothing
+    source: |
+      http.download "https://releases.example.com/app.tar.gz" as artifact:
+          to: "/opt/app/app.tar.gz"
+
+      output: artifact.changed
+    world:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz", permissions: null, sha256: ""}
+        result: {changed: false}
+    status: success
+    output: false
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+  - name: a digest that does not match is not tried again
+    source: |
+      http.download "https://releases.example.com/app.tar.gz":
+          to: "/opt/app/app.tar.gz"
+          sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+
+          policy:
+              attempts: 3
+    world:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+        failure: {code: GDX5506}
+    status: failed
+    error: {code: GDX5506, at: "1:1"}
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+  - name: an interrupted download leaves the file as it was and is tried again
+    source: |
+      http.download "https://releases.example.com/app.tar.gz" as artifact:
+          to: "/opt/app/app.tar.gz"
+
+          policy:
+              attempts: 2
+
+      output:
+          changed: artifact.changed
+          attempts: artifact.attempts
+    world:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+        failure: {code: GDX5505}
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+        result: {changed: true}
+    status: success
+    output: {changed: true, attempts: 2}
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+      - machine: local
+        operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
+  - name: download over sftp with a login that is refused
+    source: |
+      secret password: string
+
+      http.download "sftp://files.example.com/pub/app.tar.gz" as artifact:
+          to: "/opt/app/app.tar.gz"
+          user: "deploy"
+          password: password
+
+          policy:
+              allowFail: true
+
+      output:
+          code: artifact.error.code if artifact.error != null else ""
+          outcome: artifact.outcome
+          changed: artifact.changed
+    secrets: {password: "pa55"}
+    world:
+      - machine: local
+        operation: http.download
+        args: {url: "sftp://files.example.com/pub/app.tar.gz", user: "deploy", password: "pa55"}
+        failure: {code: GDX5504}
+    status: success
+    output: {code: "GDX5504", outcome: "completed", changed: false}
+    calls:
+      - machine: local
+        operation: http.download
+        args: {url: "sftp://files.example.com/pub/app.tar.gz", password: {"$redacted": true}}
+  - name: a digest that is not 64 hexadecimal digits
+    source: |
+      param digest: string
+
+      http.download "https://releases.example.com/app.tar.gz":
+          to: "/opt/app/app.tar.gz"
+          sha256: digest
+    args: {digest: "abc"}
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "5:13"}
+
   # Dry runs (network.md, section 9.3, is not normative yet: until it is, a
   # dry run leaves every network operation out)
   - name: a dry run leaves the network operations out
     dryRun: true
     source: |
       http.get "https://api.example.com/v1/status" as status
+
+      http.check "http://localhost:8080/health"
+
+      http.download "https://releases.example.com/app.tar.gz":
+          to: "/opt/app/app.tar.gz"
 
       output: status.statusCode
     world: []
@@ -531,4 +670,10 @@ cases:
     calls:
       - operation: http.get
         args: {url: "https://api.example.com/v1/status"}
+        state: planned
+      - operation: http.check
+        args: {url: "http://localhost:8080/health"}
+        state: planned
+      - operation: http.download
+        args: {url: "https://releases.example.com/app.tar.gz"}
         state: planned

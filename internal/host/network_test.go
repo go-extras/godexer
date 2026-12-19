@@ -4,6 +4,8 @@ package host_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/pem"
 	"io"
 	"log"
@@ -11,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -233,6 +236,120 @@ func testRequest(t *testing.T, m host.Machine) {
 			}
 		})
 	}
+}
+
+func TestNetwork_Download(t *testing.T) {
+	needCurl(t)
+	onEach(t, testDownload)
+}
+
+func testDownload(t *testing.T, m host.Machine) {
+	s, hits := server(t)
+	sum := sha256.Sum256([]byte("release 1\n"))
+	digest := hex.EncodeToString(sum[:])
+	other := strings.Repeat("0", 64)
+	down := "127.0.0.1:" + strconv.FormatInt(closedPort(t), 10)
+
+	tests := []struct {
+		name    string
+		before  func(dir string) // prepares the directory
+		to      string           // relative to the directory
+		url     string
+		sha256  string
+		mode    *int
+		changed bool
+		code    string
+		hits    int64  // the number of requests
+		after   string // the content of the target afterward; "-" if it does not exist
+		perm    os.FileMode
+	}{
+		{name: "new file", to: "app", url: "/file", changed: true, hits: 1, after: "release 1\n", perm: 0o644},
+		{name: "new file with permissions", to: "app", url: "/file", mode: new(0o600), changed: true, hits: 1, after: "release 1\n", perm: 0o600},
+		{
+			name: "the same content", before: func(dir string) { write(t, dir+"/app", "release 1\n", 0o640) },
+			to: "app", url: "/file", hits: 1, after: "release 1\n", perm: 0o640,
+		},
+		{
+			name: "the same content, other permissions", before: func(dir string) { write(t, dir+"/app", "release 1\n", 0o640) },
+			to: "app", url: "/file", mode: new(0o644), changed: true, hits: 1, after: "release 1\n", perm: 0o644,
+		},
+		{
+			name: "other content keeps the permissions", before: func(dir string) { write(t, dir+"/app", "old", 0o600) },
+			to: "app", url: "/file", changed: true, hits: 1, after: "release 1\n", perm: 0o600,
+		},
+		{
+			name: "binary content", to: "app", url: "/binary", changed: true, hits: 1, after: "\x00\x01\xff\n", perm: 0o644,
+		},
+		{
+			name: "a digest that the file has fetches nothing", before: func(dir string) { write(t, dir+"/app", "release 1\n", 0o644) },
+			to: "app", url: "/file", sha256: digest, after: "release 1\n", perm: 0o644,
+		},
+		{name: "a digest that the content has", to: "app", url: "/file", sha256: digest, changed: true, hits: 1, after: "release 1\n", perm: 0o644},
+		{
+			name: "another digest", before: func(dir string) { write(t, dir+"/app", "old", 0o644) },
+			to: "app", url: "/file", sha256: other, code: diag.DigestMismatch, hits: 1, after: "old", perm: 0o644,
+		},
+		{
+			name: "a status that is not accepted", before: func(dir string) { write(t, dir+"/app", "old", 0o644) },
+			to: "app", url: "/missing", code: diag.UnacceptedStatus, hits: 1, after: "old", perm: 0o644,
+		},
+		{name: "after a redirection", to: "app", url: "/redirect", changed: true, hits: 2, after: "hello", perm: 0o644},
+		{
+			name: "through a link", before: func(dir string) {
+				write(t, dir+"/real", "old", 0o600)
+				if err := os.Symlink("real", dir+"/app"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			to: "app", url: "/file", changed: true, hits: 1, after: "release 1\n", perm: 0o600,
+		},
+		{name: "no directory", to: "no/app", url: "/file", code: diag.FileNotFound, after: "-"},
+		{name: "unreachable over ftp", to: "app", url: "ftp://", code: diag.ServerUnreachable, after: "-"},
+		{
+			name: "a directory as the target", before: func(dir string) { _ = os.Mkdir(dir+"/app", 0o755) },
+			to: "app", url: "/file", code: diag.WrongFileKind,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			if tt.before != nil {
+				tt.before(dir)
+			}
+			hits.Store(0)
+			changed, err := host.NetworkOf(m).Download(t.Context(), host.Download{
+				Transfer: host.Transfer{URL: target(s.URL, tt.url, down), Redirects: 10}, To: dir + "/" + tt.to, SHA256: tt.sha256, Permissions: tt.mode,
+			})
+			c.Assert(code(err), qt.Equals, tt.code)
+			c.Assert(changed, qt.Equals, tt.changed)
+			c.Assert(hits.Load(), qt.Equals, tt.hits)
+			entries, _ := filepath.Glob(dir + "/.godexer-*")
+			c.Assert(entries, qt.HasLen, 0)
+			if tt.after == "" {
+				return
+			}
+			data, err := os.ReadFile(dir + "/" + tt.to)
+			if tt.after == "-" {
+				c.Assert(err, qt.IsNotNil)
+				return
+			}
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(data), qt.Equals, tt.after)
+			info, err := os.Stat(dir + "/" + tt.to)
+			c.Assert(err, qt.IsNil)
+			c.Assert(info.Mode().Perm(), qt.Equals, tt.perm)
+		})
+	}
+}
+
+// target returns the URL of a download: a path on the server, or a scheme
+// with a server that does not listen.
+func target(base, url, down string) string {
+	if scheme, ok := strings.CutSuffix(url, "://"); ok {
+		return scheme + "://" + down + "/app"
+	}
+	return base + url
 }
 
 // recorder keeps the processes that a machine runs.
