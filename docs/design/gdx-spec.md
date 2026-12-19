@@ -4789,7 +4789,13 @@ Structural keywords are contextual.
 
 Reserved declaration and step introducers take precedence in their respective positions. Structural command properties take precedence over ordinary argument fields.
 
-`true`, `false` and `null` cannot be bound as value identifiers.
+`true`, `false`, `null`, `and`, `or`, `not`, `in`, `is`, `if`, `else` and `as` cannot be bound as value identifiers. They remain valid as field names, property names and argument names.
+
+A decimal integer with a leading zero, such as `0644`, is an error. It means 420 in some languages and 644 in others. The octal form is `0o644`.
+
+An interpolation must be closed on the line where it starts, also inside a block literal. A value that needs several lines belongs in `values`.
+
+An own-line comment belongs to the innermost block that it is indented for.
 
 ## 31.10. Semantic cardinality constraints
 

@@ -271,6 +271,15 @@ linters:
         text: 'G117'
         linters:
           - gosec
+      # language tools: one switch per token or node kind reads better than split functions
+      - path: '^syntax/'
+        linters:
+          - gocognit
+          - gocyclo
+          - nestif
+          - funlen
+      - path: '^syntax/'
+        text: 'flag-parameter:'
       # gosec: example programs are not production code
       - path: '^example/'
         linters:
