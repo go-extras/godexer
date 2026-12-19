@@ -404,3 +404,106 @@ func TestRunCmd_HistoryOfYAML(t *testing.T) {
 	c.Assert(ok, qt.IsTrue)
 	c.Check(exit.Code, qt.Equals, shared.ExitArguments)
 }
+
+func TestRunCmd_GDXDryRun(t *testing.T) {
+	const scenario = `param keep: bool = false
+
+writefile "app.conf":
+    description: "Writing the configuration"
+    content: "port = 8080\nworkers = 2\n" if not keep else "port = 80\nworkers = 2\n"
+
+writefile "new.conf":
+    content: "a\n"
+    when: not keep
+
+directory "data":
+    when: not keep
+
+exec ["false"] as broken:
+    when: not keep
+
+exec ["true"]:
+    when: (broken.stdout ?? "") != ""
+`
+	const report = `main.gdx:3:1: writefile: planned, changes something, app.conf: Writing the configuration
+    -port = 80
+    +port = 8080
+     workers = 2
+main.gdx:7:1: writefile: planned, changes something, new.conf
+    new file
+    +a
+main.gdx:11:1: directory: planned, changes something, data
+main.gdx:14:1: exec: planned, may change something, [false]
+main.gdx:17:1: exec: unknown, depends on a value that only a run gives
+4 operations planned, 1 step unknown.
+`
+	tests := []struct {
+		name   string
+		source string
+		flags  []string
+		args   []string
+		stdout string
+		code   int
+		err    string
+	}{
+		{name: "work left", source: scenario, flags: []string{"--dry-run", "-q"}, stdout: report},
+		{name: "exit code", source: scenario, flags: []string{"--dry-run", "--exit-code", "-q"}, stdout: report, code: 4},
+		{
+			name: "nothing to do", source: scenario, flags: []string{"--dry-run", "--exit-code", "-q"},
+			args: []string{"--keep"}, stdout: "Nothing to do: a run would change nothing.\n",
+		},
+		{
+			name: "read that fails", source: "readfile \"missing.conf\"\n", flags: []string{"--dry-run", "-q"},
+			code: 1, err: `(?s)main.gdx:1:1: error\[GDX5201\].*`,
+		},
+		{
+			name: "exit code without a dry run", source: scenario, flags: []string{"--exit-code"},
+			code: 2, err: "--exit-code needs --dry-run",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("main.gdx", []byte(tt.source), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile("app.conf", []byte("port = 80\nworkers = 2\n"), 0o600), qt.IsNil)
+			cmd := newRunCmd().Cmd()
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			var stdout bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(append(append(tt.flags, "main.gdx"), tt.args...))
+
+			err := cmd.Execute()
+
+			c.Check(stdout.String(), qt.Equals, tt.stdout)
+			text, problem := os.ReadFile("app.conf")
+			c.Assert(problem, qt.IsNil)
+			c.Check(string(text), qt.Equals, "port = 80\nworkers = 2\n")
+			for _, name := range []string{"new.conf", "data"} {
+				_, problem := os.Stat(name)
+				c.Check(errors.Is(problem, os.ErrNotExist), qt.IsTrue, qt.Commentf("%s exists", name))
+			}
+			if tt.code == 0 {
+				c.Assert(err, qt.IsNil)
+				return
+			}
+			exitErr, ok := errors.AsType[*shared.ExitError](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Check(exitErr.Code, qt.Equals, tt.code)
+			c.Check(exitErr.Error(), qt.Matches, tt.err)
+		})
+	}
+}
+
+func TestRunCmd_DryRunOfYAML(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("s.yaml", []byte("commands: []\n"), 0o600), qt.IsNil)
+	cmd := newRunCmd().Cmd()
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"--dry-run", "s.yaml"})
+	exit, ok := errors.AsType[*shared.ExitError](cmd.Execute())
+	c.Assert(ok, qt.IsTrue)
+	c.Check(exit.Code, qt.Equals, shared.ExitArguments)
+}

@@ -207,6 +207,26 @@ group "Server":
 
 `godexer run` takes the secret from `--secret-file deployKey=./deploy.key`, from `--secret-env`, from the environment as `GDX_SECRET_deployKey`, from `godexer.yaml`, or asks for it on a terminal. [spec/sessions.md](spec/sessions.md) and [spec/secrets.md](spec/secrets.md) have the rules.
 
+State operations make a machine have a state, on Debian, Ubuntu, the Red Hat family, SUSE and Alpine. They look first and change only what differs, so a scenario can run again and again:
+
+```gdx
+package ["nginx", "curl"] as pkg:
+    refresh: true
+
+directory "/srv/app":
+    permissions: 0o750
+
+service "nginx":
+    state: "started"
+    enabled: true
+```
+
+`package` installs or removes packages with apt, dnf, yum, zypper or apk, `service` starts, stops, restarts or reloads a service with systemd or OpenRC, and `directory` creates a directory and sets its permissions. On a machine that has the state already they report `changed: false`. They need a session with the rights for the change, such as a `sudo` session. [spec/operations.md](spec/operations.md), section 9, lists the exact commands.
+
+`godexer run --dry-run scenario.gdx` changes nothing and reports what a run would do: the steps a run would perform, a diff of every file that would change, and the steps that depend on a value that only a run gives. Reads are performed, `writefile` compares, and the state operations look without changing. `--exit-code` makes the exit status 4 if a run would do something, and 0 if the machine has the state already. [spec/dry-run.md](spec/dry-run.md) has the rules.
+
+A dry run trusts `readOnly: true`. An `exec` with it runs in a dry run too, so that later steps see its output. Mark only a program that really changes nothing: a dry run on a production machine runs it.
+
 `godexer run --history runs/ scenario.gdx` keeps a record of the run in `runs/`: who ran which scenario, when, the steps with their status and whether they changed something, and the error. Secrets are never recorded. `godexer history runs/` lists the runs, and `godexer history runs/ --last` shows the last one.
 
 An inventory of hosts is typed data: a list of records in a YAML or JSON file that `--args-file` passes, or the output of a program that `json.decode` reads. The scenario selects the hosts, for example by a group, and opens a session for each. [example/inventory](example/inventory) shows a static and a dynamic inventory.
@@ -236,7 +256,7 @@ The code holds the files of the scenario, which are checked again when it first 
 
 Ctrl-C cancels a run. The `always` and `on failure` hooks of the steps that were running still run, for at most 30 seconds; a second Ctrl-C ends them too. [spec/execution.md](spec/execution.md) has the exact rules.
 
-What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).
+What runs today: parameters, types, values and functions, modules, templates, static resources, secrets, sessions (`local`, `ssh`, `sudo`), handlers, `each`, groups, `match`, policies and hooks, dry runs, and the operations `exec`, `readfile`, `writefile`, `fs.stat`, `fs.list`, `facts`, `directory`, `package`, `service`, `message`, `sleep` and `fail`, on the local machine and through sessions. Other parts of the language are reported as not supported yet (`GDX2104`).
 
 ## CLI logging
 - `godexer run --log-level <trace|debug|info|warn|warning|error> scenario.yaml` selects the runtime log threshold.

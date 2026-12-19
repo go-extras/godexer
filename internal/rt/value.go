@@ -36,6 +36,32 @@ func (redacted) String() string { return "[redacted]" }
 // Redacted stands for a sensitive value in an event (secrets.md, section 7).
 var Redacted any = redacted{}
 
+type unknownValue struct{}
+
+// String is what a person sees in the place of the value.
+func (unknownValue) String() string { return "[unknown]" }
+
+// Unknown stands for a value that only a run can produce, in a dry run
+// (dry-run.md, section 3).
+var Unknown any = unknownValue{}
+
+// HasUnknown reports whether a value is Unknown or holds it.
+func HasUnknown(v any) bool {
+	switch v := v.(type) {
+	case unknownValue:
+		return true
+	case []any:
+		return slices.ContainsFunc(v, HasUnknown)
+	case map[string]any:
+		for _, el := range v {
+			if HasUnknown(el) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Fault is an error in an evaluation. The caller adds the position.
 type Fault struct {
 	Code string // a code of spec/diagnostics.yaml

@@ -4,6 +4,8 @@ This document is normative. It belongs to [gdx.md](gdx.md), Version 2, Draft 3.
 
 [operations.md](operations.md) defines one operation and its result. This document defines what happens around it: repetition, groups, selection, policies, hooks, deadlines and cancellation. The examples of gdx.md, sections 14, 15, 21 and 27, show the syntax.
 
+[dry-run.md](dry-run.md) says what is different in a dry run.
+
 The codes are defined in [diagnostics.yaml](diagnostics.yaml).
 
 ---
@@ -102,7 +104,7 @@ With `each`, a policy holds for each iteration on its own: every iteration has i
 | `timeout` | `GDX5003` that an operation or a session reports by itself. The deadline of a policy is not in this category |
 | `decode` | `failedWhen`, `changedWhen`, `output` or `outputs` cannot be evaluated |
 
-Never tried again: a failure of the guard or of the binding, `GDX5001`, `GDX5002`, `GDX5003` from the deadline of a policy, `GDX5004`, and the failures of a session that have no category: `GDX5302`, `GDX5303` and `GDX5305`.
+Never tried again: a failure of the guard or of the binding, `GDX5001`, `GDX5002`, `GDX5003` from the deadline of a policy, `GDX5004`, `GDX5007`, and the failures of a session that have no category: `GDX5302`, `GDX5303` and `GDX5305`.
 
 Before the next try the engine waits. After `k` tries the wait is:
 

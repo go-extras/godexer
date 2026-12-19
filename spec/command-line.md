@@ -10,10 +10,13 @@ A tool does not have to offer a command line. If it does, it follows these rules
 
 ```text
 godexer run [options of the tool] scenario.gdx [arguments of the scenario]
+godexer run --dry-run [options of the tool] scenario.gdx [arguments of the scenario]
 program [arguments of the scenario]
 ```
 
 Everything after the path of the scenario belongs to the scenario. A compiled program accepts the same arguments that the executor accepts after the path.
+
+With `--dry-run` the tool changes nothing and reports what a run would do (see "Dry run" below).
 
 ## The project
 
@@ -123,16 +126,41 @@ A tool keeps the result of a scenario apart from what it tells a person.
 - A tool can show the standard output and the standard error of processes on its own standard error: of every operation, or of the one that failed. It shows nothing of a result that is marked as sensitive.
 - For a command-line tool the output of the entry scenario is a public sink. A sensitive output is the error `GDX2401` at the check.
 
+## Dry run
+
+`--dry-run` makes a dry run ([dry-run.md](dry-run.md)): the tool goes through the scenario, performs what only reads, and leaves out everything that would change a machine.
+
+- It is an option of the tool. For the executor it stands before the path of the scenario. A compiled program accepts it among its arguments, if its target has dry runs.
+- The rest of the command line is that of a run: the arguments, the argument file and the secrets. The check, the binding of the arguments and their errors are the same.
+- Sessions are opened, because the probes need the machines.
+
+| What | Where |
+|---|---|
+| The report of the dry run (dry-run.md, section 9.3) | Standard output |
+| The text of `message`, and progress | Standard error |
+| The error of a dry run that failed | Standard error |
+
+- The report names every step that a run would perform and the dry run left out, every step that depends on a value that is not known before the run, the diffs of the files that would change, and the handlers.
+- The output of the scenario is not written as in a run. The report can show it.
+- No part of the report shows a value that is not public. A file with sensitive content has no diff.
+
+`--exit-code` makes the exit status say whether work is left. It is valid only together with `--dry-run`; without it, it is an error of the command line.
+
+A diff during a run, without `--dry-run`, is left out for now.
+
 ## Exit status
 
 | Status | Meaning |
 |---|---|
-| 0 | The run succeeded, or help was printed |
-| 1 | The scenario ran and failed, or the run was canceled |
+| 0 | The run succeeded, or help was printed. A dry run came to its end |
+| 1 | The scenario ran and failed, or the run was canceled. The same for a dry run: an operation that it performed failed, or it was canceled |
 | 2 | The command line or the arguments are not valid. Nothing ran |
 | 3 | The scenario has errors of syntax or of the check. Nothing ran |
+| 4 | A dry run with `--exit-code` came to its end, and work is left: at least one step is planned or unknown (dry-run.md, section 4) |
 
 A compiled program was checked when it was built, so it does not end with 3.
+
+A dry run without `--exit-code` ends with 0 also when work is left. With the option, 0 means that a run would change nothing: the machines have the state that the scenario describes.
 
 ## Tests
 
@@ -153,7 +181,7 @@ godexer run --history directory scenario.gdx [arguments]
 godexer history directory [id | --last] [--json]
 ```
 
-With `--history`, the executor keeps a record of every run in the directory: who ran which scenario, when, on which machines, with which result, and what changed. A run is recorded when it has started, that is after the arguments and the secrets were accepted. A run that did not start is not recorded.
+With `--history`, the executor keeps a record of every run in the directory: who ran which scenario, when, on which machines, with which result, and what changed. A run is recorded when it has started, that is after the arguments and the secrets were accepted. A run that did not start is not recorded, and neither is a dry run.
 
 The directory is created if it does not exist, readable by its owner only. Each run is a file `<id>.json` that only its owner can read. The id begins with the time of the start in UTC, `YYYYMMDDTHHMMSSZ`, so that the names sort by time. A tool writes the file in one step, so that a reader never sees half of it. If the record cannot be written, the tool says so on standard error, and the exit status stays that of the run.
 

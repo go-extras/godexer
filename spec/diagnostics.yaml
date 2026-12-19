@@ -402,7 +402,9 @@ GDX4005:
   title: >-
     An argument is outside the domain of the function, or outside the limits
     that the contract of an operation gives it
-  at: the name of the function; for an operation, the value of the argument
+  at: >-
+    the name of the function; for an operation, the value of the argument, or
+    the operation if the limit is about several arguments together
 
 GDX4006:
   name: ConversionFailed
@@ -471,6 +473,11 @@ GDX5005:
 GDX5006:
   name: OperationFailed
   title: An operation failed in a way that has no code of its own
+  at: the operation
+
+GDX5007:
+  name: UnsupportedSystem
+  title: A state operation has no tool for the operating system of the machine
   at: the operation
 
 GDX5101:

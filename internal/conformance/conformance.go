@@ -143,6 +143,8 @@ type RunCase struct {
 	Output   any     `yaml:"output"`
 	Error    *Error  `yaml:"error"`
 	Calls    []*Call `yaml:"calls"`
+	// DryRun makes the case a dry run (spec/dry-run.md, section 10).
+	DryRun bool `yaml:"dryRun"`
 }
 
 // Machine is a scripted machine (spec/sessions.md, section 9).
@@ -171,13 +173,29 @@ type Call struct {
 	Open        string    `yaml:"open"`
 	Close       string    `yaml:"close"`
 	Interleaved [][]*Call `yaml:"interleaved"`
+	// The keys of a dry run (spec/dry-run.md, section 10). State is
+	// "planned" or "unknown", or "" for an operation that was performed.
+	State string `yaml:"state"`
+	// Changed has the kind 0 if the case does not compare it.
+	Changed yaml.Node `yaml:"changed"`
+	Diff    *Diff     `yaml:"diff"`
+	// Failure is the failure of an answer, or in a dry run the failure
+	// that the dry run let pass.
+	Failure *Error `yaml:"failure"`
+	At      string `yaml:"at"`
+	Handler string `yaml:"handler"`
+}
+
+// Diff is the diff of a writefile in a dry run.
+type Diff struct {
+	Before *string `yaml:"before"` // nil if a run creates the file
+	After  string  `yaml:"after"`
 }
 
 // Answer is what a scripted machine returns for an operation.
 type Answer struct {
-	Call    `yaml:",inline"`
-	Result  map[string]any `yaml:"result"`
-	Failure *Error         `yaml:"failure"`
+	Call   `yaml:",inline"`
+	Result map[string]any `yaml:"result"`
 	// Duration is the time that the operation takes.
 	Duration any `yaml:"duration"`
 }

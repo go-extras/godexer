@@ -12,6 +12,9 @@
 # operation. Every result also has the common fields of operations.md,
 # section 1.
 #
+# The capabilities "planning" and "application" say what a dry run does with
+# an operation (dry-run.md, section 2).
+#
 # Nothing in this file names a type or a package of a programming language.
 # An engine, an extension in a separate process and the runtime library of a
 # compilation target all implement these contracts.
@@ -73,6 +76,20 @@ types:
         type: string        # the output of "uname -m", for example "x86_64"
       hostname:
         type: string
+
+  # What "package" did (operations.md, section 9.4).
+  PackageChanges:
+    fields:
+      installed:
+        type: list[string]
+      removed:
+        type: list[string]
+
+  # What "service" did (operations.md, section 9.5).
+  ServiceChanges:
+    fields:
+      actions:
+        type: list[string]  # enable, disable, start, stop, restart, reload
 
 interfaces:
   # A machine that runs processes and holds files.
@@ -244,6 +261,9 @@ commands:
         type: string
         required: true
 
+    capabilities:
+      planning: true
+
   sleep:
     primary: duration
 
@@ -255,6 +275,7 @@ commands:
 
     capabilities:
       cancellation: true
+      planning: true          # a dry run does not wait
 
   # Always fails, with the code GDX5001 and the text as its message.
   fail:
@@ -264,6 +285,9 @@ commands:
       text:
         type: string
         required: true
+
+    capabilities:
+      planning: true
 
   # Proposed.
   password:
@@ -291,3 +315,97 @@ commands:
     capabilities:
       inspection: true
       planning: true
+
+  # The state operations (operations.md, section 9). They are composed
+  # operations: operations.md gives the calls of "host" that each of them
+  # makes. In a dry run they make their probes only (dry-run.md).
+
+  # Makes a directory exist.
+  directory:
+    receiver: host
+    primary: path
+
+    arguments:
+      path:
+        type: string
+        required: true
+
+      permissions:
+        type: int
+        minimum: 0
+        maximum: 511          # 0o777
+
+    capabilities:
+      inspection: true
+      planning: true
+      application: true
+      reconciliation: true
+      cancellation: true
+
+  # Installs or removes packages.
+  package:
+    receiver: host
+    primary: names
+
+    arguments:
+      names:
+        type: list[string]
+        required: true
+        minItems: 1
+
+      state:
+        type: string
+        default: present
+        enum: [present, absent]
+
+      refresh:
+        type: bool
+        default: false
+
+      manager:                # without it, chosen by the system of the machine
+        type: string
+        enum: [apt, dnf, yum, zypper, apk]
+
+    result:
+      output:
+        type: PackageChanges
+
+    capabilities:
+      inspection: true
+      planning: true
+      application: true
+      reconciliation: true
+      cancellation: true
+
+  # Starts or stops a service, and enables it at the start of the machine.
+  # At least one of "state" and "enabled" is given.
+  service:
+    receiver: host
+    primary: name
+
+    arguments:
+      name:
+        type: string
+        required: true
+
+      state:
+        type: string
+        enum: [started, stopped, restarted, reloaded]
+
+      enabled:
+        type: bool
+
+      manager:                # without it, chosen by the system of the machine
+        type: string
+        enum: [systemd, openrc]
+
+    result:
+      output:
+        type: ServiceChanges
+
+    capabilities:
+      inspection: true
+      planning: true
+      application: true
+      reconciliation: true
+      cancellation: true

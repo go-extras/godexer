@@ -67,3 +67,6 @@ the specification](../README.md) defines the keys of a case and the rules of
 the script.
 
 `output` is missing if the scenario declares none.
+
+A case with `dryRun: true` makes a dry run. [dry-run.md](../dry-run.md),
+section 10, defines what `world` and `calls` hold in such a case.

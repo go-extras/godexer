@@ -10,8 +10,9 @@ The Go code in this repository is one implementation. It is not part of the defi
 |---|---|---|
 | [gdx.md](gdx.md) | The language: syntax, types, execution, contracts, grammar | Normative, Draft 3 |
 | [portability.md](portability.md) | Text forms, ranges, ordering, JSON and YAML, regular expressions, source positions | Normative |
-| [operations.md](operations.md) | The primitive operations, the result of an operation, failures, the end of a run | Normative |
+| [operations.md](operations.md) | The primitive operations and the state operations, the result of an operation, failures, the end of a run | Normative |
 | [execution.md](execution.md) | Repetition, groups, selection, policies, hooks, deadlines and cancellation | Normative |
+| [dry-run.md](dry-run.md) | Dry runs: what is performed, unknown values, the prediction of handlers, the report | Normative |
 | [secrets.md](secrets.md) | Sensitive values: levels, sinks, redaction, sources of secrets | Normative |
 | [sessions.md](sessions.md) | Sessions: lifetime, the session types, operations on another machine, lost connections | Normative |
 | [contracts/functions.yaml](contracts/functions.yaml) | Signatures and error cases of the standard functions | Normative |
@@ -144,6 +145,7 @@ A run reports events. Their format will be specified as JSON, one object for eac
 - While a process runs, its output can be reported in pieces, each with the operation and the stream that it belongs to. The size of a piece is not defined, and a piece does not split a character. The result of the operation holds the complete text in any case. An operation that is marked as sensitive reports no pieces.
 - The events of one frame are in order. Events of frames that run concurrently can interleave; a test compares them frame by frame.
 - Durations and timestamps are in the events but are not compared by tests.
+- In a dry run, the end of a step also says whether the step is planned or unknown, and carries the diff of a file that would change (dry-run.md, section 9).
 
 ## Extensions in a separate process
 
@@ -220,6 +222,7 @@ A run case replaces the machines with a script.
 | `calls` | The operations that the run performs, in their order |
 | `cancelAt` | The time on the clock of the case at which the run is canceled |
 | `machines`, `sessions` | The scripted machines of the case by name, and the machines of the required sessions of the entry scenario (sessions.md, section 9) |
+| `dryRun` | `true` for a dry run. dry-run.md, section 10, gives the keys that such a case adds to the entries of `calls` |
 
 An entry of `world`:
 
@@ -255,6 +258,7 @@ Rules:
 - `message`, `sleep` and `fail` are performed by the engine and have no entry in `world`. `sleep` does not wait in a test.
 - An operation is answered by the first entry that was not used before and that has its machine, its operation and its arguments. An operation without such an entry fails the case. So does an entry that is not used.
 - `calls` lists every operation that started, also `message`, `sleep` and `fail`. An operation that was skipped is not listed.
+- A composed operation, such as `facts` or `package`, has one entry in `calls`. The calls of `host` that it makes are answered by entries of `world` and are not listed in `calls`.
 - The `duration` of a result is never part of a case.
 
 **Which stages an implementation must pass**

@@ -30,6 +30,9 @@ type session struct {
 	mu      sync.Mutex
 	machine host.Machine // nil while there is no connection
 	opening *opening     // nil if nobody opens it now
+	// unknown says that a setting is unknown in a dry run. The session is
+	// never opened.
+	unknown bool
 }
 
 // opening is an attempt to open a session, which several operations can
@@ -72,6 +75,10 @@ func (r *run) session(item *ir.Session, env *eval.Env) (*session, error) {
 		return out, nil
 	}
 	values, err := eval.Eval(item.Settings, env)
+	if errors.Is(err, eval.ErrUnknown) {
+		out.unknown = true
+		return out, nil
+	}
 	if err != nil {
 		return nil, err
 	}

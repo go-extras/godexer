@@ -16,12 +16,30 @@ import (
 type Env struct {
 	parent *Env
 	vars   map[*ir.Var]any
+	// unknowns says that values can be rt.Unknown, in a dry run.
+	unknowns bool
 }
 
 // NewEnv returns an Env inside parent, which can be nil.
 func NewEnv(parent *Env) *Env {
-	return &Env{parent: parent, vars: make(map[*ir.Var]any)}
+	e := &Env{parent: parent, vars: make(map[*ir.Var]any)}
+	if parent != nil {
+		e.unknowns = parent.unknowns
+	}
+	return e
 }
+
+// AllowUnknown lets the values of e and of the Envs that are made inside it
+// be rt.Unknown (dry-run.md, section 3). An expression that reads such a
+// value fails with ErrUnknown.
+func (e *Env) AllowUnknown() { e.unknowns = true }
+
+// Unknowns reports whether values of e can be rt.Unknown.
+func (e *Env) Unknowns() bool { return e != nil && e.unknowns }
+
+// ErrUnknown is the error of an expression that reads a value that is
+// unknown in a dry run.
+var ErrUnknown = errors.New("the value is not known before the run")
 
 // Set binds a variable.
 func (e *Env) Set(v *ir.Var, value any) { e.vars[v] = value }
@@ -39,7 +57,11 @@ func (e *Env) Get(v *ir.Var) any {
 // Eval evaluates an expression. The result is rt.Missing if the expression
 // has no value. An error is a *diag.Diagnostic.
 func Eval(x ir.Expr, env *Env) (any, error) {
-	v, err := eval(x, env)
+	evaluate := eval
+	if env.Unknowns() {
+		evaluate = evalDry
+	}
+	v, err := evaluate(x, env)
 	if fault, ok := errors.AsType[*rt.Fault](err); ok {
 		at := x.Base().Span
 		at.Start = x.Base().At
@@ -146,7 +168,49 @@ func eval(x ir.Expr, env *Env) (any, error) {
 	return apply(x, parts)
 }
 
-// apply computes an expression that always evaluates all its parts.
+// evalDry evaluates an expression in a dry run. A value that is read in
+// full must not be unknown (dry-run.md, section 3.2).
+func evalDry(x ir.Expr, env *Env) (any, error) {
+	switch x.(type) {
+	case *ir.Ref, *ir.Select, *ir.Index:
+		v, err := selected(x, env)
+		if err == nil && rt.HasUnknown(v) {
+			return nil, ErrUnknown
+		}
+		return v, err
+	}
+	return eval(x, env)
+}
+
+// selected evaluates a selection in a dry run. It reads only what is
+// selected (dry-run.md, section 3.2).
+func selected(x ir.Expr, env *Env) (any, error) {
+	switch x := x.(type) {
+	case *ir.Ref:
+		return env.Get(x.Var), nil
+	case *ir.Select, *ir.Index:
+	default:
+		return Eval(x, env)
+	}
+	parts := ir.Children(x)
+	v, err := selected(parts[0], env)
+	if err != nil {
+		return nil, err
+	}
+	if v == rt.Unknown {
+		return nil, ErrUnknown
+	}
+	values := []any{v}
+	if len(parts) > 1 {
+		i, err := Eval(parts[1], env)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, i)
+	}
+	return apply(x, values)
+}
+
 func cond(x *ir.Cond, env *Env) (any, error) {
 	v, err := Eval(x.If, env)
 	if err != nil {

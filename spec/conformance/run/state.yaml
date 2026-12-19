@@ -1,0 +1,370 @@
+# The state operations directory, package and service (operations.md, section 9)
+cases:
+  - name: package installs what is missing
+    source: |
+      package ["nginx", "curl"] as pkg:
+          refresh: true
+
+      outputs:
+          changed: pkg.changed
+          installed: pkg.output.installed
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", "nginx"]}
+        result: {exitCode: 1, stdout: "", stderr: "dpkg-query: no packages found matching nginx\n"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", "curl"]}
+        result: {exitCode: 0, stdout: "installed\n", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get", "update"], env: {"$map": {DEBIAN_FRONTEND: "noninteractive"}}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get", "install", "--yes", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "nginx"], env: {"$map": {DEBIAN_FRONTEND: "noninteractive"}}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: {changed: true, installed: ["nginx"]}
+    calls:
+      - machine: local
+        operation: package
+        args: {names: ["nginx", "curl"], refresh: true}
+  - name: package that is removed but left its configuration is not installed
+    source: |
+      package ["nginx"] as pkg:
+          manager: "apt"
+
+      output: pkg.output.installed
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", "nginx"]}
+        result: {exitCode: 0, stdout: "config-files\n", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get", "install", "--yes", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "nginx"], env: {"$map": {DEBIAN_FRONTEND: "noninteractive"}}}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: ["nginx"]
+    calls:
+      - machine: local
+        operation: package
+        args: {names: ["nginx"], manager: "apt"}
+  - name: package finds everything installed and refreshes nothing
+    source: |
+      package ["nginx", "nginx", "git"] as pkg:
+          refresh: true
+
+      outputs:
+          changed: pkg.changed
+          installed: pkg.output.installed
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"9.4\"\n"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rpm", "--query", "--quiet", "--whatprovides", "nginx"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rpm", "--query", "--quiet", "--whatprovides", "git"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: {changed: false, installed: []}
+    calls:
+      - machine: local
+        operation: package
+        args: {names: ["nginx", "nginx", "git"], refresh: true}
+  - name: package removes with the tool that the scenario names
+    source: |
+      package ["telnet", "nano"] as pkg:
+          state: "absent"
+          manager: "apk"
+
+      output: pkg.output.removed
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["apk", "info", "--installed", "telnet"]}
+        result: {exitCode: 0, stdout: "telnet\n", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["apk", "info", "--installed", "nano"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["apk", "del", "telnet"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: ["telnet"]
+    calls:
+      - machine: local
+        operation: package
+        args: {names: ["telnet", "nano"], state: "absent", manager: "apk"}
+  - name: old system of the Red Hat family uses yum
+    source: |
+      package ["httpd"]
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "ID=\"centos\"\nID_LIKE=\"rhel fedora\"\nVERSION_ID=\"7\"\n"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rpm", "--query", "--quiet", "--whatprovides", "httpd"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["yum", "install", "--assumeyes", "httpd"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    calls:
+      - machine: local
+        operation: package
+        args: {names: ["httpd"]}
+  - name: package on a system without a known tool
+    source: |
+      package ["nginx"]
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "ID=arch\n"}
+    status: failed
+    error: {code: GDX5007, at: "1:1"}
+    calls:
+      - machine: local
+        operation: package
+        args: {names: ["nginx"]}
+  - name: installation that fails leaves the change unknown
+    source: |
+      package ["nginx"] as pkg:
+          manager: "apt"
+
+          policy:
+              allowFail: true
+
+      outputs:
+          failed: pkg.failed
+          changed: pkg.changed
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", "nginx"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["apt-get", "install", "--yes", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "nginx"]}
+        result: {exitCode: 100, stdout: "", stderr: "E: Unable to locate package nginx\n"}
+    status: success
+    output: {failed: true, changed: null}
+    calls:
+      - machine: local
+        operation: package
+        args: {names: ["nginx"], manager: "apt"}
+  - name: service is enabled and started
+    source: |
+      service "nginx" as svc:
+          state: "started"
+          enabled: true
+
+      outputs:
+          changed: svc.changed
+          actions: svc.output.actions
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "ID=debian\nVERSION_ID=\"12\"\n"}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "is-enabled", "--quiet", "nginx"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "enable", "nginx"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "is-active", "--quiet", "nginx"]}
+        result: {exitCode: 3, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "start", "nginx"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: {changed: true, actions: ["enable", "start"]}
+    calls:
+      - machine: local
+        operation: service
+        args: {name: "nginx", state: "started", enabled: true}
+  - name: service that has the state already
+    source: |
+      service "nginx" as svc:
+          manager: "systemd"
+          state: "started"
+          enabled: true
+
+      outputs:
+          changed: svc.changed
+          actions: svc.output.actions
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "is-enabled", "--quiet", "nginx"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "is-active", "--quiet", "nginx"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: {changed: false, actions: []}
+    calls:
+      - machine: local
+        operation: service
+        args: {name: "nginx", manager: "systemd", state: "started", enabled: true}
+  - name: service on openrc is disabled, and started because it cannot reload
+    source: |
+      service "nginx" as svc:
+          state: "reloaded"
+          enabled: false
+
+      output: svc.output.actions
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/os-release"}
+        result: {output: "ID=alpine\nVERSION_ID=3.20.3\n"}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/runlevels/default/nginx"}
+        result: {output: {name: "nginx", path: "/etc/runlevels/default/nginx", kind: "link", size: 0, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 511}}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rc-update", "del", "nginx", "default"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rc-service", "nginx", "status"]}
+        result: {exitCode: 3, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["rc-service", "nginx", "start"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: ["disable", "start"]
+    calls:
+      - machine: local
+        operation: service
+        args: {name: "nginx", state: "reloaded", enabled: false}
+  - name: restart acts without a probe
+    source: |
+      service "app" as svc:
+          manager: "systemd"
+          state: "restarted"
+
+      output: svc.changed
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: service
+        args: {name: "app", manager: "systemd", state: "restarted"}
+  - name: service without a state and without enabled
+    source: |
+      service "nginx"
+    world: []
+    status: failed
+    error: {code: GDX4005, at: "1:1"}
+    calls: []
+  - name: directory is created
+    source: |
+      directory "/srv/app" as dir:
+          permissions: 0o750
+
+      output: dir.changed
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/srv/app"}
+        result: {output: null}
+      - machine: local
+        operation: exec
+        args: {cmd: ["mkdir", "-p", "-m", "0750", "--", "/srv/app"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: directory
+        args: {path: "/srv/app", permissions: 488}
+  - name: directory compares the lowest nine permission bits
+    source: |
+      directory "/srv/shared" as shared:
+          permissions: 0o755
+
+      directory "/srv/strict" as strict:
+          permissions: 0o750
+
+      directory "/srv/kept" as kept
+
+      outputs:
+          shared: shared.changed
+          strict: strict.changed
+          kept: kept.changed
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/srv/shared"}
+        result: {output: {name: "shared", path: "/srv/shared", kind: "directory", size: 0, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 1517}}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/srv/strict"}
+        result: {output: {name: "strict", path: "/srv/strict", kind: "directory", size: 0, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 448}}
+      - machine: local
+        operation: exec
+        args: {cmd: ["chmod", "0750", "--", "/srv/strict"]}
+        result: {exitCode: 0, stdout: "", stderr: ""}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/srv/kept"}
+        result: {output: {name: "kept", path: "/srv/kept", kind: "directory", size: 0, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 448}}
+    status: success
+    output: {shared: false, strict: true, kept: false}
+    calls:
+      - machine: local
+        operation: directory
+        args: {path: "/srv/shared", permissions: 493}
+      - machine: local
+        operation: directory
+        args: {path: "/srv/strict", permissions: 488}
+      - machine: local
+        operation: directory
+        args: {path: "/srv/kept"}
+  - name: directory where a file is
+    source: |
+      directory "/srv/app"
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/srv/app"}
+        result: {output: {name: "app", path: "/srv/app", kind: "file", size: 3, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+    status: failed
+    error: {code: GDX5203, at: "1:1"}
+    calls:
+      - machine: local
+        operation: directory
+        args: {path: "/srv/app"}

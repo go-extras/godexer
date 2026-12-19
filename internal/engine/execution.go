@@ -46,6 +46,9 @@ type execution struct {
 	began func()
 	// started is the time when the guard was found true.
 	started time.Time
+	// leftOut says that a dry run leaves the operation out, because one of
+	// its policies is unknown.
+	leftOut bool
 }
 
 // execute runs a step, for every element of its collection if it has one.
@@ -61,6 +64,9 @@ func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, 
 	b.describe(ev)
 	s := &execution{run: r, Execution: x, body: b, env: env, event: ev, result: newResult(), began: began}
 	applies, err := s.guard()
+	if r.dry && errors.Is(err, eval.ErrUnknown) {
+		return s.unknown()
+	}
 	if err != nil {
 		s.result.fail(err)
 	}
@@ -70,16 +76,26 @@ func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, 
 	}
 	s.started = time.Now()
 	tolerated, err := s.work(ctx)
+	if s.result.state == stateUnknown {
+		return s.unknown()
+	}
 	if err != nil {
 		s.result.fail(err)
 	}
 	sum := s.result.effects()
-	if err == nil && sum.changed {
+	switch {
+	case err != nil:
+	case sum.changed:
 		notify(x, env)
+	case sum.maybe:
+		notifyMaybe(x, env)
 	}
 	s.finish()
 	if tolerated {
 		err = nil
+	}
+	if s.result.state != "" {
+		ctx = afterLeftOut(ctx)
 	}
 	hooks, hookErr := s.hooks(ctx)
 	b.end()
@@ -90,6 +106,15 @@ func (r *run) once(ctx context.Context, x *ir.Execution, b body, env *eval.Env, 
 		return done{result: s.result, effects: sum, err: err}
 	}
 	return done{result: s.result, effects: sum, err: hookErr}
+}
+
+// unknown ends a step in the state unknown (dry-run.md, section 4).
+func (s *execution) unknown() done {
+	s.body.end()
+	s.unknownStep(s.event, s.result)
+	notifyMaybe(s.Execution, s.env)
+	s.began()
+	return done{result: s.result, effects: s.result.effects()}
 }
 
 func (s *execution) guard() (bool, error) {
@@ -103,6 +128,10 @@ func (s *execution) guard() (bool, error) {
 
 func (s *execution) finish() {
 	s.event.Attempt, s.event.Result = s.result.attempts, hide(s.result.value(), s.Sensitive)
+	s.event.State, s.event.Failure = s.result.state, s.result.passed
+	if len(s.Sensitive) == 0 { // the operation is not sensitive
+		s.event.Diff = s.result.diff
+	}
 	s.tell(Finished)
 }
 
@@ -116,6 +145,10 @@ func (s *execution) tell(kind EventKind) {
 // goes on after the failure.
 func (s *execution) work(around context.Context) (tolerated bool, err error) {
 	if err := s.bind(); err != nil {
+		if s.dry && errors.Is(err, eval.ErrUnknown) { // the limits of a group
+			s.result.state = stateUnknown
+			return false, nil
+		}
 		return false, err
 	}
 	ctx := around
@@ -129,6 +162,9 @@ func (s *execution) work(around context.Context) (tolerated bool, err error) {
 		}
 	}
 	err = s.tries(ctx)
+	if s.dry && err != nil && passes(around, s.command(), err) {
+		return false, s.pass(err)
+	}
 	if around.Err() != nil && isInterruption(err) {
 		return false, err
 	}
@@ -139,7 +175,7 @@ func (s *execution) work(around context.Context) (tolerated bool, err error) {
 func (s *execution) bind() error {
 	if s.Description != nil {
 		text, err := eval.Eval(s.Description, s.env)
-		if err != nil {
+		if err != nil && !errors.Is(err, eval.ErrUnknown) {
 			return err
 		}
 		s.event.Description, _ = text.(string)
@@ -154,6 +190,10 @@ func (s *execution) bind() error {
 			continue
 		}
 		v, err := limited(p.Value, s.env, rule.Check)
+		if errors.Is(err, eval.ErrUnknown) {
+			s.leftOut = !s.body.module() // a module goes on without the policy
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -188,7 +228,9 @@ func (s *execution) tries(ctx context.Context) error {
 	start := time.Now()
 	var earlier effects // of the tries before the last one
 	defer func() {
-		s.result.duration = time.Since(start)
+		if s.result.state != statePlanned || s.event.Machine != "" {
+			s.result.duration = time.Since(start)
+		}
 		if s.result.attempts > 1 {
 			earlier.add(s.result.effects())
 			s.result.changed = earlier.aggregate()
@@ -217,12 +259,21 @@ func (s *execution) tries(ctx context.Context) error {
 
 func (s *execution) try(ctx context.Context) error {
 	s.event.Attempt, s.decoding = s.result.attempts, false
+	if s.dry && s.leavesOut() {
+		s.tell(Started)
+		leaveOut(s.command(), s.event.Args, s.result)
+		return s.judgePlanned()
+	}
 	if err := s.body.connect(ctx, s); err != nil {
 		s.result.outcome, s.result.changed = notStarted, new(false)
 		return err
 	}
 	s.tell(Started)
 	err := s.body.perform(ctx, s.env, s.result)
+	if s.dry && err == nil && s.command() != nil && dryMode(s.command(), s.event.Args) == compared &&
+		(s.result.changed == nil || *s.result.changed) {
+		s.result.state = statePlanned
+	}
 	if err == nil || codeOf(err) == diag.UnacceptedExitCode {
 		err = s.judge(err)
 	}
@@ -248,6 +299,9 @@ func (s *execution) judge(err error) error {
 		}
 		env.Set(s.Result, s.result.value())
 		v, problem := eval.Eval(x, env)
+		if errors.Is(problem, eval.ErrUnknown) { // the judgment of the operation stands
+			v, problem = err != nil, nil
+		}
 		if problem != nil {
 			s.decoding = true
 			return problem
@@ -260,24 +314,78 @@ func (s *execution) judge(err error) error {
 	if err != nil {
 		return err
 	}
+	return s.conclude(env)
+}
+
+// conclude evaluates changedWhen and the output of a try that succeeded.
+func (s *execution) conclude(env *eval.Env) error {
 	if x := s.condition("changedWhen"); x != nil {
 		env.Set(s.Result, s.result.value())
 		v, problem := eval.Eval(x, env)
+		if errors.Is(problem, eval.ErrUnknown) {
+			v, problem = rt.Unknown, nil
+		}
 		if problem != nil {
 			s.decoding = true
 			return problem
 		}
-		changed, _ := v.(bool)
-		readOnly, _ := s.event.Args["readOnly"].(bool)
-		s.result.changed = new(changed && !readOnly)
+		if readOnly, _ := s.event.Args["readOnly"].(bool); readOnly {
+			v = false
+		}
+		s.result.setChanged(v)
 	}
 	if s.Output == nil || s.event.Group {
 		return nil
 	}
 	env.Set(s.Result, s.result.value())
+	var err error
 	s.result.output, err = eval.Eval(s.Output, env)
+	if errors.Is(err, eval.ErrUnknown) {
+		s.result.output, err = rt.Unknown, nil
+	}
 	s.decoding = err != nil
 	return err
+}
+
+// judgePlanned completes the result of an operation that a dry run left
+// out (dry-run.md, section 5.1). failedWhen is not evaluated.
+func (s *execution) judgePlanned() error {
+	env := s.env
+	if s.Result != nil {
+		env = eval.NewEnv(s.env)
+	}
+	return s.conclude(env)
+}
+
+// command returns the contract of the operation, or nil for a module
+// invocation and a group.
+func (s *execution) command() *contract.Command {
+	if o, ok := s.body.(*operation); ok && o.op.Module == nil {
+		return contract.Commands()[o.op.Name]
+	}
+	return nil
+}
+
+// leavesOut tells whether a dry run leaves the operation out.
+func (s *execution) leavesOut() bool {
+	o, ok := s.body.(*operation)
+	if !ok || o.op.Module != nil {
+		return false
+	}
+	unknownSession := o.session != nil && o.session.unknown
+	return s.leftOut || o.unknown || unknownSession || dryMode(s.command(), s.event.Args) == leftOut
+}
+
+// pass makes an operation that failed after left-out work a planned one
+// (dry-run.md, section 6).
+func (s *execution) pass(err error) error {
+	leaveOut(s.command(), s.event.Args, s.result)
+	if dryMode(s.command(), s.event.Args) == compared {
+		s.result.changedUnknown = true
+		s.result.output = rt.Unknown
+	}
+	s.result.passed = err
+	return s.judgePlanned()
 }
 
 func (s *execution) condition(name string) ir.Expr {
@@ -370,6 +478,8 @@ type operation struct {
 	inner *eval.Env
 	// session performs the operation; nil for the machine of the engine.
 	session *session
+	// unknown says that an argument is unknown in a dry run.
+	unknown bool
 	machine host.Machine
 	event   *Event
 }
@@ -383,11 +493,9 @@ func (o *operation) describe(ev *Event) {
 func (o *operation) module() bool { return o.op.Module != nil }
 
 func (o *operation) prepare(env *eval.Env) (map[string]any, error) {
-	v, err := eval.Eval(o.op.Args, env)
-	if err != nil {
+	if err := o.evaluate(env); err != nil {
 		return nil, err
 	}
-	o.args, _ = v.(map[string]any)
 	if o.op.Module != nil {
 		return o.prepareModule(env)
 	}
@@ -398,14 +506,17 @@ func (o *operation) prepare(env *eval.Env) (map[string]any, error) {
 	cmd := contract.Commands()[o.op.Name]
 	for _, f := range o.op.Args.Fields {
 		v, ok := o.args[f.Name]
-		if !ok {
+		if !ok || v == rt.Unknown {
 			continue
 		}
 		if err := withinLimits(f, cmd.Arg(f.Name), v); err != nil {
 			return shown, err
 		}
 	}
-	return shown, nil
+	if o.unknown {
+		return shown, nil
+	}
+	return shown, o.checkState()
 }
 
 // prepareModule gives a module its parameters, secrets and sessions. All
@@ -418,7 +529,9 @@ func (o *operation) prepareModule(env *eval.Env) (map[string]any, error) {
 			continue
 		}
 		var err error
-		if given[i], err = eval.Eval(b.Value, env); err != nil {
+		if given[i], err = eval.Eval(b.Value, env); errors.Is(err, eval.ErrUnknown) {
+			given[i] = rt.Unknown
+		} else if err != nil {
 			return o.args, err
 		}
 	}
@@ -426,11 +539,37 @@ func (o *operation) prepareModule(env *eval.Env) (map[string]any, error) {
 	if o.inner, err = eval.Params(o.op.Module, o.args); err != nil {
 		return o.args, o.within(err)
 	}
+	if o.dry {
+		o.inner.AllowUnknown()
+	}
 	for i, b := range o.op.Using {
 		o.inner.Set(b.Need, given[i])
 	}
 	params, _ := o.inner.Get(o.op.Module.Params).(map[string]any)
 	return params, nil
+}
+
+// evaluate computes the arguments. In a dry run an argument can be unknown
+// on its own (dry-run.md, section 3.3).
+func (o *operation) evaluate(env *eval.Env) error {
+	if !o.dry {
+		v, err := eval.Eval(o.op.Args, env)
+		o.args, _ = v.(map[string]any)
+		return err
+	}
+	o.args = make(map[string]any, len(o.op.Args.Fields))
+	for _, f := range o.op.Args.Fields {
+		v, err := eval.Eval(f.Value, env)
+		switch {
+		case errors.Is(err, eval.ErrUnknown):
+			o.args[f.Name], o.unknown = rt.Unknown, true
+		case err != nil:
+			return err
+		case v != rt.Missing:
+			o.args[f.Name] = v
+		}
+	}
+	return nil
 }
 
 func (o *operation) connect(ctx context.Context, s *execution) error {
@@ -487,7 +626,7 @@ func (o *operation) perform(ctx context.Context, _ *eval.Env, res *result) error
 	}
 	before := *res
 	run := func() error {
-		return impl(ctx, &call{Engine: o.Engine, host: o.machine, args: o.args, mask: o.op.Mask, result: res})
+		return impl(ctx, &call{Engine: o.Engine, dry: o.dry, host: o.machine, args: o.args, mask: o.op.Mask, result: res})
 	}
 	err := run()
 	if known, ok := errors.AsType[*host.Error](err); ok && known.Code == diag.HostUnreachable && o.session != nil {

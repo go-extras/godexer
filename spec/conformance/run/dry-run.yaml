@@ -1,0 +1,312 @@
+# Dry runs (dry-run.md; operations.md, sections 4.5 and 9)
+cases:
+  - name: process is left out and a guard that reads its result is unknown
+    dryRun: true
+    source: |
+      exec ["cat", "/etc/hostname"] as name:
+          readOnly: true
+
+      exec ["make", "install"] as build
+
+      exec ["notify", "done"]:
+          when: build.stdout != ""
+
+      message "built on $(trim(name.stdout))"
+
+      output: build.exitCode
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["cat", "/etc/hostname"]}
+        result: {exitCode: 0, stdout: "web1\n", stderr: ""}
+    status: success
+    output: {"$unknown": true}
+    calls:
+      - machine: local
+        operation: exec
+        args: {cmd: ["cat", "/etc/hostname"]}
+      - operation: exec
+        args: {cmd: ["make", "install"]}
+        state: planned
+        changed: null
+      - operation: exec
+        at: "6:1"
+        state: unknown
+      - operation: message
+        args: {text: "built on web1"}
+  - name: step that was left out counts as a success
+    dryRun: true
+    source: |
+      exec ["install.sh"] as install:
+          policy:
+              changedWhen: true
+
+      exec ["cleanup.sh"]:
+          when: install.changed ?? false
+
+      exec ["rollback.sh"]:
+          when: install.failed
+    world: []
+    status: success
+    calls:
+      - operation: exec
+        args: {cmd: ["install.sh"]}
+        state: planned
+        changed: true
+      - operation: exec
+        args: {cmd: ["cleanup.sh"]}
+        state: planned
+        changed: null
+  - name: writefile compares and reports the two texts
+    dryRun: true
+    source: |
+      writefile "/etc/app/new.conf" as new:
+          content: "a\n"
+
+      writefile "/etc/app/same.conf" as same:
+          content: "b\n"
+          permissions: 0o644
+
+      writefile "/etc/app/old.conf" as old:
+          content: "c\n"
+
+      output: [new.changed, same.changed, old.changed]
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app/new.conf"}
+        result: {output: null}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app/same.conf"}
+        result: {output: {name: "same.conf", path: "/etc/app/same.conf", kind: "file", size: 2, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app/same.conf"}
+        result: {output: "b\n"}
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app/old.conf"}
+        result: {output: {name: "old.conf", path: "/etc/app/old.conf", kind: "file", size: 2, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 384}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app/old.conf"}
+        result: {output: "x\n"}
+    status: success
+    output: [true, false, true]
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app/new.conf"}
+        state: planned
+        changed: true
+        diff: {before: null, after: "a\n"}
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app/same.conf"}
+        changed: false
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app/old.conf"}
+        state: planned
+        changed: true
+        diff: {before: "x\n", after: "c\n"}
+  - name: change of the permissions alone has no diff
+    dryRun: true
+    source: |
+      writefile "/etc/app/app.conf" as conf:
+          content: "a\n"
+          permissions: 0o600
+
+      output: conf.changed
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app/app.conf"}
+        result: {output: {name: "app.conf", path: "/etc/app/app.conf", kind: "file", size: 2, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app/app.conf"}
+        result: {output: "a\n"}
+    status: success
+    output: true
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app/app.conf"}
+        state: planned
+        changed: true
+  - name: sensitive content has no diff
+    dryRun: true
+    source: |
+      secret token: string
+
+      writefile "/etc/app/token":
+          content: token
+    secrets: {token: "s3cr3t"}
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/app/token"}
+        result: {output: {name: "token", path: "/etc/app/token", kind: "file", size: 4, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 384}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app/token"}
+        result: {output: "old\n"}
+    status: success
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/app/token", content: {"$redacted": true}}
+        state: planned
+        changed: true
+  - name: handler that would run and handler that may run
+    dryRun: true
+    source: |
+      handler reload:
+          exec ["nginx", "-s", "reload"]
+
+      handler restart:
+          exec ["systemctl", "restart", "app"]
+
+      writefile "/etc/nginx/nginx.conf":
+          content: "worker_processes 2;\n"
+          notify: reload
+
+      exec ["migrate"]:
+          notify: restart
+
+          policy:
+              changedWhen: result.stdout != ""
+    world:
+      - machine: local
+        operation: fs.stat
+        args: {path: "/etc/nginx/nginx.conf"}
+        result: {output: {name: "nginx.conf", path: "/etc/nginx/nginx.conf", kind: "file", size: 20, modified: {"$datetime": "2026-01-01T00:00:00Z"}, permissions: 420}}
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/nginx/nginx.conf"}
+        result: {output: "worker_processes 1;\n"}
+    status: success
+    calls:
+      - machine: local
+        operation: writefile
+        args: {path: "/etc/nginx/nginx.conf"}
+        state: planned
+        changed: true
+        diff: {before: "worker_processes 1;\n", after: "worker_processes 2;\n"}
+      - operation: exec
+        args: {cmd: ["migrate"]}
+        state: planned
+        changed: {"$unknown": true}
+      - operation: exec
+        args: {cmd: ["nginx", "-s", "reload"]}
+        state: planned
+        changed: null
+      - handler: restart
+        state: unknown
+  - name: read that fails after left-out work does not fail the dry run
+    dryRun: true
+    source: |
+      exec ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]
+
+      readfile "/opt/app/VERSION" as version
+
+      message "version $(trim(version.output))"
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/opt/app/VERSION"}
+        failure: {code: "GDX5201"}
+    status: success
+    calls:
+      - operation: exec
+        args: {cmd: ["tar", "-xzf", "app.tgz", "-C", "/opt/app"]}
+        state: planned
+        changed: null
+      - machine: local
+        operation: readfile
+        args: {path: "/opt/app/VERSION"}
+        state: planned
+        changed: false
+        failure: {code: "GDX5201"}
+      - operation: message
+        args: {text: {"$unknown": true}}
+        state: planned
+  - name: read that fails before any left-out work fails the dry run
+    dryRun: true
+    source: |
+      readfile "/etc/app.conf" as conf
+
+      exec ["restart", conf.output]
+    world:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+        failure: {code: "GDX5201"}
+    status: failed
+    error: {code: GDX5201, at: "1:1"}
+    calls:
+      - machine: local
+        operation: readfile
+        args: {path: "/etc/app.conf"}
+  - name: state operations make their probes only
+    dryRun: true
+    source: |
+      package ["nginx"] as pkg:
+          manager: "apt"
+
+      service "nginx" as svc:
+          manager: "systemd"
+          state: "started"
+          enabled: true
+
+      outputs:
+          installed: pkg.output.installed
+          actions: svc.output.actions
+    world:
+      - machine: local
+        operation: exec
+        args: {cmd: ["dpkg-query", "--show", "--showformat=${db:Status-Status}\\n", "nginx"]}
+        result: {exitCode: 1, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "is-enabled", "--quiet", "nginx"]}
+        result: {exitCode: 4, stdout: "", stderr: ""}
+      - machine: local
+        operation: exec
+        args: {cmd: ["systemctl", "is-active", "--quiet", "nginx"]}
+        result: {exitCode: 4, stdout: "", stderr: ""}
+    status: success
+    output: {installed: ["nginx"], actions: ["enable", "start"]}
+    calls:
+      - machine: local
+        operation: package
+        args: {names: ["nginx"], manager: "apt"}
+        state: planned
+        changed: true
+      - machine: local
+        operation: service
+        args: {name: "nginx", manager: "systemd", state: "started", enabled: true}
+        state: planned
+        changed: true
+  - name: operation that is left out does not open its session
+    dryRun: true
+    source: |
+      secret key: ssh.identity
+
+      sessions:
+          remote: ssh
+              host: "web01"
+              user: "deploy"
+              identity: key
+
+      remote.exec ["systemctl", "restart", "app"]
+    secrets: {key: "PRIVATE KEY"}
+    machines: {web01: {type: "ssh", settings: {host: "web01", user: "deploy"}}}
+    world: []
+    status: success
+    calls:
+      - operation: exec
+        args: {cmd: ["systemctl", "restart", "app"]}
+        state: planned

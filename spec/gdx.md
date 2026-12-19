@@ -13,7 +13,7 @@
 | Primary design goal | Human-readable, declarative, composable automation |
 | Related proposal | [go-extras/godexer#105](https://github.com/go-extras/godexer/issues/105) |
 | Supersedes | Version 2, Draft 2 |
-| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [secrets.md](secrets.md), [sessions.md](sessions.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
+| Companion documents | [README.md](README.md), [portability.md](portability.md), [operations.md](operations.md), [execution.md](execution.md), [dry-run.md](dry-run.md), [secrets.md](secrets.md), [sessions.md](sessions.md), [contracts/](contracts/), [diagnostics.yaml](diagnostics.yaml), [command-line.md](command-line.md), [roadmap.md](roadmap.md) |
 
 > GDX describes automation through typed data, declarative operations, managed resources and reusable scenario components. Its semantics are independent of any particular implementation language.
 
@@ -39,6 +39,8 @@
 | Execution | `execution.md` defines repetition, groups, selection, policies, hooks, deadlines and cancellation |
 | Sensitive values | `secrets.md` defines the levels of sensitivity, the sinks, redaction, and where a tool gets secrets |
 | Sessions | `sessions.md` defines the lifetime of a session, the session types `local`, `ssh` and `sudo`, the operations of `host` on another machine, and lost connections |
+| Dry run | `dry-run.md` defines which steps a dry run performs, unknown values, the prediction of handlers and the report |
+| Standard library | Added the state operations `directory`, `package` and `service`, with the calls of `host` that they make |
 
 ## Changes in Draft 2
 
@@ -2224,7 +2226,7 @@ For arbitrary process execution, this declaration expresses the author's asserti
 
 A provider may independently classify specific operations as read-only.
 
-Dry-run execution must follow the configured trust policy for author-provided assertions.
+A dry run performs a process that has `readOnly: true`, and leaves out every other process ([dry-run.md](dry-run.md), section 2). The author answers for the assertion: a process that is marked so and changes something changes it in a dry run too. An engine can offer a setting that does not trust the assertion. Such a process is then left out like the others.
 
 A read-only operation cannot report a managed-state change.
 
@@ -3129,6 +3131,8 @@ Aggregate change status follows these rules:
 1. `true` when any operation definitely changed state.
 2. `null` when no definite change was observed and at least one effect is unknown.
 3. `false` otherwise.
+
+In a dry run, `changed` has one more state: the value that only a run can give ([dry-run.md](dry-run.md), section 5).
 
 ## 16.4. Accepted exit codes
 
@@ -4715,6 +4719,8 @@ A handler is scheduled when an execution of the notifying step succeeds and its 
 
 Notifications are deduplicated within the owning scope: a handler runs at most once for one execution of the scope that declares it. A group with `each` executes its scope once for every iteration, and a module once for every invocation.
 
+A dry run predicts the handlers: one that a definite change notifies would run, and one whose notifying step has an unknown `changed` may run ([dry-run.md](dry-run.md), section 7).
+
 ## 27.2. Handler ordering
 
 The scheduled handlers run at the end of their scope: after its last step, before its output is evaluated and before its sessions are closed. They run only if the steps of the scope succeeded. A failure or a cancellation before the end leaves them out.
@@ -5140,20 +5146,22 @@ Compilation must preserve argument binding, ordering, presence semantics, error 
 
 External secret values remain external.
 
-## 29.6. Planning and dry-run
+## 29.6. Planning and dry run
 
-A dry run may:
+A dry run goes through a scenario without changing a machine, and reports what a run would do. [dry-run.md](dry-run.md) defines it.
 
-- Evaluate inputs.
-- Inspect permitted external state.
-- Calculate intended changes.
-- Produce structured diffs.
-- Predict affected handlers.
-- Identify operations whose effects cannot be predicted.
+In a dry run an engine:
 
-An unavailable runtime value during planning is represented internally as an unknown planned value.
+- Evaluates inputs.
+- Performs the operations that only read.
+- Calculates the intended changes of the operations that can compare, with the diffs of files.
+- Leaves out every other operation and reports it as planned.
+- Predicts the handlers.
+- Names the steps that it cannot predict.
 
-This state is distinct from missing and null.
+A value that only a run can produce is an unknown value. This state is distinct from missing and null. An expression that reads an unknown value is unknown.
+
+A dry run never decides on a guess. A step whose guard is unknown is neither performed nor skipped.
 
 ## 29.7. Independent diagnostics
 
@@ -5504,6 +5512,15 @@ Capability support must be explicit.
 
 Unsupported policies are rejected during validation.
 
+In a contract, the capabilities are the keys of `capabilities`. Two of them decide what a dry run does with an operation ([dry-run.md](dry-run.md), section 2).
+
+| `planning` | `application` | In a dry run |
+|---|---|---|
+| `true` | Not `true` | The operation is performed. It changes nothing |
+| `true` | `true` | The operation reads and compares, and leaves the change out |
+| `conditional` | | The operation is performed if its argument `readOnly` is true |
+| Not given | | The operation is left out |
+
 ## 30.9. Extension limits
 
 Extensions cannot:
@@ -5773,11 +5790,14 @@ All collection-transforming functions preserve their input collections.
 | `fs.stat` | `string` | Inspect filesystem state |
 | `fs.list` | `string` | Return structured directory entries |
 | `facts` | None | Describe the machine: operating system, version, architecture |
+| `directory` | `string` | Make a directory exist |
+| `package` | `list[string]` | Install or remove packages |
+| `service` | `string` | Start or stop a service, and enable it |
 | `password` | `string` | Obtain protected interactive input |
 
-SSH, HTTP, inventory, package management, databases and cloud integrations are supplied through extensions.
+SSH, HTTP, inventory, databases and cloud integrations are supplied through extensions.
 
-`exec`, `readfile`, `writefile`, `fs.stat` and `fs.list` are the operations of the interface `host` (section 25.8). `facts` is a command whose receiver is `host`. Without a session they act on the machine that runs the engine; with a session they act on its machine.
+`exec`, `readfile`, `writefile`, `fs.stat` and `fs.list` are the operations of the interface `host` (section 25.8). `facts`, `directory`, `package` and `service` are commands whose receiver is `host`. Without a session they act on the machine that runs the engine; with a session they act on its machine.
 
 ```gdx
 session target: host
@@ -5795,7 +5815,7 @@ The operations fall into two layers.
 | Layer | Operations | Implemented by |
 |---|---|---|
 | Primitive | `message`, `sleep`, `fail`, `password`, the operations of `host`, and every session type | An engine or the runtime library of a compilation target, in its own language |
-| Composed | `facts`, and the operations for packages, services, users and similar state | GDX modules on top of `host` (section 30.10) |
+| Composed | `facts`, and the state operations `directory`, `package` and `service` | GDX modules on top of `host` (section 30.10) |
 
 An engine can implement a composed operation in its own language, if it makes the same calls of `host` and gives the same result.
 
@@ -5803,7 +5823,30 @@ The primitive layer is small on purpose. It is all that a new engine or a new co
 
 A composed operation is compiled or interpreted like any module. An engine can replace it with native code if the contract and the observable behavior stay the same.
 
-[contracts/core.yaml](contracts/core.yaml) holds the contracts of the operations in this section. [operations.md](operations.md) defines what the primitive operations do and how they fail.
+A state operation gives one contract for every system. It finds the tool of the system itself:
+
+```gdx
+session target: host
+
+handler reload:
+    target.service "nginx":
+        state: "reloaded"
+
+target.package ["nginx"]:
+    refresh: true
+
+target.writefile "/etc/nginx/conf.d/site.conf":
+    content: siteConfig
+    notify: reload
+
+target.service "nginx":
+    state: "started"
+    enabled: true
+```
+
+Each of them looks at the machine first and changes only what differs, so a scenario can run again without doing the work twice. [operations.md](operations.md), section 9, gives their arguments, the calls of `host` that they make, and what they do in a dry run.
+
+[contracts/core.yaml](contracts/core.yaml) holds the contracts of the operations in this section. [operations.md](operations.md) defines what the operations do and how they fail.
 
 ---
 
@@ -7169,6 +7212,8 @@ A conforming implementation must provide automated tests for at least the follow
 | Secret in a process argument | Compilation error without `expose`; redacted with it |
 | Mixed `int` and `float` operands | Compilation error |
 | Operation outside the profile of the target | Compilation error |
+| Dry run | No call that changes a machine; a step with an unknown guard is neither performed nor skipped |
+| State operation on a machine that has the state | Probes only; `changed` is `false` |
 | Compiled execution | Equivalent observable semantics |
 | YAML representation | Equivalent semantic execution plan |
 | Debugging | Reconstructable logical call stack |

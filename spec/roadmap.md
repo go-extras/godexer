@@ -27,8 +27,8 @@ The largest risk is a specification that runs ahead of the implementation. The n
 | Inventory | Typed data, `each`, sessions per iteration | A dynamic source is an operation | Reads argument files | A separate inventory language |
 | Privilege elevation | Sessions that use sessions | Session type `sudo` | | A `become` property |
 | Facts | `match` on the result | Operation `facts` | | Implicit gathering |
-| State operations | `changed`, `readOnly`, `notify` | Composed operations in GDX | | |
-| Check mode and diffs | Planning, unknown values | Capabilities `planning`, `diff` | `plan` command | |
+| State operations | `changed`, `readOnly`, `notify` | `directory`, `package`, `service`; more to come | | |
+| Dry run and diffs | Unknown values | Capabilities `planning`, `application` | `--dry-run` | A simulation of the changes that were left out |
 | Handlers | `handler`, `notify` | | | |
 | Batches, rolling runs, failure limits | `each`, `concurrency`, `maxFailures` | Function `chunk` | | A `serial` keyword |
 | Unreachable hosts | Failed iteration, `outcome` | | Report | A separate host state |
@@ -86,7 +86,9 @@ Left out: a `become` property on operations. It would be a second way to say wha
 
 ### State operations and the meaning of "changed"
 
-The operations for files, directories, packages, repositories, services, users and scheduled jobs are composed operations: GDX modules on top of `host`, published as commands (gdx.md, section 30.10). Their contracts and modules are not written yet. They are the next large piece of work after the engine.
+The operations for files, directories, packages, repositories, services, users and scheduled jobs are composed operations: GDX modules on top of `host`, published as commands (gdx.md, section 30.10).
+
+The first three are specified: `directory`, `package` and `service` (operations.md, section 9). The specification fixes the calls of `host` that each of them makes. An engine can therefore write them in its own language first and replace them with GDX modules later, and a conformance case can script them. Still to do: the owner of files and directories, users and groups, repositories, scheduled jobs, and versions of packages.
 
 The language already has what they need:
 
@@ -94,13 +96,22 @@ The language already has what they need:
 - The usual shape is: a probe with `readOnly: true`, a guard on its result, and the action with `changedWhen`. The result of the module aggregates its steps.
 - `notify` runs a handler only after a definite change.
 
-A composed operation that only wraps one command for one package manager is easy. The value is in the contract: one `package` operation with the same arguments on every system, chosen by `match` on `facts`.
+A composed operation that only wraps one command for one package manager is easy. The value is in the contract: one `package` operation with the same arguments on every system. It finds the tool from `/etc/os-release`, the file that `facts` reads.
 
-### Check mode and diffs
+`package` and `service` read that file on every use, unless the scenario names the tool. Remembering the answer for a session would save a round trip, at the price of calls that depend on what ran before. It can be added later without a change to the contracts.
 
-gdx.md, section 29.6, defines planning. For composed operations it works without extra design: in a dry run the probes run, because they are read-only, and the guarded actions are reported as planned. A value that depends on an action that did not run is unknown, and the plan shows it as such.
+### Dry run and diffs
 
-The tool needs a `plan` command, a way to show diffs, and a setting for how far it trusts `readOnly: true` on a process (gdx.md, section 12.7).
+dry-run.md defines the dry run. The design is small on purpose:
+
+- The probes run, because they only read. `writefile` and the state operations compare and report what they would change. Every other operation is left out.
+- A dry run describes one path: the run in which every step that was left out succeeds.
+- A value that only a run can produce is unknown. An expression that reads it is unknown as a whole, and a step whose guard is unknown is neither performed nor skipped.
+- Nothing simulates a change. A later read sees the old state, and a read that fails after left-out work does not fail the dry run.
+
+The option is `--dry-run` and not a command of its own, so that a compiled program, which has no commands, gets it the same way.
+
+Open: a setting for how far a tool trusts `readOnly: true` on a process (gdx.md, section 12.7), diffs during a run, and a report for programs once the format of events is fixed.
 
 ### Handlers, batches and rolling runs
 
@@ -257,7 +268,7 @@ The converter maps what has a counterpart: tasks to operations, `when` to guards
 3. The formats of the plan and of events. Run cases with a scripted world.
 4. The engine with the primitive operations: `local`, `ssh`, `sudo`.
 5. The composed operations in GDX with their contracts: `facts`, files and directories, packages, services, users.
-6. The executor: `run`, `check`, `plan`, the command line of a scenario, secret providers, packages in the project directory.
+6. The executor: `run`, `check`, the dry run, the command line of a scenario, secret providers, packages in the project directory.
 7. The Go target.
 8. The protocol for extensions in a separate process.
 9. The LLVM target with the Rust runtime.
