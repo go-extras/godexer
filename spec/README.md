@@ -22,6 +22,7 @@ The Go code in this repository is one implementation. It is not part of the defi
 | [command-line.md](command-line.md) | How a tool turns the parameters of a scenario into options | Normative for tools |
 | [conformance/](conformance/) | Test cases as data | Tests, not law |
 | [roadmap.md](roadmap.md) | What is planned and what is left out, with reasons | Not normative |
+| [network.md](network.md), [contracts/http.yaml](contracts/http.yaml) | Network operations and byte streams: a design that is not implemented yet | Proposed, not normative |
 
 Not written yet: the format of the checked plan, the format of events, and the protocol for extensions in a separate process. This document says what they must contain.
 
