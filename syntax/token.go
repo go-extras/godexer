@@ -64,7 +64,7 @@ func (t *token) isOp(s string) bool   { return t.kind == tOp && t.text == s }
 var reserved = map[string]bool{
 	"true": true, "false": true, "null": true, "missing": true, "present": true,
 	"and": true, "or": true, "not": true, "in": true, "is": true, "has": true,
-	"if": true, "else": true, "as": true,
+	"if": true, "else": true, "as": true, "match": true,
 }
 
 func (t *token) describe() string {

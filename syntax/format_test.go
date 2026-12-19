@@ -87,6 +87,8 @@ func TestFormat(t *testing.T) {
 		{"kept line breaks", "a:\n  b: |+\n      x\n\n\nc\n", "a:\n    b: |+\n        x\n\n\nc\n"},
 		{"windows line endings", "a\r\nb:\r\n  c: |\r\n      x\r\n", "a\nb:\n    c: |\n        x\n"},
 		{"no final line break", "a:\n  b: |\n      x", "a:\n    b: |\n        x\n"},
+		{"match", "match  x  as r :\n  \"a\" , - 1 :\n    b :\n      description :  \"c\"\n  else :\n    d\n",
+			"match x as r:\n    \"a\", -1:\n        b:\n            description: \"c\"\n    else:\n        d\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -170,6 +170,17 @@ func TestErrors(t *testing.T) {
 		{"collect", "values:\n    a: collect\n        each: x in y\n", []string{`2:8: "collect" has no "item"`}},
 		{"template body", "template t:\n    param a: int\n", []string{`1:10: the template "t" must have exactly one of`}},
 		{"several statements", "a b c\nd e f\ng\n", []string{"1:5: expected end of line", "2:5: expected end of line"}},
+		{"match without a case", "match x:\n    else:\n        a\n", []string{`2:5: a match needs a case before "else"`}},
+		{"else is not last", "values:\n    a: match x\n        \"a\": 1\n        else: 2\n        \"b\": 3\n",
+			[]string{`5:9: "else" must be the last case`}},
+		{"pattern", "match x:\n    y:\n        c\n", []string{"2:5: expected a string, a number, true or false"}},
+		{"pattern with interpolation", "match x:\n    \"a$b\":\n        c\n", []string{"2:5: a pattern cannot contain an interpolation"}},
+		{"match as a name", "param match: int\n", []string{`1:7: "match" is a reserved word`}},
+		{"match without cases", "values:\n    a: match(x)\n", []string{"2:16: expected an indented block with cases"}},
+		{"match value with a colon", "values:\n    a: match x:\n        \"a\": 1\n", []string{"2:15: expected cases on indented lines below"}},
+		{"description twice", "a:\n    description: \"x\"\n    description: \"y\"\n", []string{`3:5: "description" is given twice`}},
+		{"description of a group", "group \"g\":\n    description: \"x\"\n    steps:\n        a\n",
+			[]string{`2:5: "description" is not a property of a group`}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -183,6 +194,70 @@ func TestErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMatch(t *testing.T) {
+	src := `sessions:
+    here: local
+
+    there: ssh
+        host: "h"
+
+match family as install:
+    "debian", 'ubuntu':
+        exec ["apt-get", "update"]:
+            description: "Updating $family"
+
+        output: 1
+
+    -1, true:
+        exec ["true"]
+
+    else:
+        outputs:
+            done: false
+
+values:
+    match: 1
+    unit: match family
+        "debian": "apache2"
+        else: match machine
+            "x86_64": x.match
+`
+	f, diags := syntax.Parse("spec", src)
+	if len(diags) > 0 {
+		t.Fatal(diags)
+	}
+	checkFormat(t, src, f)
+
+	sessions := f.Decls[0].(*syntax.Sessions).Items
+	if sessions[0].Fields != nil || len(sessions[1].Fields) != 1 {
+		t.Errorf("sessions: got %d and %d settings", len(sessions[0].Fields), len(sessions[1].Fields))
+	}
+
+	step := f.Steps[0].(*syntax.MatchStep)
+	if step.As.Name != "install" || len(step.Cases) != 3 {
+		t.Fatalf("got %s", dump(step))
+	}
+	first, second, last := step.Cases[0], step.Cases[1], step.Cases[2]
+	if len(first.Patterns) != 2 || first.Output == nil || first.Steps[0].(*syntax.Invoke).Description == nil {
+		t.Errorf("first case: got %s", dump(first))
+	}
+	if _, negative := second.Patterns[0].(*syntax.Unary); !negative || second.Output != nil {
+		t.Errorf("second case: got %s", dump(second))
+	}
+	if !last.Else || last.Patterns != nil || len(last.Steps) != 0 || last.Output == nil {
+		t.Errorf("else: got %s", dump(last))
+	}
+
+	fields := f.Steps[1].(*syntax.Values).Fields
+	if fields[0].Key != "match" {
+		t.Errorf("a field can be named match: got %q", fields[0].Key)
+	}
+	value := fields[1].Value.(*syntax.Match)
+	if _, nested := value.Cases[1].Value.(*syntax.Match); !nested || !value.Cases[1].Else {
+		t.Errorf("value: got %s", dump(value))
 	}
 }
 

@@ -228,8 +228,8 @@ type Type struct {
 	Nullable bool
 }
 
-// Step is an item of a sequence: an operation (*Invoke, *Group or *Slot), or
-// *Values.
+// Step is an item of a sequence: an operation (*Invoke, *Group, *Slot or
+// *MatchStep), or *Values.
 type Step interface {
 	Node
 	step()
@@ -260,6 +260,7 @@ type (
 		Concurrency Expr
 		MaxFailures Expr
 		When        Expr
+		Description Expr // text for the progress display; nil if absent
 		Uses        []*Use
 		Policy      []*Field
 		Notify      []*Ident
@@ -327,6 +328,25 @@ type (
 		DefaultOutput *Output
 	}
 
+	// MatchStep runs the steps of the case that has a pattern equal to X.
+	MatchStep struct {
+		Range
+		X     Expr
+		As    *Ident
+		Cases []*Case
+	}
+
+	// Case is one case of a match. A case of a *MatchStep has Steps and an
+	// optional Output; a case of a *Match has a Value.
+	Case struct {
+		Range
+		Patterns []Expr // literals; nil for "else"
+		Else     bool
+		Steps    []Step
+		Output   *Output
+		Value    Value
+	}
+
 	// Output is "output: value" or "outputs:" with named values.
 	Output struct {
 		Range
@@ -344,10 +364,11 @@ type (
 	}
 )
 
-func (*Values) step() {}
-func (*Invoke) step() {}
-func (*Group) step()  {}
-func (*Slot) step()   {}
+func (*Values) step()    {}
+func (*Invoke) step()    {}
+func (*Group) step()     {}
+func (*Slot) step()      {}
+func (*MatchStep) step() {}
 
 // Field is "key: value".
 type Field struct {
@@ -357,7 +378,7 @@ type Field struct {
 }
 
 // Value is the right side of a field: an Expr, *List in block form, *Record,
-// *Collect or *Construct.
+// *Collect, *Construct or *Match.
 type Value interface {
 	Node
 	value()
@@ -385,6 +406,13 @@ type (
 		Type    *Type
 		Forward *Forward
 		Fields  []*Field
+	}
+
+	// Match is the value of the case that has a pattern equal to X.
+	Match struct {
+		Range
+		X     Expr
+		Cases []*Case
 	}
 
 	// BlockList is a list with one "-" per element.
@@ -515,6 +543,7 @@ type (
 func (*Record) value()    {}
 func (*Collect) value()   {}
 func (*Construct) value() {}
+func (*Match) value()     {}
 func (*BlockList) value() {}
 
 func (*Ident) value()  {}

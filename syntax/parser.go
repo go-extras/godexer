@@ -371,7 +371,7 @@ var introducers = map[string]bool{
 	"import": true, "extension": true, "primary": true, "param": true, "params": true, "secret": true, "session": true,
 	"type": true, "values": true, "resources": true, "sessions": true,
 	"defaults": true, "handler": true, "trait": true, "template": true, "test": true,
-	"group": true, "include": true, "embed": true, "slot": true,
+	"group": true, "include": true, "embed": true, "slot": true, "match": true,
 	"output": true, "outputs": true,
 }
 
@@ -410,7 +410,7 @@ func (p *parser) item(f *File) {
 		}
 	case "output", "outputs":
 		f.Output = p.output()
-	case "", "values", "group", "include", "embed", "slot":
+	case "", "values", "group", "include", "embed", "slot", "match":
 		f.Steps = append(f.Steps, p.step())
 	default:
 		if len(f.Steps) > 0 {
@@ -650,8 +650,13 @@ func (p *parser) sessions() *Sessions {
 		s := &Session{Name: p.name("a session name")}
 		p.op(":")
 		s.Type = p.qname("a session type")
-		s.Fields = p.fieldLines("the settings of the session")
-		s.Range = p.since(first)
+		if p.tok.kind == tNewline && p.peek(1).kind != tIndent {
+			s.Range = p.since(first)
+			p.newline() // a session without settings
+		} else {
+			s.Fields = p.fieldLines("the settings of the session")
+			s.Range = p.since(first)
+		}
 		d.Items = append(d.Items, s)
 	})
 	d.Range = p.since(start)
@@ -857,6 +862,8 @@ func (p *parser) step() Step {
 		return p.include(intro == "embed")
 	case "slot":
 		return p.slot()
+	case "match":
+		return p.matchStep()
 	case "":
 		return p.direct()
 	default:
@@ -935,8 +942,8 @@ func (p *parser) tail(s *Invoke, start *token) {
 		first := p.tok
 		clause := !p.peek(1).isOp(":")
 		switch {
-		case p.common(&s.Common, seen, "each", "concurrency", "maxFailures", "when", "use", "policy", "notify",
-			"using", "on", "always", "args", "output"):
+		case p.common(&s.Common, seen, "each", "concurrency", "maxFailures", "when", "description", "use", "policy",
+			"notify", "using", "on", "always", "args", "output"):
 		case first.isWord("forward") && clause:
 			p.once(seen, "forward", first)
 			s.Forward = p.forward()
@@ -989,6 +996,8 @@ func (p *parser) common(c *Common, seen map[string]bool, allowed ...string) bool
 		c.MaxFailures = p.exprProperty(key)
 	case "when":
 		c.When = p.exprProperty(key)
+	case "description":
+		c.Description = p.exprProperty(key)
 	case "use":
 		c.Uses = append(c.Uses, p.use())
 	case "policy":
@@ -1154,6 +1163,80 @@ func (p *parser) implementation() (steps []Step, out *Output) {
 	return steps, out
 }
 
+// matchStep parses "match subject:" and its cases. A case holds steps.
+func (p *parser) matchStep() *MatchStep {
+	start := p.word("match")
+	s := &MatchStep{X: p.expr()}
+	s.As = p.alias()
+	p.op(":")
+	s.Cases = p.cases(func(c *Case) { c.Steps, c.Output = p.implementation() })
+	s.Range = p.since(start)
+	return s
+}
+
+// matchValue parses "match subject" in the place of a value. A case holds a
+// value.
+func (p *parser) matchValue() *Match {
+	start := p.word("match")
+	m := &Match{X: p.expr()}
+	m.Cases = p.cases(func(c *Case) { c.Value = p.value() })
+	m.Range = p.since(start)
+	return m
+}
+
+// cases parses the block of a match: cases with patterns, then an optional
+// "else".
+func (p *parser) cases(body func(*Case)) []*Case {
+	var out []*Case
+	last := false
+	p.block("cases", func() {
+		first := p.tok
+		c := &Case{}
+		switch {
+		case last:
+			p.failf(`"else" must be the last case`)
+		case !first.isWord("else"):
+			c.Patterns = p.patterns()
+		case len(out) == 0:
+			p.failf(`a match needs a case before "else"`)
+		default:
+			p.next()
+			c.Else, last = true, true
+		}
+		p.op(":")
+		out = append(out, c)
+		body(c)
+		c.Range = p.since(first)
+	})
+	return out
+}
+
+// patterns parses the literals of a case: strings, numbers, true and false.
+func (p *parser) patterns() []Expr {
+	var out []Expr
+	for more := true; more; more = p.accept(",") {
+		t := p.tok
+		switch {
+		case t.kind == tString || t.kind == tRaw:
+			s := p.str()
+			if _, ok := s.Plain(); !ok {
+				p.reportf(diag.NotStatic, s.Range, "a pattern cannot contain an interpolation")
+			}
+			out = append(out, s)
+		case t.isOp("-") && (p.peek(1).kind == tInt || p.peek(1).kind == tFloat):
+			p.next().unary = true
+			u := &Unary{Op: "-", X: p.atom()}
+			u.Range = p.since(t)
+			out = append(out, u)
+		case t.kind == tInt, t.kind == tFloat, t.isWord("true"), t.isWord("false"):
+			out = append(out, p.atom())
+		default:
+			p.unexpected("a string, a number, true or false")
+		}
+	}
+	return out
+}
+
 func (p *parser) slot() *Slot {
 	start := p.word("slot")
 	s := &Slot{Name: p.name("a slot name")}
@@ -1254,6 +1337,8 @@ func (p *parser) value() Value {
 		return s
 	case p.tok.isWord("collect") && p.peek(1).kind == tNewline && p.peek(2).kind == tIndent:
 		return p.collect()
+	case p.tok.isWord("match"):
+		return p.matchValue()
 	}
 	if c := p.construct(); c != nil {
 		return c
