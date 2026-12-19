@@ -650,7 +650,7 @@ func TestDebug_EndDuringTheLaunch(t *testing.T) {
 			end := cl.send(tt.end, nil)
 			// The answers come in any order; the launch fails because its
 			// secret command was killed.
-			for got := map[int]bool{}; !got[launch] || !got[end]; {
+			for got := make(map[int]bool); !got[launch] || !got[end]; {
 				r, ok := cl.next().(dap.ResponseMessage)
 				if !ok {
 					continue

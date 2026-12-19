@@ -86,9 +86,9 @@ type adapter struct {
 	// preparing has the preparation of the launch, which does not block
 	// the requests that end the session.
 	preparing sync.WaitGroup
-	out    io.Writer
-	writes sync.Mutex
-	seq    int
+	out       io.Writer
+	writes    sync.Mutex
+	seq       int
 
 	// mu guards the fields below.
 	mu          sync.Mutex
