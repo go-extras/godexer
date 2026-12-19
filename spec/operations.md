@@ -151,7 +151,7 @@ If the run is canceled, or the deadline of the operation passes, while the proce
 2. The directory of the target must exist. `writefile` creates no directories (`GDX5201`).
 3. If the target exists, it must be a regular file. A directory or another kind is `GDX5203`.
 4. The content is `content`, encoded as UTF-8. Nothing is added or changed, also no line end.
-5. The permissions are `permissions` if given. Otherwise they are those of the existing file, or `0o644` for a new file. They do not depend on the file mode mask of the engine.
+5. The permissions are `permissions` if given. Otherwise they are those of the existing file. A new file gets `0o644`, or `0o600` if its content is sensitive (gdx.md, section 24.4). They do not depend on the file mode mask of the engine.
 6. If the target exists with this content and these permissions, nothing is written. `changed` is `false`.
 7. If only the permissions differ, they are set. `changed` is `true`.
 8. Otherwise the content is written to a new file in the same directory, which then takes the place of the target in one step. A reader sees the old file or the new one, never a part. `changed` is `true`.
