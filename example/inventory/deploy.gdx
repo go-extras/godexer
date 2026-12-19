@@ -1,0 +1,44 @@
+import "./inventory.gdx" as inventory
+
+## The machines to configure.
+param hosts: list[inventory.Host]
+
+## Configure only the hosts of this group; all hosts if it is empty.
+param group: string = ""
+
+## How many hosts are configured at the same time.
+param parallel: int = 5
+
+secret deployKey: ssh.identity
+
+values:
+    selected: collect
+        each: host in hosts
+        when: group == "" or group in host.groups
+        item: host
+
+group "Configure" as configured:
+    each: host in selected
+    concurrency: parallel
+    maxFailures: 1
+
+    sessions:
+        remote: ssh
+            host: host.address
+            user: host.user
+            identity: deployKey
+
+        admin: sudo
+            via: remote
+
+    steps:
+        admin.writefile "/etc/motd":
+            content: "Managed by godexer: $(host.name)\n"
+
+        admin.writefile "/etc/app/http.conf":
+            when: "web" in host.groups
+            content: "port = $(host.httpPort)\n"
+
+    output: host.name
+
+output: configured.items

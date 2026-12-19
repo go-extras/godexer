@@ -1,0 +1,8 @@
+## A machine of the inventory. Each field is a variable of the host; a
+## default holds for every host that does not set the field.
+type Host:
+    name: string
+    address: string
+    user: string = "deploy"
+    groups: list[string] = []
+    httpPort: int = 80
